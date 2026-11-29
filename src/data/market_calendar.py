@@ -56,6 +56,19 @@ def session_times(calendar: dict, now: datetime) -> tuple:
         return None, None
     return day["open"].to_pydatetime(), day["close"].to_pydatetime()
 
+def is_market_open(calendar: dict, now: datetime) -> bool:
+    """Return True in regular hours: from today's open up to (not at) today's close, early closes included
+
+    Parameters:
+        calendar (dict): Trading days from get_calendar
+        now (datetime): The real time now, timezone-aware
+
+    Returns:
+        True if the market is open now
+    """
+    session_open, session_close = session_times(calendar, now)
+    return session_open is not None and session_open <= now < session_close
+
 def last_trading_day(candle_start: date, time_frame: str, calendar: dict) -> date:
     """Return the last trading day inside a session candle's period
 

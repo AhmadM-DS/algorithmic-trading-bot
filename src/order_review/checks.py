@@ -9,10 +9,12 @@ from datetime import datetime
 
 #Local Imports
 from config.constants import LAST_BUY_MINUTES_BEFORE_CLOSE, MAX_PRICE_MOVE_OF_STOP
+from execution import bracket_prices_valid
 from order_review.facts import OrderFacts
 from risk.decisions import RiskRequest
 
-ORDER_CHECK_CODES = ("market_closed", "too_late_to_buy", "not_tradable", "open_order", "stale_price", "price_moved")
+ORDER_CHECK_CODES = ("invalid_exit_prices", "market_closed", "too_late_to_buy", "not_tradable", "open_order",
+                     "stale_price", "price_moved")
 
 @dataclass(frozen=True)
 class PriceCheck:
@@ -42,8 +44,8 @@ def price_check(request: RiskRequest, facts: OrderFacts) -> PriceCheck | None:
     """Compare a buy's signal price with the ticker's latest trade
 
     The allowed move is MAX_PRICE_MOVE_OF_STOP of the way from the signal price to the stop, so it follows each
-    strategy's own stop. A buy whose stop is missing or not below its price gets no check: place_order skips
-    it with invalid_exit_prices.
+    strategy's own stop. A buy whose stop is missing or not below its price gets no check: check_exit_prices
+    skips it with invalid_exit_prices.
 
     Parameters:
         request (RiskRequest): The buy, at the price the strategy decided on
@@ -66,6 +68,11 @@ def is_fresh(check: PriceCheck | None, facts: OrderFacts) -> bool:
     """Return True if the check price is recent enough to trust"""
     age = None if check is None else check.age_seconds(facts.as_of)
     return age is not None and age <= facts.max_price_age_seconds
+
+def send_price(request: RiskRequest, facts: OrderFacts) -> float:
+    """Return the price a buy is sized and sent at: the latest trade when it's fresh, else the signal's price"""
+    check = price_check(request, facts)
+    return check.check_price if is_fresh(check, facts) else request.price
 
 def check_market_open(request: RiskRequest, facts: OrderFacts) -> str | None:
     """Block an order while the market is closed: Alpaca would queue it for the next open
@@ -126,8 +133,20 @@ def check_price_moved(request: RiskRequest, facts: OrderFacts) -> str | None:
         return None
     return "price_moved" if abs(check.price_move) > check.max_price_move else None
 
+def check_exit_prices(request: RiskRequest, facts: OrderFacts) -> str | None:
+    """Block a buy whose stop or target, rounded to the tick, isn't at least a cent on the right side of the
+    send price (or is missing), so it's saved as skipped instead of reaching place_order's backstop
+
+    Returns:
+        "invalid_exit_prices" or None
+    """
+    signal = request.signal
+    valid = bracket_prices_valid(send_price(request, facts), signal.stop_price, signal.target_price)
+    return None if valid else "invalid_exit_prices"
+
 BUY_CHECKS = {
     "day": (
+        check_exit_prices,
         check_market_open,
         check_last_buy_time,
         check_tradable,

@@ -8,11 +8,12 @@ from datetime import date, datetime, timedelta, timezone
 
 #Third Party Libraries
 import pandas as pd
+import pyodbc
 import pytest
 
 #Local Imports
 from execution.broker import BrokerOrder, OrderRejected
-from exits import ExitWatch, close_position, run_exits
+from exits import ExitWatch, ShareBook, close_position, run_exits
 from exit_samples import (CALENDAR, MIDDAY, OPEN, CommitCounter, FakeExitBroker, add_strategy, alpaca_unavailable,
                           bracket_position, sell_rows, strategy_id, ticker_id)
 from storage.orders import insert_order
@@ -32,9 +33,10 @@ def alerts(monkeypatch):
         monkeypatch.setattr(f"{module}.send_critical", sent.append)
     return sent
 
-def sweep(conn, broker, at, watch=None, calendar=CALENDAR):
-    """Run one sweep at a naive UTC time with no real waiting"""
-    return run_exits(conn, broker, calendar, at.replace(tzinfo=timezone.utc), watch or ExitWatch(), sleep=[].append)
+def sweep(conn, broker, at, watch=None, calendar=CALENDAR, book=None):
+    """Run one sweep at a naive UTC time with no real waiting, from book's count (a fresh one unless given)"""
+    return run_exits(conn, broker, calendar, at.replace(tzinfo=timezone.utc), watch or ExitWatch(),
+                     book or ShareBook(broker), sleep=[].append)
 
 def test_closed_market_does_nothing(conn, alerts):
     """Leave everything alone outside regular hours"""
@@ -192,3 +194,95 @@ def test_watch_forgets_a_position_once_it_closes(conn, alerts):
     sweep(conn, FakeExitBroker(), MIDDAY, watch)
 
     assert 999999 not in watch.closing
+
+def three_holders(conn) -> tuple:
+    """alpha and beta holding 10 AAPL each, gamma 10 MSFT, all day positions; returns (their samples, the broker)"""
+    samples = (bracket_position(conn, add_strategy(conn, "alpha"), number=1),
+               bracket_position(conn, add_strategy(conn, "beta"), number=2),
+               bracket_position(conn, add_strategy(conn, "gamma"), ticker="MSFT", number=3))
+    orders = [order for sample in samples for order in sample["orders"]]
+    return samples, FakeExitBroker(orders, positions={"AAPL": 20, "MSFT": 10})
+
+def test_bug_before_anything_was_sent_leaves_every_other_position_closing(conn, alerts, monkeypatch):
+    """Keep closing every other position, the same ticker's included, when one close hits a bug before any sell
+    was sent (rolled back, alerted once): its count is still right, so one bad position never holds the others"""
+    import exits.sweep
+    real = exits.sweep.close_position
+    (first, _, _), broker = three_holders(conn)
+
+    def alpha_raises(position, *args, **kwargs):
+        if position["position_id"] == first["position"]["position_id"]:
+            raise RuntimeError("boom")
+        return real(position, *args, **kwargs)
+
+    monkeypatch.setattr("exits.sweep.close_position", alpha_raises)
+    watch = ExitWatch()
+
+    report = sweep(conn, broker, CLOSE_START, watch)
+    rollbacks = conn.rollbacks
+    sweep(conn, broker, CLOSE_START + timedelta(minutes=1), watch)
+
+    assert (broker.sells(), rollbacks) == ([("AAPL", 10), ("MSFT", 10)], 1)
+    assert [result.status for result in report.results] == ["error", "sent", "sent"]
+    assert len([alert for alert in alerts if "hit a bug" in alert]) == 1
+
+def test_bug_after_a_sell_was_sent_spends_the_ticker_and_leaves_its_other_positions_alone(conn, alerts, monkeypatch):
+    """Leave the rest of a ticker untouched this sweep (exit orders kept) once a close raised after its sell went
+    out, since the count may be missing that sell; other tickers still close"""
+    import exits.close
+    real, calls = exits.close.place_order, []
+    (_, second, _), broker = three_holders(conn)
+
+    def sends_then_raises(*args, **kwargs):
+        calls.append(1)
+        result = real(*args, **kwargs)
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+        return result
+
+    monkeypatch.setattr("exits.close.place_order", sends_then_raises)
+    watch, book = ExitWatch(), ShareBook(broker)
+
+    report = sweep(conn, broker, CLOSE_START, watch, book=book)
+
+    beta_legs = {order.alpaca_order_id for order in second["orders"]}
+    cancelled = {call[1] for call in broker.calls if call[0] == "cancel"}
+    assert (broker.sells(), book.unusable("AAPL")) == ([("AAPL", 10), ("MSFT", 10)], "spent")
+    assert [result.status for result in report.results] == ["error", "spent", "sent"]
+    assert (beta_legs & cancelled, second["position"]["position_id"] in watch.closing) == (set(), True)
+
+def test_database_error_on_one_close_is_rolled_back_and_the_others_still_close(conn, alerts, monkeypatch):
+    """Roll back a close that failed on the database (not a lost connection), record it, and close the rest"""
+    import exits.sweep
+    real = exits.sweep.close_position
+    (first, _, _), broker = three_holders(conn)
+    denied = pyodbc.ProgrammingError("42000", "The SELECT permission was denied on the object 'orders'")
+
+    def alpha_denied(position, *args, **kwargs):
+        if position["position_id"] == first["position"]["position_id"]:
+            raise denied
+        return real(position, *args, **kwargs)
+
+    monkeypatch.setattr("exits.sweep.close_position", alpha_denied)
+
+    report = sweep(conn, broker, CLOSE_START)
+
+    assert [result.status for result in report.results] == ["database_down", "sent", "sent"]
+    assert (broker.sells(), conn.rollbacks) == ([("AAPL", 10), ("MSFT", 10)], 1)
+
+def test_lost_connection_stops_the_sweep(conn, alerts, monkeypatch):
+    """Stop at a close whose connection was lost: nothing after it is tried this sweep"""
+    import exits.sweep
+    real = exits.sweep.close_position
+    (first, _, _), broker = three_holders(conn)
+
+    def alpha_lost(position, *args, **kwargs):
+        if position["position_id"] == first["position"]["position_id"]:
+            raise pyodbc.OperationalError("08S01", "Communication link failure")
+        return real(position, *args, **kwargs)
+
+    monkeypatch.setattr("exits.sweep.close_position", alpha_lost)
+
+    report = sweep(conn, broker, CLOSE_START)
+
+    assert ([result.status for result in report.results], broker.sells()) == (["database_down"], [])

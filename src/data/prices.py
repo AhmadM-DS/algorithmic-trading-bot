@@ -15,6 +15,7 @@ from alpaca.data.enums import DataFeed
 from alpaca.data.requests import StockLatestTradeRequest
 
 #Local Imports
+from errors import UNREADABLE_ERRORS
 from logger import api_log
 
 class PriceUnavailable(Exception):
@@ -40,8 +41,10 @@ def get_latest_trades(data_client, tickers: list, feed: str) -> dict:
     Returns:
         {ticker: LatestTrade}; empty if tickers is empty
 
+    A ticker whose trade can't be read is left out (logged), so only its buy is stale.
+
     Raises:
-        PriceUnavailable if Alpaca can't be asked
+        PriceUnavailable if Alpaca can't be asked, or its answer can't be read at all
     """
     if not tickers:
         return {}
@@ -50,6 +53,17 @@ def get_latest_trades(data_client, tickers: list, feed: str) -> dict:
         trades = data_client.get_stock_latest_trade(request)
     except (APIError, requests.exceptions.RequestException) as error:
         raise PriceUnavailable(f"No latest trades from Alpaca ({feed}): {error}") from error
-    api_log.debug(f"latest trades ({feed}): {len(trades)} of {len(tickers)} tickers")
-    return {ticker: LatestTrade(price=Decimal(str(trade.price)), at=trade.timestamp.astimezone(timezone.utc))
-            for ticker, trade in trades.items()}
+    try:
+        answers = list(trades.items())
+    except UNREADABLE_ERRORS as error:
+        raise PriceUnavailable(f"Alpaca's latest trades ({feed}) can't be read: {type(error).__name__}: "
+                               f"{error}") from error
+    latest = {}
+    for ticker, trade in answers:
+        try:
+            latest[ticker] = LatestTrade(price=Decimal(str(trade.price)), at=trade.timestamp.astimezone(timezone.utc))
+        except UNREADABLE_ERRORS as error:
+            api_log.warning(f"Latest trade of {ticker} ({feed}) can't be read, left out: {type(error).__name__}: "
+                            f"{error}")
+    api_log.debug(f"latest trades ({feed}): {len(latest)} of {len(tickers)} tickers")
+    return latest

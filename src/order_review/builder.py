@@ -14,6 +14,7 @@ from data.market_calendar import session_times
 from data.prices import PriceUnavailable, get_latest_trades
 from logger import trades_log
 from order_review.facts import OpenOrder, OrderFacts, TradePrice
+from storage.connections import is_connection_error
 from storage.orders import get_open_orders
 from storage.watchlist import get_inactive_tickers
 
@@ -39,12 +40,14 @@ def build_order_facts(conn, data_client, now: datetime, calendar: dict, tickers:
         The OrderFacts
 
     Raises:
-        OrderFactsUnavailable if the database didn't answer
+        OrderFactsUnavailable if the database didn't answer; pyodbc.Error if the connection is lost
     """
     try:
         open_orders = tuple(OpenOrder(row["strategy_id"], row["ticker"], row["side"]) for row in get_open_orders(conn))
         inactive = frozenset(get_inactive_tickers(conn))
     except pyodbc.Error as error:
+        if is_connection_error(error):
+            raise
         raise OrderFactsUnavailable(f"Couldn't read open orders or tickers: {error}") from error
 
     prices_available, trades = None, {}

@@ -4,7 +4,7 @@ Time frame helpers and the data clock (now minus the plan's lag)
 """
 
 #Standard Library
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 #Third Party Libraries
@@ -166,3 +166,36 @@ def is_closed(candle_start: datetime, time_frame: str, as_of: datetime, calendar
         True if the candle ended at or before as_of
     """
     return candle_end(candle_start, time_frame, calendar) <= as_of
+
+def _day_starts(day, time_frame: str, calendar: dict) -> list:
+    """Return the start of every candle on one trading day (one midnight-New-York start for session kinds)"""
+    if kind(time_frame) == "session":
+        return [datetime.combine(day, time(0), tzinfo=ZoneInfo(NEW_YORK)).astimezone(timezone.utc)]
+    step, start, close = timedelta(minutes=to_minutes(time_frame)), calendar[day]["open"], calendar[day]["close"]
+    starts = []
+    while start < close:
+        starts.append(start)
+        start += step
+    return starts
+
+def latest_close(time_frame: str, as_of: datetime, calendar: dict) -> datetime | None:
+    """Return when the newest candle that has finished by as_of ended, which identifies that candle
+
+    Walks the calendar's trading days back from as_of's New York date, so before the open it's the previous
+    trading day's last candle, and on a weekend or holiday the last trading day's.
+
+    Parameters:
+        time_frame (str): A key in TIME_FRAMES
+        as_of (datetime): The data clock from data_now, in UTC
+        calendar (dict): Trading days from market_calendar.get_calendar
+
+    Returns:
+        The candle's end in UTC, or None if no candle in the calendar has finished by as_of
+    """
+    today = as_of.astimezone(ZoneInfo(NEW_YORK)).date()
+    for day in sorted((d for d in calendar if d <= today), reverse=True):
+        ends = [candle_end(start, time_frame, calendar) for start in _day_starts(day, time_frame, calendar)]
+        finished = [end for end in ends if end <= as_of]
+        if finished:
+            return max(finished)
+    return None

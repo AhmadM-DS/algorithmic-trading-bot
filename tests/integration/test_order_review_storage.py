@@ -18,6 +18,7 @@ from order_review import (OrderFacts, TradePrice, build_order_facts, record_pric
                           save_order_review)
 from order_review.records import PRICES_BACK, PRICES_DOWN
 from risk import RiskRequest, build_context
+from fill_samples import CommitCounter
 from risk_samples import FakeBroker, add_signal, add_strategy, aware, db_now, events, open_position, ticker_id
 from storage.orders import get_open_orders, get_pending_buys, insert_order
 from storage.watchlist import set_ticker_active
@@ -26,19 +27,6 @@ from watchlist.builder import build_watchlist
 from watchlist.tradable import sync_tradable
 
 PROFILE = {"price_feed": "iex", "max_price_age_seconds": 120}
-
-class CommitCounter:
-    """Wraps the test connection: counts commits instead of making them, so each test still rolls back"""
-
-    def __init__(self, conn):
-        self._conn = conn
-        self.commits = 0
-
-    def commit(self):
-        self.commits += 1
-
-    def __getattr__(self, name):
-        return getattr(self._conn, name)
 
 class FakeDataClient:
     """Stands in for StockHistoricalDataClient's latest-trades call"""
@@ -70,7 +58,7 @@ def calendar_for(day: date, open_hour=14, close_hour=21) -> dict:
 
 def buy_request(strategy_id, ticker="AAPL", price=10.0):
     signal = Signal(side="buy", time_frame="15Min", holding_type="day", stop_price=9.8, target_price=10.4,
-                    reason="test", strategy_version="1.0.0", ticker=ticker, features={})
+                    entry_price=price, reason="test", strategy_version="1.0.0", ticker=ticker, features={})
     return RiskRequest(signal=signal, strategy_id=strategy_id, price=price)
 
 # --- open orders and pending buys
@@ -105,7 +93,7 @@ def test_snapshot_counts_a_pending_buy_against_the_budget(bot_conn):
     strategy_id = add_strategy(bot_conn)
     add_order(bot_conn, strategy_id, status="accepted", quantity=5, price=10)
 
-    context = build_context(bot_conn, FakeBroker(), aware(db_now(bot_conn)), "PAPER")
+    context = build_context(bot_conn, FakeBroker(), aware(db_now(bot_conn)), "PAPER", failed_writes=frozenset())
 
     assert (context.exposure(strategy_id), context.position_count(strategy_id)) == (50.0, 1)
 
@@ -149,7 +137,7 @@ def test_review_is_saved_with_a_naive_utc_time(bot_conn):
     facts = OrderFacts(as_of=now, session_open=now - timedelta(hours=1), session_close=now + timedelta(hours=3),
                        price_feed="iex", max_price_age_seconds=120,
                        latest_trades={"AAPL": TradePrice(10.05, now - timedelta(seconds=5))})
-    context = build_context(bot_conn, FakeBroker(), now, "PAPER")
+    context = build_context(bot_conn, FakeBroker(), now, "PAPER", failed_writes=frozenset())
     review = review_order(buy_request(strategy_id), context, facts)
 
     assert save_order_review(bot_conn, signal_id, review) is True

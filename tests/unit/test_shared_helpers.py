@@ -62,3 +62,27 @@ def test_clear_forgets_every_failure():
     changes.clear()
 
     assert changes.failed("line 3", "bad line") is True
+
+def test_forget_drops_one_failure_without_logging(caplog):
+    """Forget one key silently, so its next failure is logged again and the other keys stay failing"""
+    changes = ChangeLog(LOG)
+    changes.failed("bot", "bot failed")
+    changes.failed("webhook", "webhook failed")
+
+    caplog.clear()
+
+    with caplog.at_level(logging.INFO, logger="test_change_log"):
+        changes.forget("bot")
+
+    assert (caplog.text, "bot" in changes, "webhook" in changes) == ("", False, True)
+
+def test_change_is_sent_to_the_sink_once_when_it_starts_and_once_when_it_ends():
+    """Send the message to notify only on a change, so callers never pair the check with their own send"""
+    changes, sent = ChangeLog(LOG), []
+
+    for _ in range(2):
+        changes.failed("disk", "disk failed", notify=sent.append)
+    for _ in range(2):
+        changes.recovered("disk", "disk back", notify=sent.append)
+
+    assert sent == ["disk failed", "disk back"]

@@ -39,7 +39,7 @@ STRATEGIES = (
 def _buy(ticker="AAPL", strategy_id=LIVE, time_frame="15Min"):
     """Build a buy request for this ticker and strategy at $10"""
     signal = Signal(side="buy", time_frame=time_frame, holding_type="day", stop_price=None, target_price=None,
-                    reason="test", strategy_version="1.0.0", ticker=ticker, features={})
+                    entry_price=10.0, reason="test", strategy_version="1.0.0", ticker=ticker, features={})
     return RiskRequest(signal=signal, strategy_id=strategy_id, price=10.0)
 
 def _context(positions=(), buying_power=1000.0, exits=(), strategies=STRATEGIES, **halts):

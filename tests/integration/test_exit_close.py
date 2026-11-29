@@ -11,9 +11,10 @@ import pytest
 
 #Local Imports
 from execution.broker import OrderRejected
-from exits import ExitWatch, close_position
+from exits import ExitWatch, ShareBook, close_position
 from exit_samples import (MIDDAY, CommitCounter, FakeExitBroker, add_strategy, alpaca_unavailable,
                           bracket_position, leg, order_rows, sell_rows)
+from risk_samples import add_signal
 
 @pytest.fixture
 def conn(bot_conn):
@@ -45,6 +46,17 @@ def test_close_cancels_both_legs_then_sells_every_share(conn, alerts):
     assert broker.sells() == [("AAPL", 10)]
     (sell,) = sell_rows(conn, sample["position"]["position_id"])
     assert (sell.exit_reason, sell.requested_quantity, sell.time_in_force) == ("signal", 10, "day")
+
+def test_signal_sell_carries_its_signal_id(conn, alerts):
+    """Save the signal's id on a signal sell, so the sell's outcome joins to the signal that asked for it"""
+    strategy_id = add_strategy(conn)
+    sample = bracket_position(conn, strategy_id)
+    signal_id = add_signal(conn, strategy_id, MIDDAY)
+
+    close(conn, FakeExitBroker(sample["orders"], positions={"AAPL": 10}), sample, signal_id=signal_id)
+
+    (sell,) = sell_rows(conn, sample["position"]["position_id"])
+    assert sell.signal_id == signal_id
 
 def test_close_saves_the_cancelled_legs(conn, alerts):
     """Save each leg's canceled status, so a restart sees the close was started"""
@@ -129,15 +141,15 @@ def test_two_strategies_in_one_ticker_each_sell_their_own_shares(conn, alerts):
     """Sell 20 for B (its stop sold 30, not booked yet) and 50 for A, whichever closes first"""
     first = bracket_position(conn, add_strategy(conn, "alpha"), shares=50, number=1)
     second = bracket_position(conn, add_strategy(conn, "beta"), shares=50, number=2)
-    broker = FakeExitBroker(first["orders"] + second["orders"],
+    broker = FakeExitBroker(first["orders"] + second["orders"], positions={"AAPL": 70},
                             polls={"stop-2": [leg(second, "stop", "canceled", filled=30)]})
-    shares = {"AAPL": 70}
+    book = ShareBook(broker)
 
-    b = close(conn, broker, second, shares=shares)
-    a = close(conn, broker, first, shares=shares)
+    b = close(conn, broker, second, book=book)
+    a = close(conn, broker, first, book=book)
 
     assert (b.quantity, a.quantity) == (20, 50)
-    assert shares == {"AAPL": 0}
+    assert book.available("AAPL") == 0
 
 def test_alpaca_holding_less_caps_the_sell(conn, alerts):
     """Sell no more than Alpaca holds, so a stale count can never open a short"""
@@ -148,15 +160,16 @@ def test_alpaca_holding_less_caps_the_sell(conn, alerts):
 
     assert result.quantity == 7
 
-def test_alpaca_short_sells_nothing_and_alerts(conn, alerts):
-    """Send no sell and a critical alert when Alpaca shows a negative share count"""
+def test_alpaca_short_sells_nothing_keeps_the_exit_orders_and_alerts(conn, alerts):
+    """Send no sell and a critical alert when Alpaca shows a negative share count, and leave the stop and target
+    working while the account is checked by hand"""
     sample = bracket_position(conn, add_strategy(conn))
     broker = FakeExitBroker(sample["orders"], positions={"AAPL": -5})
 
     result = close(conn, broker, sample)
 
     assert result.status == "short"
-    assert broker.sells() == []
+    assert [call for call in broker.calls if call[0] in ("sell", "cancel")] == []
     assert "short" in alerts[0]
 
 def test_sell_already_out_does_nothing(conn, alerts):
@@ -181,26 +194,39 @@ def test_alpaca_down_during_cancel_sells_nothing(conn, alerts):
     assert result.status == "broker_unavailable"
     assert broker.sells() == []
 
-def test_no_share_counts_sells_nothing(conn, alerts):
-    """Never sell blind: no sell when Alpaca's positions can't be read"""
+def test_no_share_counts_sells_nothing_and_keeps_the_exit_orders(conn, alerts):
+    """Never sell blind: no sell when Alpaca's positions can't be read, and the stop and target stay working"""
     sample = bracket_position(conn, add_strategy(conn))
     broker = FakeExitBroker(sample["orders"], positions_error=alpaca_unavailable())
 
     result = close(conn, broker, sample)
 
     assert result.status == "broker_unavailable"
-    assert broker.sells() == []
+    assert [call for call in broker.calls if call[0] in ("sell", "cancel")] == []
+
+def test_spent_ticker_is_left_alone_for_the_next_sweep(conn, alerts):
+    """Leave a position whose ticker is spent this cycle untouched (stop and target kept), with its close started
+    in the watch so the next sweep sells it"""
+    sample = bracket_position(conn, add_strategy(conn))
+    broker = FakeExitBroker(sample["orders"], positions={"AAPL": 10})
+    book, watch = ShareBook(broker), ExitWatch()
+    book.sending("AAPL")
+
+    result = close(conn, broker, sample, book=book, watch=watch)
+
+    assert (result.status, broker.calls) == ("spent", [])
+    assert watch.reason(sample["position"]["position_id"]) == "signal"
 
 def test_rejected_sell_keeps_the_share_count(conn, alerts):
     """Leave the running count alone when Alpaca rejects the sell, since no shares left"""
     sample = bracket_position(conn, add_strategy(conn))
-    broker = FakeExitBroker(sample["orders"], sell_error=OrderRejected("asset AAPL is halted"))
-    shares = {"AAPL": 10}
+    broker = FakeExitBroker(sample["orders"], positions={"AAPL": 10}, sell_error=OrderRejected("asset AAPL is halted"))
+    book = ShareBook(broker)
 
-    result = close(conn, broker, sample, shares=shares)
+    result = close(conn, broker, sample, book=book)
 
     assert (result.status, result.detail) == ("rejected", "asset AAPL is halted")
-    assert shares == {"AAPL": 10}
+    assert book.available("AAPL") == 10
 
 def test_price_given_is_saved_as_request_price(conn, alerts):
     """Save the latest price on the sell, or the entry price when none is given"""

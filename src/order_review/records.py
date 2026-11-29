@@ -79,9 +79,14 @@ def log_review(request: RiskRequest, review: OrderReview, facts: OrderFacts, str
     message = f"{', '.join(codes)}: {strategy_name} {side} {ticker}{detail}"
     trades_log.info(message)
     if side == "sell" and "market_closed" in codes:
-        alert(f"Sell of {ticker} for {strategy_name} skipped: the market is closed. If it's a day position it "
-              "stays open overnight with only its bracket stop; check the account.")
+        alert_closed_sell(ticker, strategy_name, alert)
     return message
+
+def alert_closed_sell(ticker: str, strategy_name: str, alert=send_critical):
+    """Alert a sell skipped because the market is closed: that should never happen and could carry a day position
+    overnight (the one message for a reviewed sell and a sell without a snapshot)"""
+    alert(f"Sell of {ticker} for {strategy_name} skipped: the market is closed. If it's a day position it stays "
+          "open overnight with only its bracket stop; check the account.")
 
 def record_price_state(conn, facts: OrderFacts, alert=send_critical) -> str | None:
     """Alert once when the latest-price request starts failing and once when it works again

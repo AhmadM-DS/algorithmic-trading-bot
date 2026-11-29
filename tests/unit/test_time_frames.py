@@ -5,7 +5,7 @@ from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 
 from config.constants import MARKET_DATA_PROFILES
 from data.time_frames import (TIME_FRAMES, to_minutes, kind, fetch_as, to_alpaca,
-                              is_allowed, data_now, candle_end, is_closed)
+                              is_allowed, data_now, candle_end, is_closed, latest_close)
 
 def utc(year, month, day, hour, minute=0):
     return datetime(year, month, day, hour, minute, tzinfo=timezone.utc)
@@ -78,3 +78,23 @@ def test_is_closed_at_exact_end():
     start = utc(2026, 11, 25, 15)
     assert not is_closed(start, "15Min", utc(2026, 11, 25, 15, 14), CALENDAR)
     assert is_closed(start, "15Min", utc(2026, 11, 25, 15, 15), CALENDAR)
+
+def test_latest_close_mid_session_is_the_last_finished_candle():
+    """Return 10:00 New York for 15Min candles at 10:07, since the 10:00-10:15 candle is still open"""
+
+    assert latest_close("15Min", utc(2026, 11, 25, 15, 7), CALENDAR) == utc(2026, 11, 25, 15, 0)
+
+@pytest.mark.parametrize("time_frame, as_of, expected", [
+    pytest.param("15Min", utc(2026, 11, 25, 15, 15), utc(2026, 11, 25, 15, 15), id="exactly at a candle end"),
+    pytest.param("15Min", utc(2026, 11, 27, 14), utc(2026, 11, 25, 21), id="before the open, past the holiday"),
+    pytest.param("4Hour", utc(2026, 11, 27, 18, 5), utc(2026, 11, 27, 18), id="half day caps the 4Hour candle"),
+    pytest.param("1Day", utc(2026, 11, 27, 15), utc(2026, 11, 25, 21), id="1Day before the close"),
+    pytest.param("1Day", utc(2026, 11, 27, 18, 5), utc(2026, 11, 27, 18), id="1Day after the half-day close"),
+    pytest.param("1Day", utc(2026, 11, 28, 17), utc(2026, 11, 27, 18), id="1Day on a weekend"),
+    pytest.param("1Week", utc(2026, 11, 28, 17), utc(2026, 11, 27, 18), id="1Week on a weekend"),
+    pytest.param("15Min", utc(2026, 11, 25, 14), None, id="calendar too short"),
+])
+def test_latest_close_edges(time_frame, as_of, expected):
+    """Find the newest finished candle across exact ends, opens, holidays, half days, sessions and weekends"""
+
+    assert latest_close(time_frame, as_of, CALENDAR) == expected

@@ -44,6 +44,18 @@ def is_duplicate_error(e):
         return True
     return False
 
+def rollback_quietly(conn, what: str):
+    """Undo an unfinished transaction; a connection that's already gone can't, and that's logged, not raised
+
+    Parameters:
+        conn (Connection): The connection the transaction was on
+        what (str): What was being saved, for the log line, e.g. "a signal save"
+    """
+    try:
+        conn.rollback()
+    except pyodbc.Error as error:
+        db_log.warning(f"Couldn't roll back {what}: {error}")
+
 def to_db_time(value):
     """Return a timestamp as naive UTC for a DATETIME2 column
 

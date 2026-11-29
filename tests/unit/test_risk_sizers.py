@@ -23,7 +23,7 @@ LIVE = 3
 SHADOW = 4
 """Strategy id of a shadow strategy with a $0 budget"""
 
-BUY_SIGNAL = Signal(side="buy", time_frame="15Min", holding_type="day", stop_price=None,
+BUY_SIGNAL = Signal(side="buy", time_frame="15Min", holding_type="day", entry_price=10.0, stop_price=None,
                     target_price=None, reason="test", strategy_version="1.0.0", ticker="AAPL", features={})
 """A day-trade buy; the sizer only reads the request's price and strategy"""
 

@@ -13,11 +13,13 @@ import pyodbc
 
 #Local Imports
 from config.constants import CLOSING_ALERT_MINUTES, END_OF_DAY_CLOSE_MINUTES
-from data.market_calendar import session_times
+from data.market_calendar import is_market_open, session_times
 from execution.broker import BrokerUnavailable, OrderRejected
 from exits.close import ExitResult, close_position
+from exits.shares import ShareBook
 from logger import trades_log
 from notifications import send_critical
+from storage.connections import is_connection_error, rollback_quietly
 from storage.exits import get_closing_positions, get_open_buys, get_open_position, get_positions_by_holding_type
 
 DONE_TRYING = ("sent", "nothing_to_sell")
@@ -26,8 +28,8 @@ DONE_TRYING = ("sent", "nothing_to_sell")
 class ExitReport:
     """What one sweep did
 
-    status: "done", "market_closed" (nothing runs outside regular hours), "database_down" or "broker_unavailable"
-    (no positions read, or no share counts, so nothing was sold).
+    status: "done", "market_closed" (nothing runs outside regular hours) or "database_down" (no positions read, so
+    nothing was sold). Each position's outcome is in results; the share count lives in the cycle's ShareBook.
     """
     status: str
     results: tuple = ()
@@ -107,14 +109,19 @@ def _alert_if_stuck(watch, position: dict, exit_reason: str, result: ExitResult,
                   f"{result.status} {result.detail}. Its stop may already be cancelled; the bot keeps trying "
                   "every minute.")
 
-def run_exits(conn, broker, calendar: dict, now: datetime, watch, prices: dict | None = None,
-              sleep=time.sleep) -> ExitReport:
+def run_exits(conn, broker, calendar: dict, now: datetime, watch, book: ShareBook | None = None,
+              prices: dict | None = None, sleep=time.sleep) -> ExitReport:
     """Close every position that has to close now; safe to call every minute
 
     Runs only in regular hours. Closes, in this order: day positions opened on an earlier trading day (one
     critical alert each), day positions once END_OF_DAY_CLOSE_MINUTES before the close is reached (after
-    cancelling day buys still waiting), and positions whose close was started but hasn't finished. Alpaca's
-    share counts are read once and lowered by each sell, so two positions in one ticker can't oversell.
+    cancelling day buys still waiting), and positions whose close was started but hasn't finished (a signal
+    sell is retried with its signal_id). Every close draws from the cycle's one share count (book), so two
+    positions in one ticker can't oversell. A close that fails on the database or hits a bug is rolled back, and
+    the other positions still close; one that failed while its sell may be out leaves its ticker spent in the book
+    (close_position's sending mark), so that ticker's other positions are left alone (result "spent", exit orders
+    untouched) and retried next cycle from a fresh count. A bug is alerted once per position and its result is
+    "error". A lost connection stops the sweep.
 
     Parameters:
         conn (Connection): An open database connection
@@ -122,15 +129,17 @@ def run_exits(conn, broker, calendar: dict, now: datetime, watch, prices: dict |
         calendar (dict): Trading days from market_calendar.get_calendar
         now (datetime): The real time now, timezone-aware
         watch (ExitWatch): What the exits remember between cycles
+        book (ShareBook | None): The cycle's one share count, shared with its signal sells; None reads a new one
         prices (dict | None): {ticker: latest price}, saved as each sell's request_price
         sleep (callable): How to wait; tests pass one that doesn't
 
     Returns:
         An ExitReport
     """
-    session_open, session_close = session_times(calendar, now)
-    if session_open is None or not session_open <= now < session_close:
+    if not is_market_open(calendar, now):
         return ExitReport("market_closed")
+    session_open, session_close = session_times(calendar, now)
+    book = ShareBook(broker) if book is None else book
     stamp = _naive_utc(now)
     due_types = [holding_type for holding_type in END_OF_DAY_CLOSE_MINUTES
                  if now >= close_time(session_close, holding_type)]
@@ -151,28 +160,39 @@ def run_exits(conn, broker, calendar: dict, now: datetime, watch, prices: dict |
     for position, exit_reason, _ in plan:
         watch.start(position["position_id"], exit_reason, stamp)
 
-    try:
-        shares = broker.get_positions()
-    except BrokerUnavailable as error:
-        trades_log.warning(f"Exits wait: no share counts from Alpaca: {error}")
-        for position, exit_reason, _ in plan:
-            failed = ExitResult(position["position_id"], "broker_unavailable", detail=str(error))
-            _alert_if_stuck(watch, position, exit_reason, failed, stamp)
-        return ExitReport("broker_unavailable", cancelled_buys=cancelled)
-
     results = []
     for position, exit_reason, leftover in plan:
-        if leftover and watch.first_time(("leftover", position["position_id"])):
-            send_critical(f"Day position {position['position_id']} ({position['strategy']} {position['ticker']}, "
+        position_id, ticker = position["position_id"], position["ticker"]
+        if leftover and watch.first_time(("leftover", position_id)):
+            send_critical(f"Day position {position_id} ({position['strategy']} {ticker}, "
                           f"opened {position['opened_at']:%Y-%m-%d %H:%M} UTC) was still open at today's open. "
                           "Closing it now.")
+        signal_id = (watch.signal_id(position_id) or position.get("last_signal_id")) if exit_reason == "signal" \
+            else None
         try:
-            result = close_position(position, exit_reason, conn, broker, shares=shares,
-                                    price=(prices or {}).get(position["ticker"]), now=stamp, watch=watch, sleep=sleep)
+            result = close_position(position, exit_reason, conn, broker, book=book,
+                                    price=(prices or {}).get(ticker), now=stamp, watch=watch, sleep=sleep,
+                                    signal_id=signal_id)
         except pyodbc.Error as error:
-            trades_log.error(f"Exits stopped at position {position['position_id']}: the database failed: {error}")
-            results.append(ExitResult(position["position_id"], "database_down", detail=str(error)))
-            break
+            results.append(ExitResult(position_id, "database_down", detail=str(error)))
+            if is_connection_error(error):
+                trades_log.error(f"Exits stopped at position {position_id}: the database connection was lost: "
+                                 f"{error}")
+                break
+            rollback_quietly(conn, f"the close of position {position_id}")
+            trades_log.error(f"Close of position {position_id} failed on the database: {error}; the other "
+                             "positions still close")
+            continue
+        except Exception as error:
+            rollback_quietly(conn, f"the close of position {position_id}")
+            trades_log.error(f"Close of position {position_id} hit a bug; the other positions still close",
+                             exc_info=error)
+            if watch.first_time(("bug", position_id)):
+                send_critical(f"Closing position {position_id} ({position['strategy']} {ticker}, {exit_reason}) hit "
+                              f"a bug: {type(error).__name__}: {error}. The other positions still close; the bot "
+                              "retries it every minute.")
+            results.append(ExitResult(position_id, "error", detail=f"{type(error).__name__}: {error}"))
+            continue
         results.append(result)
         _alert_if_stuck(watch, position, exit_reason, result, stamp)
     return ExitReport("done", tuple(results), cancelled)

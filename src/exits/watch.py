@@ -9,30 +9,47 @@ from datetime import datetime, timedelta
 
 @dataclass(frozen=True)
 class Closing:
-    """One position the bot is closing: why, and since when (naive UTC)"""
+    """One position the bot is closing: why, since when (naive UTC), and the signal that asked for it (None for
+    exits)"""
     exit_reason: str
     since: datetime
+    signal_id: int | None = None
 
 class ExitWatch:
     """What the exits remember between cycles; the engine keeps one for as long as it runs
 
-    Lost on a restart, which only restarts the stuck-close clock: the positions themselves are found again from
-    the database (end-of-day, earlier-day leftovers and sells already tried).
+    Lost on a restart. A close that already sent a sell is found again from the database (end-of-day positions,
+    earlier-day leftovers and sells already tried), so only its stuck-close clock restarts; a signal sell handed
+    to the sweep before any sell was sent lives only here, so a restart loses it (the strategy signals again, or
+    a day position closes at the end of the day).
     """
 
     def __init__(self):
         self.closing = {}
         self._sent = set()
 
-    def start(self, position_id: int, exit_reason: str, now: datetime):
-        """Start the clock on a close, keeping the first reason and time if it's already running
+    def start(self, position_id: int, exit_reason: str, now: datetime, signal_id: int | None = None):
+        """Start the clock on a close, keeping the first reason, time and signal if it's already running
 
         Parameters:
             position_id (int): The position being closed
             exit_reason (str): Why, e.g. "end_of_day" or "signal"
             now (datetime): The time now, naive UTC
+            signal_id (int | None): The signal that asked for the sell; None for exits
         """
-        self.closing.setdefault(position_id, Closing(exit_reason, now))
+        self.closing.setdefault(position_id, Closing(exit_reason, now, signal_id))
+
+    def signal_id(self, position_id: int) -> int | None:
+        """Return the signal a running close was asked for by, or None (an exit, or not being closed)
+
+        Parameters:
+            position_id (int): The position
+
+        Returns:
+            The signal_id, or None
+        """
+        closing = self.closing.get(position_id)
+        return closing.signal_id if closing else None
 
     def reason(self, position_id: int) -> str | None:
         """Return the exit reason a running close started with, or None if the position isn't being closed

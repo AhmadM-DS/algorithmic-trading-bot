@@ -52,7 +52,7 @@ def get_open_position(conn, position_id: int) -> dict | None:
     return rows[0] if rows else None
 
 def get_closing_positions(conn) -> list:
-    """Return the open positions the bot has already tried to sell, with the reason of its latest try
+    """Return the open positions the bot has already tried to sell, with the reason and signal of its latest try
 
     "Tried to sell" = the position has a sell order that isn't a bracket leg and isn't manual, so a close that
     failed (or is still filling) is found again after a restart.
@@ -61,12 +61,14 @@ def get_closing_positions(conn) -> list:
         conn (Connection): An open database connection
 
     Returns:
-        The same dicts as get_positions_by_holding_type plus "last_exit_reason", oldest position first
+        The same dicts as get_positions_by_holding_type plus "last_exit_reason" and "last_signal_id" (None for an
+        exit), oldest position first
     """
     cursor = conn.cursor()
     cursor.execute(
-        f"SELECT {POSITION_COLUMNS}, s.exit_reason AS last_exit_reason FROM v_open_positions v "
-        "CROSS APPLY (SELECT TOP 1 o.exit_reason FROM orders o WHERE o.position_id = v.position_id "
+        f"SELECT {POSITION_COLUMNS}, s.exit_reason AS last_exit_reason, s.signal_id AS last_signal_id "
+        "FROM v_open_positions v "
+        "CROSS APPLY (SELECT TOP 1 o.exit_reason, o.signal_id FROM orders o WHERE o.position_id = v.position_id "
         "AND o.side = 'sell' AND o.parent_order_id IS NULL AND o.exit_reason <> 'manual' "
         "ORDER BY o.order_id DESC) s "
         "ORDER BY v.opened_at, v.position_id",

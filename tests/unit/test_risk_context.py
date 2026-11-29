@@ -265,3 +265,14 @@ def test_with_pending_buy_returns_a_new_snapshot():
 
     assert (len(added.pending(MOMENTUM, "AMD")), len(CONTEXT.pending_buys)) == (1, 0)
 
+def test_failed_write_blocks_buys_in_a_copy():
+    """Add a failing save to a copy of the snapshot, so the rest of the cycle's buys see it; the original stays"""
+
+    blocked = CONTEXT.with_failed_write("orders")
+
+    assert (blocked.failed_writes, CONTEXT.failed_writes) == (frozenset({"orders"}), frozenset())
+
+def test_broker_counts_are_alpacas_shares_by_ticker():
+    """Return Alpaca's counts as a new {ticker: shares} dict"""
+
+    assert CONTEXT.broker_counts() == {"AAPL": 6, "TSLA": 1}

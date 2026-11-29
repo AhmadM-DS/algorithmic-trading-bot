@@ -83,25 +83,39 @@ class ChangeLog:
     def __contains__(self, key) -> bool:
         return key in self.failing
 
-    def failed(self, key, message: str) -> bool:
-        """Log message as a warning if key wasn't failing yet; return True when this call logged"""
+    def failed(self, key, message: str, notify=None) -> bool:
+        """Log message as a warning if key wasn't failing yet, and hand it to notify then; return True when this
+        call logged
+
+        notify sends the message on (an alert, or a list the caller sends from); it must never raise, since the key
+        is already marked failing when it's called.
+        """
         if key in self.failing:
             return False
         self.log.warning(message)
         self.failing.add(key)
+        if notify is not None:
+            notify(message)
         return True
 
-    def recovered(self, key, message: str) -> bool:
-        """Log message as info if key was failing; return True when this call logged"""
+    def recovered(self, key, message: str, notify=None) -> bool:
+        """Log message as info if key was failing, and hand it to notify then (it must never raise); return True
+        when this call logged"""
         if key not in self.failing:
             return False
         self.log.info(message)
         self.failing.discard(key)
+        if notify is not None:
+            notify(message)
         return True
 
     def clear(self):
         """Forget every failure, so each is logged again the next time"""
         self.failing.clear()
+
+    def forget(self, key):
+        """Forget one failure without logging (its problem stopped coming up), so it's logged again the next time"""
+        self.failing.discard(key)
 
 # Temporary: old modules log here until they are rewritten. Delete once nothing imports it.
 legacy_log = get_logger("legacy")

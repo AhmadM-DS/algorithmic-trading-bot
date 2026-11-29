@@ -4,8 +4,8 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from data.market_calendar import (get_calendar, last_trading_day, session_times, trading_days_between,
-                                  SESSION_TIME_FRAMES)
+from data.market_calendar import (get_calendar, is_market_open, last_trading_day, session_times,
+                                  trading_days_between, SESSION_TIME_FRAMES)
 from data.time_frames import TIME_FRAMES, candle_end
 
 def utc(year, month, day, hour, minute=0):
@@ -112,3 +112,17 @@ def test_session_times_on_a_closed_day_is_none():
     """Return no session on a day missing from the calendar (a weekend or holiday)"""
 
     assert session_times({}, datetime(2026, 11, 8, 15, 0, tzinfo=timezone.utc)) == (None, None)
+
+@pytest.mark.parametrize("now, expected", [
+    (utc(2026, 11, 25, 14, 30), True),
+    (datetime(2026, 11, 25, 20, 59, 59, tzinfo=timezone.utc), True),
+    (utc(2026, 11, 25, 21), False),
+    (utc(2026, 11, 25, 14, 29), False),
+    (utc(2026, 11, 26, 16), False),
+    (utc(2026, 11, 27, 17, 59), True),
+    (utc(2026, 11, 27, 18), False),
+])
+def test_market_is_open_from_the_open_up_to_the_close(calendar, now, expected):
+    """Count the open but not the close, and know holidays and half days (Nov 26 closed, Nov 27 ends at 13:00)"""
+
+    assert is_market_open(calendar, now) is expected

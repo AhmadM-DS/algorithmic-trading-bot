@@ -31,7 +31,7 @@ UTC_NOW = datetime(2026, 10, 27, 14, 15, tzinfo=timezone.utc)
 def _request(side="buy", strategy_id=LIVE, ticker="AAPL", price=10.0, holding_type="day"):
     """Build a request; buys at $10 size to $250 x 0.20 / $10 = 5 shares"""
     signal = Signal(side=side, time_frame="15Min", holding_type=holding_type, stop_price=None, target_price=None,
-                    reason="test", strategy_version="1.0.0", ticker=ticker, features={})
+                    entry_price=price, reason="test", strategy_version="1.0.0", ticker=ticker, features={})
     return RiskRequest(signal=signal, strategy_id=strategy_id, price=price)
 
 def _context(positions=(), exits=(), broker=(), equity=1000.0, buying_power=1000.0):
@@ -167,6 +167,14 @@ def test_sell_when_alpaca_holds_none_is_skipped():
 
     assert decision.approved_quantity == 0
     assert decision.skip_reason == "nothing_to_sell"
+
+def test_sell_when_alpaca_shows_a_short_is_skipped():
+    """Skip a sell as nothing_to_sell when Alpaca shows fewer than 0 shares, never a negative quantity"""
+    context = _context(positions=[_held(LIVE, "AAPL", 5, 10.0)], broker=[BrokerPosition(ticker="AAPL", shares=-3)])
+
+    decision = decide(_request(side="sell"), context)
+
+    assert (decision.approved_quantity, decision.skip_reason) == (0, "nothing_to_sell")
 
 def test_shadow_sell_is_skipped():
     """Skip a shadow strategy's sell: it holds no real shares"""

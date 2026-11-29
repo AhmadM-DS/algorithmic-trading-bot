@@ -248,6 +248,21 @@ class RiskContext:
         added = PendingBuy(strategy_id=strategy_id, ticker=ticker, quantity=quantity, price=price)
         return replace(self, pending_buys=self.pending_buys + (added,))
 
+    def with_failed_write(self, name: str) -> "RiskContext":
+        """Return a copy of this snapshot with one more failing save, so every buy left in the cycle is blocked
+
+        Parameters:
+            name (str): The save that failed, e.g. "orders"
+
+        Returns:
+            A new RiskContext; this one doesn't change
+        """
+        return replace(self, failed_writes=self.failed_writes | {name})
+
+    def broker_counts(self) -> dict:
+        """Return Alpaca's shares per ticker as a new {ticker: shares} dict"""
+        return {position.ticker: position.shares for position in self.broker_positions}
+
     def shares_held(self, strategy_id: int, ticker: str) -> int:
         """Return how many shares of a ticker one strategy holds across its open positions
 

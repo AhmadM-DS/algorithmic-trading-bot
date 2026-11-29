@@ -1,6 +1,7 @@
 """
 fill_samples.py
-Shared sample orders and Alpaca messages for the fill stream's integration tests
+Shared sample orders and Alpaca messages for the fill stream's integration tests, and the connection fakes that
+count commits or fail on a chosen statement
 """
 
 #Standard Library
@@ -38,6 +39,37 @@ class CommitCounter:
 
     def __getattr__(self, name):
         return getattr(self._conn, name)
+
+class FailingConnection(CommitCounter):
+    """A CommitCounter that raises error when a statement starting with sql runs"""
+
+    def __init__(self, conn, sql, error):
+        super().__init__(conn)
+        self.sql, self.error = sql, error
+
+    def _check(self, sql):
+        if sql.lstrip().startswith(self.sql):
+            raise self.error
+
+    def execute(self, sql, *params):
+        self._check(sql)
+        return self._conn.execute(sql, *params)
+
+    def cursor(self):
+        return FailingCursor(self._conn.cursor(), self)
+
+class FailingCursor:
+    """A cursor that asks its FailingConnection before each statement"""
+
+    def __init__(self, cursor, owner):
+        self._cursor, self._owner = cursor, owner
+
+    def execute(self, sql, *params):
+        self._owner._check(sql)
+        return self._cursor.execute(sql, *params)
+
+    def __getattr__(self, name):
+        return getattr(self._cursor, name)
 
 def add_strategy(conn, name="momentum", time_frame="15Min", holding_type="day") -> int:
     """Register a strategy and return its id"""
