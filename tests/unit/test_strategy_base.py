@@ -170,6 +170,14 @@ def test_sell_has_no_stop_or_target():
     assert signal.stop_price is None
     assert signal.target_price is None
 
+def test_signal_keeps_the_entry_price_it_was_built_from():
+    """Carry the strategy's entry price on the signal so risk sizes at the price the strategy decided on"""
+    strategy = CompleteStrategy()
+
+    signal = strategy.make_signal(ticker="AAPL", side="buy", reason="test", entry_price=33.3, features={})
+
+    assert signal.entry_price == pytest.approx(33.3)
+
 def test_unknown_side_raises_value_error():
     """Reject a side that isn't buy or sell"""
     strategy = CompleteStrategy()
@@ -194,6 +202,21 @@ def test_disabled_holding_type_fails_check_settings():
     strategy = SwingStrategy()
     with pytest.raises(ValueError, match="isn't enabled"):
         strategy.check_settings(DELAYED_PROFILE)
+
+def test_strategy_is_a_stock_strategy_unless_it_says_otherwise():
+    """Default every strategy to the stock asset class"""
+
+    assert CompleteStrategy().ASSET_CLASS == "stock"
+
+def test_asset_class_not_enabled_fails_check_settings():
+    """Reject an options strategy while only stocks are enabled, so it's skipped at startup"""
+
+    class OptionsStrategy(CompleteStrategy):
+        """Fake strategy that trades options"""
+        ASSET_CLASS = "option"
+
+    with pytest.raises(ValueError, match=r"ASSET_CLASS 'option' isn't enabled. Expected one of \['stock'\]"):
+        OptionsStrategy().check_settings(DELAYED_PROFILE)
 
 def test_every_invalid_setting_reported_at_once():
     """Confirm all invalid settings are reported instead of failing at one"""

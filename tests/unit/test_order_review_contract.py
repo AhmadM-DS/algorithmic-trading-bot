@@ -28,7 +28,7 @@ def _request(side="buy", strategy_id=LIVE, ticker="AAPL", price=10.0, holding_ty
     buy = side == "buy"
     signal = Signal(side=side, time_frame="15Min", holding_type=holding_type, stop_price=9.8 if buy else None,
                     target_price=10.4 if buy else None, reason="test", strategy_version="1.0.0", ticker=ticker,
-                    features={})
+                    entry_price=price, features={})
     return RiskRequest(signal=signal, strategy_id=strategy_id, price=price)
 
 def _context(kill_switch=False, held=0):
@@ -91,6 +91,29 @@ def test_prices_down_skips_every_buy_as_stale():
     review = review_order(_request(), _context(), _facts(price=None))
 
     assert (review.decision.skip_reason, review.price_check.check_price) == ("stale_price", None)
+
+def _buy_with_exits(stop, target):
+    """The $10 buy with its stop and target replaced"""
+    request = _request()
+    return replace(request, signal=replace(request.signal, stop_price=stop, target_price=target))
+
+def test_buy_whose_stop_rounds_onto_the_price_is_skipped():
+    """Skip a buy whose $9.995 stop rounds to $10.00, the send price, instead of saving it as taken"""
+    review = review_order(_buy_with_exits(9.995, 10.4), _context(), _facts(price=10.0))
+
+    assert review.decision.failed_checks == ("invalid_exit_prices",)
+
+def test_buy_whose_fresh_price_reached_the_target_is_skipped():
+    """Judge the bracket at the fresh $10.40 trade it would be sent at, not the signal's $10, where it was valid"""
+    review = review_order(_request(), _context(), _facts(price=10.4))
+
+    assert review.decision.failed_checks == ("invalid_exit_prices", "price_moved")
+
+def test_buy_without_a_stop_is_skipped():
+    """Skip a buy with no stop: it can't be sent as a bracket"""
+    review = review_order(_buy_with_exits(None, 10.4), _context(), _facts())
+
+    assert review.decision.failed_checks == ("invalid_exit_prices",)
 
 def test_shadow_buy_still_gets_the_order_checks_recorded():
     """Keep shadow first, and still record what the order checks would have said"""

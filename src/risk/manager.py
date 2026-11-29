@@ -98,13 +98,28 @@ def _log_zero_quantity(request: RiskRequest, context: RiskContext, sizing):
 
 def _decide_sell(request: RiskRequest, context: RiskContext) -> Decision:
     """Sell what this strategy holds, capped by what Alpaca holds so it can never go short"""
-    if context.strategy(request.strategy_id).mode == "shadow":
+    ticker = request.signal.ticker
+    return decide_sell(context.strategy(request.strategy_id).mode, context.shares_held(request.strategy_id, ticker),
+                       context.broker_shares(ticker))
+
+def decide_sell(mode: str | None, held: int, broker: int) -> Decision:
+    """Return a sell's decision, the one sell rule for every path (with a snapshot or without, D10)
+
+    A shadow strategy never sells. Otherwise it sells what both the database and Alpaca hold, so it can never go
+    short; nothing to sell (or a short at Alpaca) is skipped as nothing_to_sell.
+
+    Parameters:
+        mode (str | None): The strategy's mode; None (not known) isn't held back
+        held (int): Shares the strategy holds in the ticker by the database
+        broker (int): Shares Alpaca holds of the ticker for the whole account
+
+    Returns:
+        The Decision, sized from held
+    """
+    if mode == "shadow":
         return Decision(approved_quantity=0, skip_reason="shadow", failed_checks=("shadow",),
                         sizer="held_shares", sized_quantity=0)
-
-    held = context.shares_held(request.strategy_id, request.signal.ticker)
-    broker = context.broker_shares(request.signal.ticker)
-    quantity = min(held, broker)
+    quantity = max(min(held, broker), 0)
     if quantity == 0:
         return Decision(approved_quantity=0, skip_reason="nothing_to_sell", failed_checks=("nothing_to_sell",),
                         sizer="held_shares", sized_quantity=held)

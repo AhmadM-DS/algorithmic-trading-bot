@@ -189,19 +189,21 @@ def _budget_events(state: StrategyState, context: RiskContext, latest: str | Non
         events.append(RiskEvent(BUDGET_ROOM, state.strategy_id, "health",
                                 f"{state.name}: room for a full slot again (${room:.2f} of ${state.trading_budget:.2f})."))
 
-def build_context(conn, broker, now: datetime, trading_mode: str) -> RiskContext:
+def build_context(conn, broker, now: datetime, trading_mode: str, *, failed_writes) -> RiskContext:
     """Return this cycle's snapshot with every halt worked out, plus the states that started this cycle
 
     Nothing is kept in memory between cycles: a restart builds the same snapshot. Halts that lock (kill
     switch, daily halt, drawdown limit) stay on while their bot_events row counts, whatever the numbers
     say now; record_risk_events writes the rows for the snapshot's events. Halts apply to live strategies
-    with a budget only. Doesn't write anything.
+    with a budget only. Doesn't write anything. failed_writes is the one input kept by the caller, not the
+    database: a save that fails while the snapshot is in use counts from the next snapshot.
 
     Parameters:
         conn (Connection): An open database connection
         broker (AlpacaBroker): Asked for the account and its positions (2 calls)
         now (datetime): The time now, timezone-aware
         trading_mode (str): "PAPER" or "LIVE", picks RISK_EQUITY_CAP
+        failed_writes (set | frozenset): Names of the bot's own saves failing now; any blocks every buy
 
     Returns:
         The RiskContext
@@ -232,4 +234,5 @@ def build_context(conn, broker, now: datetime, trading_mode: str) -> RiskContext
         paused, limit = _drawdown_check(state, base, state.strategy_id in drawdown_locked, events)
         _budget_events(state, base, latest_budget.get(state.strategy_id), events)
         strategies.append(replace(state, halted_holding_types=halted, drawdown_paused=paused, drawdown_limit=limit))
-    return replace(base, strategies=tuple(strategies), kill_switch=kill_switch, events=tuple(events))
+    return replace(base, strategies=tuple(strategies), kill_switch=kill_switch, events=tuple(events),
+                   failed_writes=frozenset(failed_writes))

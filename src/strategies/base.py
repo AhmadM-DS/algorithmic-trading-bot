@@ -14,7 +14,8 @@ import pandas as pd
 from strategies.signals import Signal
 from data.market_calendar import NEW_YORK
 from data.time_frames import is_allowed, kind, to_minutes, TIME_FRAMES
-from config.constants import ENABLED_HOLDING_TYPES, MARKET_OPEN_TIME, MARKET_CLOSE_TIME, SEED_TOLERANCE
+from config.constants import (ENABLED_ASSET_CLASSES, ENABLED_HOLDING_TYPES, MARKET_OPEN_TIME, MARKET_CLOSE_TIME,
+                              SEED_TOLERANCE)
 from indicators.indicators import candles_needed
 
 REQUIRED_SETTINGS = ["NAME", "TIME_FRAME", "DEFAULT_HOLDING_TYPE", "LOOKBACK_WINDOW", "VERSION"]
@@ -26,6 +27,7 @@ class Strategy(ABC):
     NAME = None
     TIME_FRAME = None
     DEFAULT_HOLDING_TYPE = None
+    ASSET_CLASS = "stock"
     TRADING_WINDOW = None
     INDICATORS = ()
     STOP_PERCENT_FROM_ENTRY = 0.02
@@ -51,7 +53,7 @@ class Strategy(ABC):
         """Check that this strategy's settings are complete and can work together
 
         Missing settings are reported first, on their own. Otherwise every other problem
-        (time frame, holding type, trading window, indicators, lookback) is collected and
+        (time frame, holding type, asset class, trading window, indicators, lookback) is collected and
         reported in one error.
 
         Parameters:
@@ -115,6 +117,8 @@ class Strategy(ABC):
             problems.append(f"TIME_FRAME {self.TIME_FRAME!r} is shorter than the market data plan's minimum of {profile['min_time_frame_minutes']!r} minutes")
         if self.DEFAULT_HOLDING_TYPE not in ENABLED_HOLDING_TYPES:
             problems.append(f"DEFAULT_HOLDING_TYPE {self.DEFAULT_HOLDING_TYPE!r} isn't enabled. Expected one of {ENABLED_HOLDING_TYPES}")
+        if self.ASSET_CLASS not in ENABLED_ASSET_CLASSES:
+            problems.append(f"ASSET_CLASS {self.ASSET_CLASS!r} isn't enabled. Expected one of {ENABLED_ASSET_CLASSES}")
         if problems:
             raise ValueError(f"{type(self).__name__} has invalid settings: " + "; ".join(problems))
 
@@ -143,7 +147,7 @@ class Strategy(ABC):
             ticker (str): The stock symbol
             side (str): "buy" or "sell"
             reason (str): Why the strategy fired
-            entry_price (float): The price the signal is based on
+            entry_price (float | None): The price the signal is based on; a sell needs none
             features (dict): Inputs known at decision time
 
         Returns:
@@ -161,5 +165,5 @@ class Strategy(ABC):
         else:
             raise ValueError(f"Unknown side {side!r}. Expected 'buy' or 'sell'")
         return Signal(side=side, time_frame=self.TIME_FRAME, holding_type=self.DEFAULT_HOLDING_TYPE,
-                      stop_price=stop_price, target_price=target_price, reason=reason,
+                      entry_price=entry_price, stop_price=stop_price, target_price=target_price, reason=reason,
                       strategy_version=self.VERSION, ticker=ticker, features=features)

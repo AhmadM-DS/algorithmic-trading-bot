@@ -13,7 +13,7 @@ import pytest
 from risk.decisions import Decision, RiskRequest
 from strategies.signals import Signal
 
-BUY_SIGNAL = Signal(side="buy", time_frame="15Min", holding_type="day", stop_price=196.0,
+BUY_SIGNAL = Signal(side="buy", time_frame="15Min", holding_type="day", entry_price=200.0, stop_price=196.0,
                     target_price=208.0, reason="test", strategy_version="1.0.0", ticker="AAPL", features={})
 """A valid day-trade buy signal"""
 
@@ -34,6 +34,21 @@ def test_request_rejects_nan_price():
 
     with pytest.raises(ValueError, match="missing price"):
         RiskRequest(signal=BUY_SIGNAL, strategy_id=3, price=float("nan"))
+
+def test_buy_request_without_a_price_is_rejected():
+    """Raise a ValueError when a buy has no price at all, since it can't be sized"""
+
+    with pytest.raises(ValueError, match="missing price"):
+        RiskRequest(signal=BUY_SIGNAL, strategy_id=4, price=None)
+
+def test_sell_request_needs_no_price():
+    """Accept a sell with no price: sells aren't sized, they sell what's held"""
+    sell = Signal(side="sell", time_frame="15Min", holding_type="day", entry_price=None, stop_price=None,
+                  target_price=None, reason="test", strategy_version="1.0.0", ticker="AAPL", features={})
+
+    request = RiskRequest(signal=sell, strategy_id=5, price=None)
+
+    assert request.price is None
 
 def test_approved_decision_is_created():
     """Accept an approved Decision with no skip reason and no failures"""

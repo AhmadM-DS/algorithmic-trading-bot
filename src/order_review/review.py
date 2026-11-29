@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 
 #Local Imports
 from config.constants import SKIP_PRIORITY
-from order_review.checks import BUY_CHECKS, SELL_CHECKS, PriceCheck, is_fresh, price_check
+from order_review.checks import BUY_CHECKS, SELL_CHECKS, PriceCheck, price_check, send_price
 from order_review.facts import OrderFacts
 from risk import Decision, RiskContext, RiskRequest, decide
 
@@ -20,7 +20,7 @@ class OrderReview:
     price: float
     price_check: PriceCheck | None
 
-def _merge(decision: Decision, failures: list) -> Decision:
+def merge_failures(decision: Decision, failures: list) -> Decision:
     """Add the checks' failures to risk's, ordered by SKIP_PRIORITY so the primary reason is the broadest"""
     if not failures:
         return decision
@@ -49,14 +49,14 @@ def review_order(request: RiskRequest, context: RiskContext, facts: OrderFacts) 
     side, holding_type = request.signal.side, request.signal.holding_type
     if side == "sell":
         failures = [code for check in SELL_CHECKS if (code := check(request, facts)) is not None]
-        return OrderReview(_merge(decide(request, context), failures), request.price, None)
+        return OrderReview(merge_failures(decide(request, context), failures), request.price, None)
     if side != "buy":
         raise ValueError(f"Unknown side {side!r}. Expected 'buy' or 'sell'")
     if holding_type not in BUY_CHECKS:
         raise ValueError(f"No order checks for holding type {holding_type!r}. Expected one of {list(BUY_CHECKS)}")
 
     check = price_check(request, facts)
-    price = check.check_price if is_fresh(check, facts) else request.price
+    price = send_price(request, facts)
     decision = decide(replace(request, price=price), context)
     failures = [code for check_rule in BUY_CHECKS[holding_type] if (code := check_rule(request, facts)) is not None]
-    return OrderReview(_merge(decision, failures), price, check)
+    return OrderReview(merge_failures(decision, failures), price, check)

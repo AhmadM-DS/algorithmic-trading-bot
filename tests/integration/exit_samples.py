@@ -30,14 +30,19 @@ CALENDAR = {
 """Friday Nov 6 and Monday Nov 9, 2026 (9:30-16:00 New York)"""
 
 class CommitCounter:
-    """Wraps the test connection: counts commits instead of making them, so each test still rolls back"""
+    """Wraps the test connection: counts commits and rollbacks instead of making them, so each test still rolls
+    back"""
 
     def __init__(self, conn):
         self._conn = conn
         self.commits = 0
+        self.rollbacks = 0
 
     def commit(self):
         self.commits += 1
+
+    def rollback(self):
+        self.rollbacks += 1
 
     def __getattr__(self, name):
         return getattr(self._conn, name)

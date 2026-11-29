@@ -30,9 +30,10 @@ class AlertRecorder:
 def conn(bot_conn):
     return CommitCounter(bot_conn)
 
-def build(conn, broker=None, trading_mode="PAPER"):
+def build(conn, broker=None, trading_mode="PAPER", failed_writes=frozenset()):
     """Build the snapshot at the database's now"""
-    return build_context(conn, broker or FakeBroker(), aware(db_now(conn)), trading_mode)
+    return build_context(conn, broker or FakeBroker(), aware(db_now(conn)), trading_mode,
+                         failed_writes=failed_writes)
 
 def state(context, strategy_id):
     return context.strategy(strategy_id)
@@ -47,7 +48,12 @@ def move_budget_set_at(conn, strategy_id, days):
 
 def buy(strategy_id, ticker="AAPL", price=10.0):
     signal = Signal(side="buy", time_frame="15Min", holding_type="day", stop_price=None, target_price=None,
-                    reason="test", strategy_version="1.0.0", ticker=ticker, features={})
+                    entry_price=price, reason="test", strategy_version="1.0.0", ticker=ticker, features={})
+    return RiskRequest(signal=signal, strategy_id=strategy_id, price=price)
+
+def sell(strategy_id, ticker="AAPL", price=10.0):
+    signal = Signal(side="sell", time_frame="15Min", holding_type="day", stop_price=None, target_price=None,
+                    entry_price=price, reason="test", strategy_version="1.0.0", ticker=ticker, features={})
     return RiskRequest(signal=signal, strategy_id=strategy_id, price=price)
 
 def test_paper_equity_is_capped(conn):
@@ -393,3 +399,22 @@ def test_audit_failure_ticker_buy_is_skipped_through_the_front_door(conn):
     decision = decide(buy(strategy_id), context)
 
     assert decision.skip_reason == "audit_failure"
+
+def test_failed_write_blocks_buys_but_not_sells(conn):
+    """Skip a buy with "database_write_failed" while a save is failing, and still sell what's held"""
+    strategy_id = add_strategy(conn)
+    open_position(conn, strategy_id, shares=5)
+    context = build(conn, FakeBroker(positions={"AAPL": 5}), failed_writes={"signals"})
+
+    bought, sold = decide(buy(strategy_id), context), decide(sell(strategy_id), context)
+
+    assert (bought.skip_reason, sold.approved_quantity) == ("database_write_failed", 5)
+
+def test_snapshot_keeps_its_own_copy_of_failed_writes(conn):
+    """Leave a snapshot in use unchanged when a save fails after it was built; the next snapshot sees it"""
+    failing = set()
+    context = build(conn, failed_writes=failing)
+
+    failing.add("orders")
+
+    assert context.failed_writes == frozenset()

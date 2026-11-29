@@ -12,8 +12,10 @@ import pytest
 
 #Local Imports
 from order_review.checks import (check_last_buy_time, check_market_open, check_open_order, check_price_moved,
-                                 check_stale_price, check_tradable, last_buy_minutes, price_check)
+                                 check_stale_price, check_tradable, last_buy_minutes, price_check, send_price)
 from order_review.facts import OpenOrder, OrderFacts, TradePrice
+from order_review.review import merge_failures
+from risk import Decision
 from risk.decisions import RiskRequest
 from strategies.signals import Signal
 
@@ -36,7 +38,7 @@ def request(side="buy", ticker="AAPL", price=10.0, stop=9.8, holding_type="day")
     """Build a request; a $10 buy with a $9.80 stop may move 1% (half of the 2% to its stop)"""
     signal = Signal(side=side, time_frame="15Min", holding_type=holding_type, stop_price=stop if side == "buy" else None,
                     target_price=10.4 if side == "buy" else None, reason="test", strategy_version="1.0.0",
-                    ticker=ticker, features={})
+                    entry_price=price, ticker=ticker, features={})
     return RiskRequest(signal=signal, strategy_id=MOMENTUM, price=price)
 
 def trade_at(price, seconds_old=10):
@@ -158,3 +160,32 @@ def test_live_plan_limit_comes_from_the_facts():
     live = replace(facts(trades=trade_at(10.05, seconds_old=61)), max_price_age_seconds=60)
 
     assert check_stale_price(request(), live) == "stale_price"
+
+# --- send_price
+
+def test_buy_is_sent_at_a_fresh_trades_price():
+    """Size and send a buy at the latest trade when it's fresh, so risk checks what the order will cost"""
+
+    assert send_price(request(price=10.0), facts(trades=trade_at(10.05))) == 10.05
+
+def test_buy_is_sent_at_its_signal_price_when_the_trade_is_stale():
+    """Fall back to the signal's price when the latest trade is too old (the buy is skipped as stale anyway)"""
+
+    assert send_price(request(price=10.0), facts(trades=trade_at(10.05, seconds_old=300))) == 10.0
+
+def test_check_failures_merge_with_risks_in_priority_order():
+    """Zero an approved decision when a check fails, and put the broadest reason first"""
+    decision = Decision(approved_quantity=0, skip_reason="nothing_to_sell", failed_checks=("nothing_to_sell",),
+                        sizer="held_shares", sized_quantity=0)
+
+    merged = merge_failures(decision, ["market_closed"])
+
+    assert (merged.approved_quantity, merged.skip_reason, merged.failed_checks) == \
+        (0, "market_closed", ("market_closed", "nothing_to_sell"))
+
+def test_no_check_failure_leaves_the_decision_alone():
+    """Return risk's decision as it is when every check passed"""
+    decision = Decision(approved_quantity=6, skip_reason=None, failed_checks=(), sizer="held_shares",
+                        sized_quantity=6)
+
+    assert merge_failures(decision, []) is decision

@@ -96,6 +96,23 @@ def exit_prices_valid(price: Decimal, stop_price: Decimal, target_price: Decimal
     """
     return Decimal("0") < stop_price <= price - CENT and target_price >= price + CENT
 
+def bracket_prices_valid(price, stop_price, target_price) -> bool:
+    """Check a buy's bracket the way it will be sent: stop and target rounded to the tick, against the price
+
+    The one rule for the pre-order review and for place_order, so the two can't disagree.
+
+    Parameters:
+        price (float | Decimal): The price the buy is sent at
+        stop_price (float | Decimal | None): The strategy's stop-loss price
+        target_price (float | Decimal | None): The strategy's take-profit price
+
+    Returns:
+        True if Alpaca can accept the bracket; False when either exit price is missing
+    """
+    if stop_price is None or target_price is None:
+        return False
+    return exit_prices_valid(Decimal(str(price)), round_to_tick(stop_price), round_to_tick(target_price))
+
 def make_client_order_id(strategy: str, ticker: str, side: str, now: datetime) -> str:
     """Build the bot's ID for a new order: strategy-ticker-side-UTC time-4 random hex
 
@@ -205,7 +222,7 @@ def place_order(request: OrderRequest, conn, broker, now: datetime | None = None
     stop_price = target_price = None
     if request.side == "buy":
         stop_price, target_price = round_to_tick(request.stop_price), round_to_tick(request.target_price)
-        if not exit_prices_valid(Decimal(str(request.price)), stop_price, target_price):
+        if not bracket_prices_valid(request.price, request.stop_price, request.target_price):
             trades_log.warning(f"Skipped {request.strategy} buy of {request.ticker}: stop {stop_price} or target "
                                f"{target_price} on the wrong side of price {request.price}")
             return OrderResult(status="skipped", skip_reason="invalid_exit_prices")

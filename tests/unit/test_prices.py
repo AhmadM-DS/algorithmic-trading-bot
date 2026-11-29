@@ -6,6 +6,7 @@ Unit tests for reading the latest trade per ticker
 #Standard Library
 from datetime import datetime, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 
 #Third Party Libraries
 import pytest
@@ -53,3 +54,22 @@ def test_no_answer_raises_price_unavailable():
 
     with pytest.raises(PriceUnavailable):
         get_latest_trades(client, ["AAPL"], "sip")
+
+@pytest.mark.parametrize("bad", [SimpleNamespace(price=4.32, timestamp=None),
+                                 SimpleNamespace(price="abc", timestamp=None)])
+def test_unreadable_ticker_is_left_out_and_the_others_kept(bad):
+    """Leave out one ticker whose trade can't be read (no time, a price that isn't a number), so only its buy is
+    stale, and keep the others"""
+    at = "2026-11-09T15:00:05.123Z"
+    client = FakeDataClient({"AAPL": bad, "MSFT": trade("MSFT", 4.32, at)})
+
+    trades = get_latest_trades(client, ["AAPL", "MSFT"], "iex")
+
+    assert list(trades) == ["MSFT"]
+
+def test_answer_that_is_not_a_list_of_trades_raises_price_unavailable():
+    """Treat an answer it can't read at all like no answer, so the caller's no-prices path handles it"""
+    client = FakeDataClient(trades=["not", "a", "dict"])
+
+    with pytest.raises(PriceUnavailable, match="can't be read"):
+        get_latest_trades(client, ["AAPL"], "iex")

@@ -15,11 +15,13 @@ class RiskRequest:
     """One signal asking risk for permission and a quantity"""
     signal: Signal
     strategy_id: int
-    price: float
+    price: float | None
 
     def __post_init__(self):
-        """Reject a price that can't be used for sizing"""
-        if not self.price > 0:
+        """Reject a buy price that can't be used for sizing; a sell isn't sized, so it may have no price"""
+        if self.price is None and self.signal.side == "sell":
+            return
+        if self.price is None or not self.price > 0:
             raise ValueError(f"price {self.price!r} can't be used for sizing. Expected a number above 0, not a zero, negative or missing price")
 
 @dataclass(frozen=True)

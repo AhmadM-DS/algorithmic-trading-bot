@@ -12,6 +12,7 @@ from decimal import Decimal
 import pytest
 
 #Local Imports
+from execution import bracket_prices_valid
 from execution.orders import OrderRequest, exit_prices_valid, make_client_order_id, round_to_tick
 
 NOW = datetime(2026, 10, 28, 14, 30, 5)
@@ -38,6 +39,18 @@ def test_exit_prices_valid(stop, target, valid):
     """Need the stop at least a cent below the price, the target at least a cent above, and the stop above 0"""
 
     assert exit_prices_valid(Decimal("5.00"), Decimal(stop), Decimal(target)) is valid
+
+@pytest.mark.parametrize("price, stop, target, valid", [
+    pytest.param(0.5, 0.49004, 0.51, True, id="sub-dollar stop rounds to 0.4900"),
+    pytest.param(0.5, 0.49006, 0.51, False, id="sub-dollar stop rounds to 0.4901, not to 0.49"),
+    pytest.param(10.004, 9.90, 10.0141, False, id="target rounds down under price plus a cent"),
+    pytest.param(10.0, None, 10.4, False, id="no stop"),
+    pytest.param(10.0, 9.8, None, False, id="no target"),
+])
+def test_bracket_prices_are_checked_after_rounding_to_the_tick(price, stop, target, valid):
+    """Judge a bracket by the stop and target Alpaca would really get, rounded to the tick"""
+
+    assert bracket_prices_valid(price, stop, target) is valid
 
 def test_client_order_id_format():
     """Build strategy-ticker-side-UTC time-4 random hex"""

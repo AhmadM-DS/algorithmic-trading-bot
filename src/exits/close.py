@@ -13,6 +13,7 @@ from decimal import Decimal
 from config.constants import CANCEL_WAIT_SECONDS
 from execution.broker import BrokerUnavailable, OrderRejected
 from execution.orders import OrderRequest, OrderResult, place_order
+from exits.shares import ShareBook
 from logger import trades_log
 from notifications import send_critical
 from storage.exits import get_position_orders
@@ -25,8 +26,10 @@ class ExitResult:
 
     status: "sent" (the sell is at Alpaca), "rejected" / "unknown" (place_order's), "nothing_to_sell" (its legs
     already sold everything), "order_pending" (a sell is still out, or one of its orders has no answer yet),
-    "cancel_pending" (a leg didn't finish cancelling in time), "broker_unavailable" or "short" (Alpaca shows
-    fewer than 0 shares; nothing sold).
+    "cancel_pending" (a leg didn't finish cancelling in time), "broker_unavailable" (no answer, or no share count:
+    nothing touched), "spent" (another close of the ticker failed partway this cycle: nothing touched, left for
+    the next sweep) or "short" (Alpaca shows fewer than 0 shares; nothing sold). The sweep adds "database_down"
+    and "error" (the close failed on the database, or hit a bug).
     """
     position_id: int
     status: str
@@ -91,16 +94,21 @@ def _save_answers(conn, working: list, answers: dict):
                                      answer.filled_quantity, answer.filled_price)
     conn.commit()
 
-def close_position(position: dict, exit_reason: str, conn, broker, *, shares: dict | None = None, price=None,
+def close_position(position: dict, exit_reason: str, conn, broker, *, book: ShareBook | None = None, price=None,
                    now: datetime | None = None, watch=None, wait_seconds: int = CANCEL_WAIT_SECONDS,
-                   sleep=time.sleep) -> ExitResult:
+                   sleep=time.sleep, signal_id: int | None = None) -> ExitResult:
     """Close one position with a market sell, safely: never two sells for the same shares, never a short
 
     1. If a sell for it is still out, do nothing (that sell is the close).
-    2. Cancel every order still working on it (its bracket legs, or the rest of a partly filled buy) and read
+    2. Start its close in the watch; if the cycle's share count can't be used for its ticker (spent, or no
+       count), stop there with nothing touched: the next sweep sells it. If Alpaca shows a short, alert and stop,
+       the stop and target still working.
+    3. Cancel every order still working on it (its bracket legs, or the rest of a partly filled buy) and read
        each from Alpaca every second for up to wait_seconds until it's canceled, filled or expired.
-    3. Shares to sell = the smaller of what its own orders say it holds and what Alpaca holds of the ticker.
-    4. Send the sell through place_order with the exit_reason, so the fill stream books the right reason.
+    4. Shares to sell = the smaller of what its own orders say it holds and what Alpaca holds of the ticker.
+    5. Send the sell through place_order with the exit_reason, so the fill stream books the right reason. The
+       ticker is marked sending in the book first and counted once place_order returns, so a failure while the
+       sell may be out leaves the ticker spent for the cycle; a failure before that leaves the count right.
     Never raises for something Alpaca did; each outcome comes back as the result's status. Commits.
 
     Parameters:
@@ -108,13 +116,14 @@ def close_position(position: dict, exit_reason: str, conn, broker, *, shares: di
         exit_reason (str): Why it's closed, e.g. "signal" or "end_of_day"
         conn (Connection): An open database connection
         broker (AlpacaBroker): The broker to cancel and sell through
-        shares (dict | None): {ticker: shares} Alpaca holds for the whole account, read once per sweep and
-            lowered by every sell sent; None reads it from Alpaca
+        book (ShareBook | None): The cycle's one share count, shared by every close in it; None reads a fresh
+            one for this close only
         price (Decimal | None): The latest price, saved as the sell's request_price; None uses the entry price
         now (datetime | None): The time now, naive UTC; the clock if None
         watch (ExitWatch | None): Starts this position's stuck-close clock when given
         wait_seconds (int): How long to wait for the cancels
         sleep (callable): How to wait; tests pass one that doesn't
+        signal_id (int | None): The signal that asked for this sell, saved on its order; None for exits
 
     Returns:
         An ExitResult
@@ -135,7 +144,18 @@ def close_position(position: dict, exit_reason: str, conn, broker, *, shares: di
                           detail=f"{waiting['client_order_id']} is still {waiting['status']}")
 
     if watch is not None:
-        watch.start(position_id, exit_reason, now)
+        watch.start(position_id, exit_reason, now, signal_id)
+    book = ShareBook(broker) if book is None else book
+    unusable = book.unusable(ticker)
+    if unusable is not None:
+        trades_log.warning(f"Close of position {position_id} ({ticker}) waits: {unusable}; nothing was touched")
+        return ExitResult(position_id, unusable, detail=f"no usable share count for {ticker} ({unusable})")
+    held = book.available(ticker)
+    if held < 0:
+        if watch is None or watch.first_time(("short", ticker)):
+            send_critical(f"Alpaca shows {held} shares of {ticker} (a short). Nothing was sold for position "
+                          f"{position_id} ({position['strategy']}); check the account by hand.")
+        return ExitResult(position_id, "short", detail=f"Alpaca shows {held} {ticker}")
     try:
         answers, unsettled = _cancel_and_wait(broker, working, wait_seconds, sleep)
     except BrokerUnavailable as error:
@@ -147,19 +167,6 @@ def close_position(position: dict, exit_reason: str, conn, broker, *, shares: di
         trades_log.warning(f"Close of position {position_id} ({ticker}) waits: {len(unsettled)} order(s) not "
                            f"final after {wait_seconds} s ({statuses})")
         return ExitResult(position_id, "cancel_pending", detail=f"not final after {wait_seconds} s: {statuses}")
-
-    if shares is None:
-        try:
-            shares = broker.get_positions()
-        except BrokerUnavailable as error:
-            trades_log.warning(f"Close of position {position_id} ({ticker}) waits: {error}")
-            return ExitResult(position_id, "broker_unavailable", detail=str(error))
-    held = shares.get(ticker, 0)
-    if held < 0:
-        if watch is None or watch.first_time(("short", ticker)):
-            send_critical(f"Alpaca shows {held} shares of {ticker} (a short). Nothing was sold for position "
-                          f"{position_id} ({position['strategy']}); check the account by hand.")
-        return ExitResult(position_id, "short", detail=f"Alpaca shows {held} {ticker}")
 
     remaining = remaining_shares(orders, answers)
     quantity = min(remaining, held)
@@ -173,9 +180,9 @@ def close_position(position: dict, exit_reason: str, conn, broker, *, shares: di
                            ticker_id=position["ticker_id"], side="sell", quantity=quantity,
                            holding_type=position["holding_type"],
                            price=Decimal(str(price if price is not None else position["avg_entry_price"])),
-                           position_id=position_id, exit_reason=exit_reason)
+                           position_id=position_id, exit_reason=exit_reason, signal_id=signal_id)
+    book.sending(ticker)
     result = place_order(request, conn, broker, now=now, sleep=sleep)
-    if result.status != "rejected":
-        shares[ticker] = held - quantity
+    book.sold(ticker, 0 if result.status == "rejected" else quantity)
     status = result.status if result.status in ("rejected", "unknown") else "sent"
     return ExitResult(position_id, status, quantity, result, detail=result.reject_reason or "")
