@@ -27,6 +27,18 @@ def test_shadow_buy_is_saved_skipped_with_its_decision_and_price_check(bot_conn)
 
     assert saved_signals(bot_conn) == [("buyer", "buy", "AAPL", False, 0, "shadow", 1, 1)]
 
+def test_signal_and_data_health_rows_carry_the_plan_the_cycle_was_given(bot_conn):
+    """Save the plan name from the cycle's inputs, not the constant, so a startup fallback is what's recorded"""
+    add_strategy(bot_conn, name="buyer", mode="shadow")
+    msft_missing = FakeDataClient("AAPL", prices={"AAPL": 3.0}, traded_at=NOW - timedelta(seconds=5))
+
+    run_cycle(inputs(CycleConnection(bot_conn), {"buyer": Buyer()}, data_client=msft_missing, watchlist=("AAPL", "MSFT"),
+                     market_data_plan="test_plan"), seen_before())
+
+    signal_plans = {row[0] for row in bot_conn.execute("SELECT market_data_plan FROM signals").fetchall()}
+    health_plans = {row[0] for row in bot_conn.execute("SELECT market_data_plan FROM data_health").fetchall()}
+    assert (signal_plans, health_plans) == ({"test_plan"}, {"test_plan"})
+
 def test_live_buy_is_saved_approved(bot_conn):
     """Save a live strategy's buy as taken with the quantity risk approved, and no skip reason, and send it"""
     add_strategy(bot_conn, name="buyer", mode="live")
@@ -40,17 +52,16 @@ def test_live_buy_is_saved_approved(bot_conn):
     assert quantity > 0
     assert [buy[:2] for buy in broker.buys()] == [("AAPL", quantity)]
 
-def test_sells_are_saved_before_buys_and_buys_follow_buy_order(bot_conn, monkeypatch):
+def test_sells_are_saved_before_buys_and_buys_follow_buy_order(bot_conn):
     """Save the sell first, then the buys by STRATEGY_PRIORITY (buyer listed, alpha after it), whatever order
     they came in"""
-    monkeypatch.setattr("engine.review.STRATEGY_PRIORITY", ["buyer"])
     for name in ("alpha", "buyer"):
         add_strategy(bot_conn, name=name, mode="shadow")
     open_position(bot_conn, add_strategy(bot_conn, name="seller", mode="shadow"), shares=5, ticker="MSFT")
     runnable = {"alpha": Alpha(), "buyer": Buyer(), "seller": Seller()}
 
     run_cycle(inputs(CycleConnection(bot_conn), runnable, data_client=priced("AAPL", "MSFT"),
-                     broker=FakeBroker(positions={"MSFT": 5})), seen_before())
+                     broker=FakeBroker(positions={"MSFT": 5}), strategy_priority=["buyer"]), seen_before())
 
     assert [(row[0], row[1], row[2]) for row in saved_signals(bot_conn)] == [
         ("seller", "sell", "MSFT"), ("buyer", "buy", "AAPL"), ("alpha", "buy", "AAPL")]

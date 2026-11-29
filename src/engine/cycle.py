@@ -18,6 +18,7 @@ from data import data_now, latest_close
 from engine.due import is_due
 from engine.errors import ErrorWatch
 from engine.keys import SignalKey, TimeFrameKey
+from engine.ordering import BUY_ORDERS
 from engine.orders import make_act, sell_without_snapshot
 from engine.review import ReviewRun, review_candidates, sells_in_order
 from engine.saving import ORDER_WRITE, SignalStamp
@@ -49,6 +50,9 @@ class CycleInputs:
     notify: object = send
     connect: object = get_connection
     retry: object = retry_failed
+    buy_order: str = BUY_ORDERS[0]
+    strategy_priority: tuple = ()
+    market_data_plan: str = MARKET_DATA_PLAN
 
 @dataclass
 class CycleState:
@@ -280,7 +284,7 @@ class _Cycle:
         return run_strategies(self.conn, inputs.data_client, self.plan.due, watchlist=inputs.watchlist,
                               positions=positions, now=inputs.now, calendar=inputs.calendar, profile=inputs.profile,
                               error_watch=self.state.error_watch, fetch_watch=self.state.fetch_watch,
-                              alert=self.alert)
+                              alert=self.alert, market_data_plan=self.inputs.market_data_plan)
 
     def _signals(self, run: StrategyRun) -> bool:
         """Handle this cycle's signals: reviewed against the snapshot, or through D10's path without one; returns
@@ -289,7 +293,7 @@ class _Cycle:
         if not run.candidates:
             return True
         stamp = SignalStamp(generated_at=self.inputs.now, git_commit=self.inputs.git_commit,
-                            market_data_plan=MARKET_DATA_PLAN, data_feed=self.inputs.profile["feed"])
+                            market_data_plan=self.inputs.market_data_plan, data_feed=self.inputs.profile["feed"])
         if self.context is None:
             self._without_snapshot(run.candidates, stamp)
             return True
@@ -339,7 +343,8 @@ class _Cycle:
             review_candidates(
                 self.conn, inputs.data_client, candidates, self.context, now=inputs.now, calendar=inputs.calendar,
                 profile=inputs.profile, stamp=stamp, failed_writes=state.failed_writes, watch=state.step_watch,
-                alert=self.alert, act=act, result=reviewed, fallback=fallback)
+                alert=self.alert, act=act, result=reviewed, fallback=fallback, buy_order=inputs.buy_order,
+                priority=inputs.strategy_priority)
         except OrderFactsUnavailable as error:
             self.tally.errors += 1
             rollback_quietly(self.conn, "the order facts")

@@ -61,14 +61,17 @@ class Notes:
         return True
 
 def inputs(conn, runnable, *, now=NOW, broker=None, notes=None, retries=None, connect=None, data_client=None,
-           watchlist=("AAPL",), profile=LIVE_PROFILE) -> CycleInputs:
+           watchlist=("AAPL",), profile=LIVE_PROFILE, buy_order="strategy_priority",
+           strategy_priority=(), market_data_plan="live") -> CycleInputs:
     """One tick's inputs at NOW with AAPL on the watchlist"""
     return CycleInputs(trading_client=object(), data_client=data_client or FakeDataClient("AAPL"),
                        broker=broker or FakeBroker(), calendar=CALENDAR, watchlist=list(watchlist),
                        runnable=runnable, now=now, git_commit="a" * 40,
                        profile=profile, trading_mode="PAPER", notify=(notes or Notes()).send,
                        connect=connect or (lambda: conn),
-                       retry=(lambda: retries.append(1) or 0) if retries is not None else (lambda: 0))
+                       retry=(lambda: retries.append(1) or 0) if retries is not None else (lambda: 0),
+                       buy_order=buy_order, strategy_priority=tuple(strategy_priority),
+                       market_data_plan=market_data_plan)
 
 def priced(*tickers) -> FakeDataClient:
     """Bars for tickers and a fresh $3.00 trade for each (Buyer's entry is the last close, $3.00)"""

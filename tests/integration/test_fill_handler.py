@@ -272,6 +272,37 @@ def test_fill_saved_by_another_thread_at_the_same_time_is_a_quiet_duplicate(bot_
 
     assert (result.outcome, result.alerts, conn.rollbacks) == ("duplicate", [], 1)
 
+def test_second_fill_read_before_the_first_committed_adds_to_its_position(bot_conn, strategy_id, monkeypatch):
+    """Add a second partial fill to the position the first opened, even when the order was read before the other
+    process saved that position (the link is read again once the order row is locked)"""
+    add_bracket(bot_conn, strategy_id)
+    import fills.handler
+    real_find = fills.handler.find_order_row
+    stale = real_find(bot_conn, "alpaca-buy-1", None)
+    handle_update(bot_conn, fill("alpaca-buy-1", 4, Decimal("5.00"), "exec-1", filled=4), NOW)
+    monkeypatch.setattr("fills.handler.find_order_row", lambda *args: dict(stale))
+
+    handle_update(bot_conn, fill("alpaca-buy-1", 6, Decimal("5.10"), "exec-2", filled=10, average="5.06"), NOW)
+
+    position, = positions(bot_conn)
+    assert position.entry_quantity == 10
+
+def test_other_unique_violation_is_a_failure_not_a_duplicate(bot_conn, strategy_id, monkeypatch):
+    """Report a unique violation on anything but the fill ID as failed (alerted, retried), so an unrecorded fill
+    isn't hidden as a duplicate"""
+    add_bracket(bot_conn, strategy_id)
+    conn = CommitCounter(bot_conn)
+
+    def other_index(*args, **kwargs):
+        raise pyodbc.IntegrityError("23000", "Cannot insert duplicate key row in object 'dbo.positions' "
+                                             "with unique index 'uq_positions_signal_id'. (2601)")
+
+    monkeypatch.setattr("fills.handler.handle_update", other_index)
+
+    result = process_update(conn, fill("alpaca-buy-1", 10, Decimal("5.01"), "exec-buy-1"), NOW)
+
+    assert (result.outcome, len(result.alerts)) == ("failed", 1)
+
 def test_failed_handling_rolls_back_alerts_and_keeps_the_raw_event(bot_conn, strategy_id, monkeypatch):
     """Roll back a failed handling, keep the raw row and return a critical alert instead of raising"""
     add_bracket(bot_conn, strategy_id)

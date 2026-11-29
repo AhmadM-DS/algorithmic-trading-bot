@@ -34,6 +34,13 @@ class BrokenStrategy(RsiStrategy):
     NAME = "broken_test"
     TIME_FRAME = "5Min"
 
+class CrashingCheckStrategy(RsiStrategy):
+    """Fake strategy whose check_settings raises a bug, not a ValueError"""
+    NAME = "crashing_test"
+
+    def check_settings(self, profile):
+        raise KeyError("lookback")
+
 class CopiedNameStrategy(RsiStrategy):
     """Fake strategy that reuses RsiStrategy's NAME"""
 
@@ -180,3 +187,13 @@ def test_skip_alert_lists_every_skip_and_open_positions():
 def test_skip_alert_is_none_when_nothing_skipped():
     """Return None so the caller sends nothing when every strategy loaded"""
     assert skip_alert([]) is None
+
+def test_strategy_whose_check_raises_a_bug_is_skipped_and_the_others_load(bot_conn):
+    """Skip a strategy whose check_settings raises something other than ValueError, with the error as its reason,
+    and still load the others"""
+
+    runnable, skipped = load_strategies(bot_conn, [CrashingCheckStrategy(), RsiStrategy()], DELAYED_PROFILE)
+
+    assert list(runnable) == ["rsi_test"]
+    assert [(skip["name"], skip["reason"]) for skip in skipped] == [
+        ("crashing_test", "check_settings raised KeyError: 'lookback'")]

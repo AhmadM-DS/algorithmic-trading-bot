@@ -1,0 +1,101 @@
+"""
+app_samples.py
+Shared fakes for the app tests: a broker, a calendar source, a cycle recorder and the services they make up
+"""
+
+#Standard Library
+from datetime import date
+
+#Local Imports
+from app.settings_check import check_app_settings, configured
+from app.state import BotState, Services
+from cycle_samples import CycleConnection, Notes
+from engine_samples import CALENDAR, Buyer, ny
+
+WEDNESDAY = date(2026, 11, 25)
+
+def at(text: str):
+    """A New York wall-clock time on Wednesday Nov 25 2026 (a full trading day), as a UTC datetime"""
+    return ny(f"2026-11-25 {text}").to_pydatetime()
+
+class AppBroker:
+    """Stands in for AlpacaBroker in the app's jobs: a tradable list, counted, or an error"""
+
+    def __init__(self, tradable=("AAPL", "MSFT"), error=None):
+        self.tradable, self.error = set(tradable), error
+        self.tradable_calls = 0
+
+    def get_tradable_tickers(self):
+        self.tradable_calls += 1
+        if self.error is not None:
+            raise self.error
+        return set(self.tradable)
+
+class CalendarSource:
+    """Stands in for data.get_calendar: returns calendar (CALENDAR by default), records each (start, end), raises
+    the queued errors"""
+
+    def __init__(self, errors=(), calendar=None):
+        self.errors = list(errors)
+        self.calendar = CALENDAR if calendar is None else calendar
+        self.calls = []
+
+    def __call__(self, trading_client, start, end):
+        self.calls.append((start, end))
+        if self.errors:
+            raise self.errors.pop(0)
+        return dict(self.calendar)
+
+class CycleRecorder:
+    """Stands in for run_cycle: keeps each tick's inputs"""
+
+    def __init__(self):
+        self.inputs = []
+
+    def __call__(self, inputs, state):
+        self.inputs.append(inputs)
+
+class Connector:
+    """Hands out the test connection (closes recorded, never made); raises the queued errors first"""
+
+    def __init__(self, conn, errors=()):
+        self.conn = CycleConnection(conn)
+        self.errors = list(errors)
+
+    def __call__(self):
+        if self.errors:
+            raise self.errors.pop(0)
+        return self.conn
+
+def services(conn, *, notes=None, broker=None, calendar=None, cycle=None, screen=None, strategies=None,
+             connect=None, settle=None, catch_up=None, reports=None, retries=None) -> Services:
+    """Services wired to the test database and fakes"""
+    return Services(trading_client=object(), data_client=object(), broker=broker or AppBroker(),
+                    strategies=[Buyer()] if strategies is None else strategies, git_commit="c" * 40,
+                    trading_mode="PAPER", screen=screen or (lambda: ["AAPL", "MSFT"]),
+                    connect=connect or Connector(conn), notify=(notes or Notes()).send,
+                    settle=settle or (lambda conn, broker, now: []),
+                    catch_up=catch_up or (lambda conn, broker, now: None),
+                    get_calendar=calendar or CalendarSource(), cycle=cycle or CycleRecorder(),
+                    retry=(lambda: retries.append(1) or 0) if retries is not None else (lambda: 0),
+                    report_failed=(lambda: reports.append(1) or 0) if reports is not None else
+                    (lambda: 0))
+
+def bot_state(**changes) -> BotState:
+    """A fresh BotState with constants.py's settings, some changed"""
+    settings, _ = check_app_settings({**configured(), **changes})
+    return BotState(settings=settings)
+
+def events(conn, event_type: str) -> list:
+    """The details of every bot_events row of one type, oldest first"""
+    rows = conn.execute("SELECT details FROM bot_events WHERE event_type = ? ORDER BY bot_event_id",
+                        (event_type,)).fetchall()
+    return [row.details for row in rows]
+
+def criticals(notes: Notes) -> list:
+    """Every critical message sent"""
+    return [message for kind, message in notes.sent if kind == "critical"]
+
+def routines(notes: Notes) -> list:
+    """Every routine message sent"""
+    return [message for kind, message in notes.sent if kind == "routine"]

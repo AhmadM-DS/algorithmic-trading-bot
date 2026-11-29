@@ -403,3 +403,10 @@ def test_window_uses_new_york_time_across_daylight_saving():
 
     assert in_july is True
     assert in_december is False
+
+def test_every_listed_strategy_is_a_strategy_class():
+    """Keep strategies.ALL to Strategy subclasses, each listed once, so main.py builds one of each"""
+    from strategies import ALL
+
+    assert all(isinstance(entry, type) and issubclass(entry, Strategy) for entry in ALL)
+    assert len(ALL) == len(set(ALL))

@@ -3,6 +3,9 @@ watchlist.py
 Read and write the tickers and watchlist_history tables
 """
 
+#Standard Library
+from datetime import date
+
 #Third Party Libraries
 from pyodbc import IntegrityError
 
@@ -78,31 +81,51 @@ def insert_watchlist_hit(conn, ticker, today, source, selected):
         raise
     return True
 
-def get_popular_tickers(conn, limit, min_trades):
+def get_popular_tickers(conn, limit, min_trades, before: date | None = None):
     """Return the best tickers to fill empty watchlist slots
 
-    Ranked by days appeared in the screener, then by profitable trades (only counted once a
-    ticker has min_trades closed trades). Left out: is_active = 0, fill_override = 0, and a net
-    loss after min_trades closed trades unless fill_override = 1.
+    Ranked by days appeared in the screener before `before`, then by profitable trades (only
+    counted once a ticker has min_trades closed trades). Left out: is_active = 0,
+    fill_override = 0, and a net loss after min_trades closed trades unless fill_override = 1.
 
     Parameters:
         conn (Connection): An open database connection
         limit (int): The most tickers to return
         min_trades (int): MIN_TRADES_FOR_POPULAR from constants.py
+        before (date | None): Count only screener days before this one (today, so a rebuild matches the
+            open's list); None counts every day
 
     Returns:
         A list of ticker symbols, best first
     """
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT TOP (?) ticker FROM v_ticker_stats "
-        "WHERE is_active = 1 AND days_appeared > 0 "
-        "AND ISNULL(fill_override, CASE WHEN closed_positions >= ? AND total_realized_pnl < 0 THEN 0 ELSE 1 END) = 1 "
-        "ORDER BY days_appeared DESC, "
-        "CASE WHEN closed_positions >= ? THEN profitable_trades ELSE 0 END DESC, ticker",
-        (limit, min_trades, min_trades),
+        "SELECT TOP (?) s.ticker FROM v_ticker_stats s "
+        "CROSS APPLY (SELECT COUNT(DISTINCT w.[date]) AS days FROM watchlist_history w "
+        "WHERE w.ticker_id = s.ticker_id AND w.[date] < ?) d "
+        "WHERE s.is_active = 1 AND d.days > 0 "
+        "AND ISNULL(s.fill_override, "
+        "CASE WHEN s.closed_positions >= ? AND s.total_realized_pnl < 0 THEN 0 ELSE 1 END) = 1 "
+        "ORDER BY d.days DESC, "
+        "CASE WHEN s.closed_positions >= ? THEN s.profitable_trades ELSE 0 END DESC, s.ticker",
+        (limit, before or date.max, min_trades, min_trades),
     )
     return [row[0] for row in cursor.fetchall()]
+
+def get_day_hits(conn, day: date) -> list:
+    """Return one day's saved screener hits in the order they were saved
+
+    Parameters:
+        conn (Connection): An open database connection
+        day (date): The New York trading date
+
+    Returns:
+        A list of (ticker, selected) tuples; empty when nothing was saved that day
+    """
+    rows = conn.cursor().execute(
+        "SELECT t.ticker, wh.selected FROM watchlist_history wh JOIN tickers t ON t.ticker_id = wh.ticker_id "
+        "WHERE wh.[date] = ? ORDER BY wh.watchlist_history_id", (day,)).fetchall()
+    return [(row.ticker, bool(row.selected)) for row in rows]
 
 def get_inactive_tickers(conn):
     """Return the tickers that can't be traded (is_active = 0)

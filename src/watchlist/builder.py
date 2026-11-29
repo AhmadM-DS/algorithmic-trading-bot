@@ -6,8 +6,8 @@ Build the daily watchlist: screener hits first, then popular tickers up to the c
 #Local Imports
 from logger import routine_log
 from storage.events import insert_bot_event
-from storage.watchlist import (get_inactive_tickers, get_popular_tickers, get_ticker_states, insert_watchlist_hit,
-                               set_ticker_active)
+from storage.watchlist import (get_day_hits, get_inactive_tickers, get_popular_tickers, get_ticker_states,
+                               insert_watchlist_hit, set_ticker_active)
 from watchlist.tradable import TICKER_NOT_TRADABLE
 
 def combine(screened: list, popular: list, inactive: set, max_tickers: int) -> list:
@@ -68,11 +68,35 @@ def build_watchlist(conn, screened: list, today, source: str, min_trades: int, m
     inactive = get_inactive_tickers(conn)
     if tradable is not None:
         inactive |= {ticker for ticker in screened if ticker not in tradable}
-    popular = get_popular_tickers(conn, max_tickers, min_trades)
+    popular = get_popular_tickers(conn, max_tickers, min_trades, before=today)
     final = combine(screened, popular, inactive, max_tickers)
     saved = sum(insert_watchlist_hit(conn, t, today, source, t in final) for t in screened)
     if tradable is not None:
         _switch_off_untradable(conn, [ticker for ticker in screened if ticker not in tradable])
     routine_log.info(f"Watchlist {today}: {len(final)} tickers ({len(screened)} screened, "
                      f"{saved} hits saved, {len(screened) - saved} duplicates): {final}")
+    return final
+
+def restore_watchlist(conn, today, min_trades: int, max_tickers: int) -> list | None:
+    """Rebuild today's watchlist after a restart from what the open saved, instead of screening again
+
+    Today's selected hits in the order they were saved, then the popular fill from days before today, so the list
+    matches the one built at the open (screening again later in the day would find other gainers).
+
+    Parameters:
+        conn (Connection): An open database connection
+        today (date): The New York trading date
+        min_trades (int): MIN_TRADES_FOR_POPULAR from constants.py
+        max_tickers (int): MAX_TICKERS from constants.py
+
+    Returns:
+        Today's watchlist, or None when nothing was saved today (the caller screens)
+    """
+    hits = get_day_hits(conn, today)
+    if not hits:
+        return None
+    selected = [ticker for ticker, chosen in hits if chosen]
+    popular = get_popular_tickers(conn, max_tickers, min_trades, before=today)
+    final = combine(selected, popular, get_inactive_tickers(conn), max_tickers)
+    routine_log.info(f"Watchlist {today} restored: {len(final)} tickers: {final}")
     return final

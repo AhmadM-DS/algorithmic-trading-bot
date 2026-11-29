@@ -74,7 +74,7 @@ def _alert_broken_checks(watch: ChangeLog, time_frame: str, broken: dict, result
         result.alert(f"{time_frame} data checks work again.")
 
 def _check_data(conn, candles: dict, time_frame: str, now: datetime, calendar: dict, profile: dict,
-                result: StrategyRun, watch: ChangeLog) -> set:
+                result: StrategyRun, watch: ChangeLog, market_data_plan: str) -> set:
     """Grade each ticker's candles, save the rows DATA_HEALTH_SAVE asks for in one commit, count them in result,
     and return the tickers with no candles (or whose check raised: they're counted bad and as an error)
 
@@ -88,7 +88,7 @@ def _check_data(conn, candles: dict, time_frame: str, now: datetime, calendar: d
     for ticker, frame in candles.items():
         result.tickers_checked += 1
         try:
-            row = check_candles(frame, time_frame, stamp, as_of, MARKET_DATA_PLAN, DATA_HEALTH_THRESHOLDS, calendar)
+            row = check_candles(frame, time_frame, stamp, as_of, market_data_plan, DATA_HEALTH_THRESHOLDS, calendar)
         except Exception as error:
             result.tickers_bad += 1
             result.errors += 1
@@ -134,7 +134,7 @@ def _check_data(conn, candles: dict, time_frame: str, now: datetime, calendar: d
 
 def run_strategies(conn, data_client, due: list, *, watchlist: list, positions: dict, now: datetime,
                    calendar: dict, profile: dict, error_watch: ErrorWatch, fetch_watch: ChangeLog,
-                   alert=None) -> StrategyRun:
+                   alert=None, market_data_plan: str = MARKET_DATA_PLAN) -> StrategyRun:
     """Run each due strategy on its tickers and return its signals as Candidates
 
     Parameters:
@@ -149,6 +149,7 @@ def run_strategies(conn, data_client, due: list, *, watchlist: list, positions: 
         error_watch (ErrorWatch): Which strategy is failing on which ticker
         fetch_watch (ChangeLog): Which time frames' candle fetch is failing
         alert (callable | None): Sends an alert as soon as it's raised; None only keeps it in the run's alerts
+        market_data_plan (str): The plan's name, saved on each data_health row
 
     Returns:
         The StrategyRun
@@ -164,7 +165,8 @@ def run_strategies(conn, data_client, due: list, *, watchlist: list, positions: 
         try:
             ran = _run_time_frame(conn, data_client, time_frame, group, names, watchlist=watchlist,
                                   positions=positions, now=now, calendar=calendar, profile=profile,
-                                  error_watch=error_watch, fetch_watch=fetch_watch, result=result)
+                                  error_watch=error_watch, fetch_watch=fetch_watch, result=result,
+                                  market_data_plan=market_data_plan)
         except pyodbc.Error as error:
             if is_connection_error(error):
                 raise
@@ -185,7 +187,7 @@ def run_strategies(conn, data_client, due: list, *, watchlist: list, positions: 
 
 def _run_time_frame(conn, data_client, time_frame: str, group: list, names: str, *, watchlist: list,
                     positions: dict, now: datetime, calendar: dict, profile: dict, error_watch: ErrorWatch,
-                    fetch_watch: ChangeLog, result: StrategyRun) -> bool:
+                    fetch_watch: ChangeLog, result: StrategyRun, market_data_plan: str) -> bool:
     """Fetch one time frame's candles, check them, and run its due strategies on them; adds to result and returns
     whether the strategies ran (False when the fetch failed)"""
     tickers_of = {strategy_id: _tickers(strategy_id, watchlist, positions) for _, strategy_id in group}
@@ -203,7 +205,7 @@ def _run_time_frame(conn, data_client, time_frame: str, group: list, names: str,
     fetch_watch.recovered(TimeFrameKey("fetch", time_frame),
                           f"{time_frame} candles are back; {names} {'runs' if len(group) == 1 else 'run'} again.",
                           result.alert)
-    empty = _check_data(conn, candles, time_frame, now, calendar, profile, result, fetch_watch)
+    empty = _check_data(conn, candles, time_frame, now, calendar, profile, result, fetch_watch, market_data_plan)
     for strategy, strategy_id in group:
         result.fetched.add(strategy.NAME)
         failed, clean = {}, set()

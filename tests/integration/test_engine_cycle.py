@@ -325,13 +325,12 @@ def test_errors_of_signals_before_a_failed_signals_step_are_counted(bot_conn, mo
         raise RuntimeError("boom")
 
     monkeypatch.setattr("engine.orders.close_position", broken_close)
-    monkeypatch.setattr("engine.review.BUY_ORDER", "bogus")
     sample = held_by_seller(bot_conn)
     add_strategy(bot_conn, name="buyer", mode="shadow")
     broker = TradingBroker(sample["orders"], positions={"AAPL": 10})
 
     report = run_cycle(inputs(CycleConnection(bot_conn), {"seller": Seller(), "buyer": Buyer()},
-                              data_client=priced("AAPL"), broker=broker), seen_before())
+                              data_client=priced("AAPL"), broker=broker, buy_order="bogus"), seen_before())
 
     assert report.errors == 2
 

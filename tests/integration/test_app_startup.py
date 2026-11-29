@@ -1,0 +1,229 @@
+"""
+test_app_startup.py
+Integration tests for starting and stopping a process: the startup record, settings and routing problems, the
+startup steps in order, and the clean stop
+"""
+
+#Standard Library
+from datetime import timedelta
+
+#Third Party Libraries
+import pyodbc
+
+#Local Imports
+from app.loop import StopFlag
+from app.startup import run_bot, run_startup, start_process
+from app_samples import Connector, CycleRecorder, at, bot_state, criticals, events, routines, services
+from config.constants import DISCORD_ROUTES
+from cycle_samples import Notes
+from fills import catch_up
+from fills.handler import Alert
+
+DOWN = pyodbc.OperationalError("08001", "TCP Provider: No connection could be made")
+
+class Configure:
+    """Stands in for notifications.configure: records its call and returns the given problems"""
+
+    def __init__(self, problems=()):
+        self.problems = list(problems)
+        self.calls = []
+
+    def __call__(self, environment, token, routes, *, process):
+        self.calls.append((environment, token, routes is DISCORD_ROUTES, process))
+        return list(self.problems)
+
+def start(conn, *, raw=None, configure=None, notes=None, connect=None, extra_problems=(), start_monitor=None):
+    """Call start_process for the bot with fakes"""
+    return start_process("bot", environment="paper", token="token", git_commit="c" * 40,
+                         connect=connect or Connector(conn), notify=(notes or Notes()).send, raw=raw,
+                         extra_problems=extra_problems, configure=configure or Configure(),
+                         start_monitor=start_monitor or (lambda process: f"reader for {process}"))
+
+def test_start_records_the_process_environment_and_commit(bot_conn):
+    """Save one bot_started row naming the process, environment and commit, and configure notifications for it"""
+    configure, notes = Configure(), Notes()
+
+    settings, reader = start(bot_conn, configure=configure, notes=notes)
+
+    assert events(bot_conn, "bot_started") == ["bot started on paper (commit cccccccccccc)"]
+    assert (configure.calls, reader, criticals(notes)) == ([("paper", "token", True, "bot")], "reader for bot", [])
+    assert routines(notes) == ["Noctis bot started on paper (commit cccccccccccc)."]
+    assert settings.cycle_seconds > 0
+
+def test_settings_problems_are_recorded_and_alerted_once(bot_conn):
+    """Save each settings problem in bot_events and send them in one critical alert; the bot runs on"""
+    notes = Notes()
+    raw = {"BUY_ORDER": "bogus", "STRATEGY_PRIORITY": [], "MARKET_DATA_PLAN": "delayed", "CYCLE_SECONDS": 0,
+           "PREMARKET_JOB_TIME": "09:00", "NOTIFY_FAILED_REPORT_TIME": "16:30", "OVERRUN_ALERT_COUNT": 3,
+           "CALENDAR_MARGIN_DAYS": 10}
+
+    settings, _ = start(bot_conn, raw=raw, notes=notes, extra_problems=["Strategy class Broken couldn't be built"])
+
+    assert (settings.buy_order, settings.cycle_seconds) == ("strategy_priority", 60)
+    assert len(events(bot_conn, "settings_problem")) == 3
+    [alert] = criticals(notes)
+    assert alert.count("\n- ") == 3 and "BUY_ORDER 'bogus'" in alert and "Broken" in alert
+
+def test_routing_problems_are_recorded(bot_conn):
+    """Save each Discord routing problem in bot_events (configure already alerted them)"""
+    notes = Notes()
+
+    start(bot_conn, configure=Configure(["paper: unknown kind 'x'"]), notes=notes)
+
+    assert events(bot_conn, "notifications_problem") == ["paper: unknown kind 'x'"]
+    assert criticals(notes) == []
+
+def test_start_with_the_database_down_alerts_and_carries_on(bot_conn):
+    """Alert that the startup couldn't be recorded and still return the settings and the reader"""
+    notes = Notes()
+
+    settings, reader = start(bot_conn, notes=notes, connect=Connector(bot_conn, errors=[DOWN]))
+
+    assert (settings is not None, reader) == (True, "reader for bot")
+    assert len(criticals(notes)) == 1 and "bot_events" in criticals(notes)[0]
+
+def test_health_reader_that_fails_to_start_is_logged_not_raised(bot_conn, caplog):
+    """Return no reader, and log why, when the health reader can't start"""
+    def broken(process):
+        raise ValueError("no disk")
+
+    _, reader = start(bot_conn, start_monitor=broken)
+
+    assert reader is None
+    assert "no disk" in caplog.text
+
+def test_startup_settles_orders_then_catches_up_fills(bot_conn):
+    """Settle stuck orders before the fill catch-up, both with the broker, and send the catch-up's alerts"""
+    calls, notes = [], Notes()
+
+    def catch_up(conn, broker, now):
+        calls.append("catch_up")
+        return type("Result", (), {"alerts": [Alert("critical", "missed fill")]})()
+
+    run = services(bot_conn, notes=notes, settle=lambda conn, broker, now: calls.append("settle") or [],
+                   catch_up=catch_up)
+
+    run_startup(bot_state(), run, at("09:00"))
+
+    assert calls == ["settle", "catch_up"]
+    assert criticals(notes) == ["missed fill"]
+
+def test_failed_startup_step_is_alerted_recorded_and_the_next_still_runs(bot_conn):
+    """Alert and record a settle that fails, and still run the catch-up"""
+    calls, notes = [], Notes()
+
+    def settle(conn, broker, now):
+        raise RuntimeError("boom")
+
+    run = services(bot_conn, notes=notes, settle=settle, catch_up=lambda conn, broker, now: calls.append(1))
+
+    run_startup(bot_state(), run, at("09:00"))
+
+    assert calls == [1]
+    assert criticals(notes)[0].startswith("Couldn't settle stuck orders at startup: RuntimeError: boom")
+    assert events(bot_conn, "startup_step_failed")[0].startswith("settle:")
+
+def test_bot_runs_startup_then_ticks_until_stopped_and_records_the_stop(bot_conn):
+    """Run the startup steps, tick at once, and on a stop request finish, save bot_stopped and say so"""
+    order, notes, cycle, stop = [], Notes(), CycleRecorder(), StopFlag()
+    clock = [at("10:00:10")]
+
+    def sleep(seconds):
+        clock[0] += timedelta(seconds=seconds)
+        stop.request("SIGTERM")
+
+    run = services(bot_conn, notes=notes, cycle=cycle, settle=lambda conn, broker, now: order.append("settle") or [])
+    settings = bot_state().settings
+
+    state = run_bot(run, settings, stop=stop, now=lambda: clock[0], sleep=sleep, install=lambda flag: None)
+
+    assert (order, len(cycle.inputs), sorted(state.runnable)) == (["settle"], 1, ["buyer"])
+    assert events(bot_conn, "bot_stopped") == ["bot stopped (SIGTERM)"]
+    assert routines(notes)[-1] == "Noctis bot stopped (SIGTERM)."
+
+def test_stop_during_startup_skips_the_loop(bot_conn):
+    """Run no tick when the stop came during the startup steps, and still record the stop"""
+    stop, cycle = StopFlag(), CycleRecorder()
+    run = services(bot_conn, cycle=cycle, settle=lambda conn, broker, now: stop.request("SIGINT") or [])
+
+    run_bot(run, bot_state().settings, stop=stop, now=lambda: at("10:00"), sleep=lambda seconds: None,
+            install=lambda flag: None)
+
+    assert (cycle.inputs, events(bot_conn, "bot_stopped")) == ([], ["bot stopped (SIGINT)"])
+
+class ManualFillBroker:
+    """Stands in for AlpacaBroker in the real catch-up: one filled buy Alpaca has that the database doesn't"""
+
+    def get_fill_activities(self, since):
+        return [{"id": "20261125093104000::fill-manual-1", "activity_type": "FILL",
+                 "transaction_time": "2026-11-25T14:31:04.000000Z", "type": "fill", "price": "5.01", "qty": "10",
+                 "side": "buy", "symbol": "AAPL", "leaves_qty": "0", "order_id": "manual-order-1", "cum_qty": "10",
+                 "order_status": "filled"}]
+
+    def get_order(self, alpaca_order_id):
+        return None
+
+def test_startup_catch_up_records_a_manual_fill_with_the_real_catch_up(bot_conn):
+    """Record a manual buy found at startup through the real catch-up, with no failure alert (it takes naive UTC)"""
+    notes = Notes()
+    run = services(bot_conn, notes=notes, broker=ManualFillBroker(), catch_up=catch_up)
+
+    run_startup(bot_state(), run, at("10:00"))
+
+    rows = bot_conn.execute("SELECT s.strategy, p.[status], p.entry_quantity FROM positions p "
+                            "JOIN strategies s ON s.strategy_id = p.strategy_id").fetchall()
+    assert [tuple(row) for row in rows] == [("manual", "open", 10)]
+    assert not any(message.startswith("Couldn't") for message in criticals(notes))
+
+def test_failed_catch_up_is_alerted_and_recorded(bot_conn):
+    """Alert and record a startup catch-up that fails; the bot still starts"""
+    notes = Notes()
+
+    def catch_up_fails(conn, broker, now):
+        raise RuntimeError("no answer")
+
+    run_startup(bot_state(), services(bot_conn, notes=notes, catch_up=catch_up_fails), at("09:00"))
+
+    assert criticals(notes)[0].startswith("Couldn't catch up on missed fills at startup: RuntimeError: no answer")
+    assert events(bot_conn, "startup_step_failed")[0].startswith("catch_up:")
+
+def test_configure_that_raises_is_recorded_and_the_start_goes_on(bot_conn):
+    """Record a notifications.configure that raises as a notifications_problem, and still start the reader"""
+    def broken(environment, token, routes, *, process):
+        raise RuntimeError("bad routes")
+
+    _, reader = start(bot_conn, configure=broken)
+
+    assert events(bot_conn, "notifications_problem") == ["notifications.configure failed: RuntimeError: bad routes"]
+    assert reader == "reader for bot"
+
+def test_fill_stream_starts_under_its_own_process_name(bot_conn):
+    """Configure notifications for the fill stream and record its start under its own name"""
+    configure, notes = Configure(), Notes()
+
+    start_process("fill_stream", environment="paper", token=None, git_commit="d" * 40, connect=Connector(bot_conn),
+                  notify=notes.send, configure=configure, start_monitor=lambda process: None)
+
+    assert configure.calls == [("paper", None, True, "fill_stream")]
+    assert events(bot_conn, "bot_started") == ["fill_stream started on paper (commit dddddddddddd)"]
+
+def test_bot_ticks_on_the_cycle_seconds_it_was_started_with(bot_conn):
+    """Tick on 30-second boundaries when CYCLE_SECONDS is 30, and send the loop's alerts through notify"""
+    cycle, stop, notes = CycleRecorder(), StopFlag(), Notes()
+    clock = [at("10:00:10")]
+
+    def sleep(seconds):
+        clock[0] += timedelta(seconds=seconds)
+        if len(cycle.inputs) == 2:
+            stop.request("SIGTERM")
+
+    def slow_cycle(inputs, state):
+        cycle(inputs, state)
+        clock[0] += timedelta(seconds=40)
+
+    settings = bot_state(CYCLE_SECONDS=30, OVERRUN_ALERT_COUNT=1).settings
+    run_bot(services(bot_conn, cycle=slow_cycle, notes=notes), settings, stop=stop, now=lambda: clock[0],
+            sleep=sleep, install=lambda flag: None)
+
+    assert [inputs.now for inputs in cycle.inputs] == [at("10:00:10"), at("10:01:00")]
+    assert any(message.startswith("Cycles ran over CYCLE_SECONDS (30 s)") for message in criticals(notes))

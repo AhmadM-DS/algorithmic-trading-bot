@@ -1,6 +1,6 @@
 """
 review.py
-Review and save this cycle's signals against the risk snapshot: sells first, then buys in BUY_ORDER
+Review and save this cycle's signals against the risk snapshot: sells first, then buys in the buy order
 """
 
 #Standard Library
@@ -11,10 +11,9 @@ from datetime import datetime
 import pyodbc
 
 #Local Imports
-from config.constants import BUY_ORDER, STRATEGY_PRIORITY
 from engine.candidates import Candidate
 from engine.keys import SignalKey
-from engine.ordering import order_buys
+from engine.ordering import BUY_ORDERS, order_buys
 from engine.saving import ORDER_WRITE, SignalStamp, save_signal
 from logger import ChangeLog, health_log
 from order_review import (OrderFactsUnavailable, OrderReview, build_order_facts, log_review, record_price_state,
@@ -36,7 +35,7 @@ class ReviewRun:
     errors: int = 0
 
 def sells_in_order(candidates: list) -> list:
-    """Return the sell candidates by strategy, then ticker; never touches BUY_ORDER, so a bad setting can't stop a
+    """Return the sell candidates by strategy, then ticker; never touches the buy order, so a bad setting can't stop a
     sell"""
     return sorted((c for c in candidates if c.signal.side == "sell"), key=lambda c: (c.strategy, c.signal.ticker))
 
@@ -84,11 +83,12 @@ def _what_happens(side: str, acted: bool, resend: bool) -> str:
 
 def review_candidates(conn, data_client, candidates: list, context: RiskContext, *, now: datetime, calendar: dict,
                       profile: dict, stamp: SignalStamp, failed_writes: set, watch: ChangeLog, alert,
-                      act=None, result: ReviewRun | None = None, fallback=None) -> ReviewRun:
+                      act=None, result: ReviewRun | None = None, fallback=None, buy_order: str = BUY_ORDERS[0],
+                      priority: tuple = ()) -> ReviewRun:
     """Review each signal, save it with its decision and price check, and hand each approved one to act
 
     The order facts are built once, for the buy tickers. Sells go first (by strategy, then ticker), then the buys
-    in BUY_ORDER, so a bad BUY_ORDER can't stop a sell. Each signal is reviewed against the context act returned
+    in buy_order, so a bad buy_order can't stop a sell. Each signal is reviewed against the context act returned
     for the one before, so a buy placed this cycle counts as pending for the next. A sell whose signal can't be
     saved still goes out (with no signal_id). A failed signal is rolled back. A bug on one signal is logged,
     counted and alerted once per (strategy, ticker) until it works again (a reviewed sell that works also closes
@@ -115,6 +115,8 @@ def review_candidates(conn, data_client, candidates: list, context: RiskContext,
         result (ReviewRun | None): Filled in as it goes, so a caller keeps the counts if this raises
         fallback (callable | None): fallback(Candidate, context) -> context sends a sell whose review hit a bug
             and returns the next context (buys blocked if its order couldn't be saved); None drops the sell
+        buy_order (str): The rule the buys are reviewed in, one of BUY_ORDERS (checked at startup)
+        priority (tuple): STRATEGY_PRIORITY, strategy names highest first
 
     Returns:
         The ReviewRun
@@ -160,7 +162,7 @@ def review_candidates(conn, data_client, candidates: list, context: RiskContext,
 
     for candidate in sells_in_order(candidates):
         context = attempt(candidate, context)
-    for candidate in order_buys(buys, BUY_ORDER, STRATEGY_PRIORITY):
+    for candidate in order_buys(buys, buy_order, list(priority)):
         context = attempt(candidate, context)
     return result
 
