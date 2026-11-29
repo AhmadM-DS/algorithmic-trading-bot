@@ -47,7 +47,8 @@ def load_strategies(conn, strategies: list, profile: dict) -> tuple:
         profile (dict): The market data profile from get_market_data_profile
 
     Returns:
-        (runnable, skipped). runnable = {name: strategy} for every strategy that passed,
+        (runnable, skipped). A strategy whose check_settings raises anything (strategies are plug-in code) is
+        skipped with the error as its reason. runnable = {name: strategy} for every strategy that passed,
         in any mode: an off strategy still runs its sells, and changing a mode needs no
         restart. skipped = a list of {"name", "reason", "open_positions"}.
     """
@@ -63,6 +64,10 @@ def load_strategies(conn, strategies: list, profile: dict) -> tuple:
             strategy.check_settings(profile)
         except ValueError as error:
             skipped.append(_skip(conn, name, str(error), row))
+            continue
+        except Exception as error:
+            health_log.error(f"check_settings of {name} raised a bug", exc_info=error)
+            skipped.append(_skip(conn, name, f"check_settings raised {type(error).__name__}: {error}", row))
             continue
         if names.count(name) > 1:
             classes = [type(other).__name__ for other in strategies if other.NAME == name]

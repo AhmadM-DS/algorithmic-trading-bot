@@ -25,6 +25,7 @@ from storage.watchlist import get_or_create_ticker
 
 MANUAL = "manual"
 LATE_REJECTION = "Rejected by Alpaca after it was accepted (the stream gives no reason)"
+FILL_ID_INDEX = "uq_trades_alpaca_fill_id"
 
 class Alert(NamedTuple):
     """One message to send after the commit: kind and asset as notifications.send takes them"""
@@ -160,8 +161,10 @@ def handle_update(conn, update, now: datetime, wait_seconds: int = UNKNOWN_ORDER
     """Apply one TradeUpdate to orders, trades and positions
 
     A fill whose order row doesn't exist yet waits (E1 may still be saving it); after wait_seconds it's
-    treated as a trade the bot didn't make and recorded under the manual strategy. Doesn't commit and
-    doesn't send alerts: the caller commits, then sends the result's alerts.
+    treated as a trade the bot didn't make and recorded under the manual strategy. The order's position is
+    read again once its row is locked, so a fill of the same order handled by another process first is
+    added to, never doubled. Doesn't commit and doesn't send alerts: the caller commits, then sends the
+    result's alerts.
 
     Parameters:
         conn (Connection): An open database connection
@@ -189,6 +192,7 @@ def handle_update(conn, update, now: datetime, wait_seconds: int = UNKNOWN_ORDER
 
     update_order_from_broker(conn, order["order_id"], update.alpaca_order_id, update.status,
                              update.filled_quantity, update.filled_price)
+    order["position_id"] = get_order_position(conn, order["order_id"])
     _link_leg(conn, order)
 
     outcome = "handled"
@@ -243,7 +247,8 @@ def process_update(conn, update, now: datetime, save_raw: bool = True,
 
     The raw broker_events row is committed first, so a failure while handling can't lose the event;
     a failed handling is rolled back and the retry pass tries again later. Never raises for a handling
-    error, so the stream keeps listening.
+    error, so the stream keeps listening. Only a repeat of the same fill ID (another process saved it first)
+    is a quiet duplicate; any other unique violation is a failure, alerted and retried.
 
     Parameters:
         conn (Connection): An open database connection; this function commits
@@ -270,7 +275,7 @@ def process_update(conn, update, now: datetime, save_raw: bool = True,
         conn.commit()
     except Exception as error:
         conn.rollback()
-        if update.is_fill and is_duplicate_error(error):
+        if update.is_fill and is_duplicate_error(error) and FILL_ID_INDEX in str(error):
             return HandleResult("duplicate")
         trades_log.error(f"Couldn't handle {update.event_type} for {update.alpaca_order_id} ({update.ticker}): "
                          f"{error}")

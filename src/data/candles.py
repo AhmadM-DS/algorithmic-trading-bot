@@ -21,6 +21,23 @@ from config.constants import MARKET_OPEN_TIME, PRICE_ADJUSTMENT
 COLUMNS = ["timestamp", "open", "high", "low", "close", "volume"]
 AGGREGATE = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
 
+def trading_days_needed(time_frame: str, lookback: int) -> int:
+    """Return how many trading days `lookback` closed candles span, plus one candle's worth as a margin
+
+    Parameters:
+        time_frame (str): A key in TIME_FRAMES
+        lookback (int): Number of closed candles needed
+
+    Returns:
+        The number of trading days
+
+    Raises:
+        ValueError if time_frame isn't in TIME_FRAMES
+    """
+    minutes = to_minutes(time_frame)
+    session_minutes = to_minutes("1Day")
+    return math.ceil(lookback * minutes / session_minutes) + math.ceil(minutes / session_minutes)
+
 def request_start(as_of: datetime, time_frame: str, lookback: int, calendar: dict) -> pd.Timestamp:
     """Return how far back to ask Alpaca so at least `lookback` candles come back
 
@@ -39,9 +56,7 @@ def request_start(as_of: datetime, time_frame: str, lookback: int, calendar: dic
     Raises:
         ValueError if the calendar doesn't go back far enough
     """
-    minutes = to_minutes(time_frame)
-    session_minutes = to_minutes("1Day")
-    days_needed = math.ceil(lookback * minutes / session_minutes) + math.ceil(minutes / session_minutes)
+    days_needed = trading_days_needed(time_frame, lookback)
     as_of_day = as_of.astimezone(ZoneInfo(NEW_YORK)).date()
     days = [d for d in sorted(calendar) if d <= as_of_day]
     if len(days) < days_needed:

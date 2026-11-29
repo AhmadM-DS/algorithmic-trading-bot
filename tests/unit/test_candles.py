@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from data.candles import (COLUMNS, split_by_ticker, regular_hours_only, build_candles, regular_hours_volume,
-                          request_start, build_request, get_candles)
+                          request_start, build_request, get_candles, trading_days_needed)
 
 def alpaca_frame(rows):
     """Build a DataFrame shaped like Alpaca's BarSet.df from (symbol, timestamp, close) tuples"""
@@ -258,3 +258,9 @@ def test_get_candles_logs_summary(caplog):
     caplog.set_level("DEBUG", logger="api")
     get_candles(FakeDataClient({"15Min": FIFTEEN}), ["AAPL", "ZZZZ"], "15Min", 10, LIVE_PROFILE, ny("2026-11-25 10:20"), NOV_24_25)
     assert "15Min 2 tickers, 3 candles, empty: ['ZZZZ']" in caplog.text
+
+def test_trading_days_needed_counts_whole_sessions_plus_one_candle():
+    """Count the sessions N candles span plus one candle's worth, as request_start asks for"""
+
+    assert [trading_days_needed("15Min", 50), trading_days_needed("1Day", 50), trading_days_needed("1Week", 2)] == [
+        3, 51, 15]

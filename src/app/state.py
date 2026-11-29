@@ -1,0 +1,57 @@
+"""
+state.py
+What the bot is built with (Services) and what it remembers between ticks (BotState); all of it rebuilt on a restart
+"""
+
+#Standard Library
+from dataclasses import dataclass, field
+from datetime import date
+
+#Local Imports
+from app.settings_check import AppSettings
+from data import get_calendar
+from engine import CycleState, run_cycle
+from execution import settle_stuck_orders
+from fills import catch_up
+from logger import ChangeLog, health_log
+from notifications import report_failed, retry_failed, send
+from storage.connections import get_connection
+
+@dataclass(frozen=True)
+class Services:
+    """The clients and functions main.py builds once; tests swap in fakes"""
+    trading_client: object
+    data_client: object
+    broker: object
+    strategies: list
+    git_commit: str
+    trading_mode: str
+    screen: object
+    connect: object = get_connection
+    notify: object = send
+    settle: object = settle_stuck_orders
+    catch_up: object = catch_up
+    get_calendar: object = get_calendar
+    cycle: object = run_cycle
+    retry: object = retry_failed
+    report_failed: object = report_failed
+
+@dataclass
+class BotState:
+    """What the bot keeps between ticks (APP-4); safe to lose: a restart rebuilds each part from the database and
+    Alpaca
+
+    runnable, calendar and watchlist are None until they first load; done maps a once-a-day job to the New York
+    date it last ran; open_day is the New York date the bot last saw the market open.
+    """
+    settings: AppSettings
+    cycle_state: CycleState = field(default_factory=CycleState)
+    runnable: dict | None = None
+    calendar: dict | None = None
+    calendar_day: date | None = None
+    watchlist: list | None = None
+    watchlist_day: date | None = None
+    open_day: date | None = None
+    done: dict = field(default_factory=dict)
+    watch: ChangeLog = field(default_factory=lambda: ChangeLog(health_log))
+    health_reader: object = None

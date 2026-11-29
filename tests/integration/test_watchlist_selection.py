@@ -3,7 +3,7 @@ from datetime import date, timedelta
 import pytest
 
 from storage.watchlist import get_popular_tickers, get_inactive_tickers
-from watchlist.builder import build_watchlist
+from watchlist.builder import build_watchlist, restore_watchlist
 
 DAY_1 = date(2026, 10, 1)
 
@@ -90,3 +90,54 @@ def test_build_watchlist_twice_same_day(bot_conn, caplog):
     build_watchlist(bot_conn, ["KTTA"], date(2026, 11, 2), "biggest-gainers", 3, 20)
     build_watchlist(bot_conn, ["KTTA"], date(2026, 11, 2), "biggest-gainers", 3, 20)
     assert "0 hits saved, 1 duplicates" in caplog.text
+
+def test_popular_ranking_counts_only_days_before_the_given_day(bot_conn):
+    """Rank by screener days before `before`, so a hit saved today can't move a ticker up"""
+    add_ticker(bot_conn, "AAA", 2)
+    add_ticker(bot_conn, "BBB", 3)
+
+    ranked = get_popular_tickers(bot_conn, 20, 3, before=DAY_1 + timedelta(days=2))
+
+    assert (ranked, get_popular_tickers(bot_conn, 20, 3)) == (["AAA", "BBB"], ["BBB", "AAA"])
+
+def test_popular_ranking_leaves_out_a_ticker_seen_only_from_the_given_day(bot_conn):
+    """Leave out a ticker whose only screener days are on or after `before`"""
+    add_ticker(bot_conn, "OLD", 1)
+    ticker_id = bot_conn.execute("INSERT INTO tickers (ticker, first_seen) OUTPUT INSERTED.ticker_id "
+                                 "VALUES ('NEW', ?)", (DAY_1,)).fetchone()[0]
+    bot_conn.execute("INSERT INTO watchlist_history ([date], [source], selected, ticker_id) VALUES (?, 'g', 1, ?)",
+                     (DAY_1 + timedelta(days=5), ticker_id))
+
+    assert get_popular_tickers(bot_conn, 20, 3, before=DAY_1 + timedelta(days=5)) == ["OLD"]
+
+def test_restored_watchlist_matches_the_one_built_that_day(bot_conn):
+    """Rebuild after a restart the same list the open built: hits first, then the same popular fill"""
+    add_ticker(bot_conn, "GME", 5)
+    add_ticker(bot_conn, "AMC", 3)
+    add_ticker(bot_conn, "BB", 1)
+    today = date(2026, 11, 2)
+    built = build_watchlist(bot_conn, ["KTTA", "AMC"], today, "biggest-gainers", 3, 3)
+
+    restored = restore_watchlist(bot_conn, today, 3, 3)
+
+    assert restored == built == ["KTTA", "AMC", "GME"]
+
+def test_restored_watchlist_keeps_the_screener_order(bot_conn):
+    """Keep today's hits in the order they were saved, not by name"""
+    today = date(2026, 11, 2)
+    build_watchlist(bot_conn, ["ZZZ", "AAA"], today, "biggest-gainers", 3, 5)
+
+    assert restore_watchlist(bot_conn, today, 3, 5) == ["ZZZ", "AAA"]
+
+def test_nothing_to_restore_when_nothing_was_saved_today(bot_conn):
+    """Return None when today has no saved hits, so the caller screens again"""
+    add_ticker(bot_conn, "GME", 5)
+
+    assert restore_watchlist(bot_conn, date(2026, 11, 2), 3, 3) is None
+
+def test_restored_watchlist_leaves_out_a_hit_that_was_not_selected(bot_conn):
+    """Leave out a hit saved as not selected (over the cap), as the open did"""
+    today = date(2026, 11, 2)
+    build_watchlist(bot_conn, ["A", "B", "C"], today, "biggest-gainers", 3, 2)
+
+    assert restore_watchlist(bot_conn, today, 3, 2) == ["A", "B"]

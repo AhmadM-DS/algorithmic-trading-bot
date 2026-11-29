@@ -114,14 +114,13 @@ def test_sell_goes_out_when_its_signal_cannot_be_saved(bot_conn):
     assert (broker.sells(), sell_rows(bot_conn), state.failed_writes) == \
         ([("AAPL", 10)], [(None, "signal", 10)], {"signals"})
 
-def test_sell_goes_out_when_buy_order_is_invalid(bot_conn, monkeypatch):
+def test_sell_goes_out_when_buy_order_is_invalid(bot_conn):
     """Send the sells even when BUY_ORDER names no rule, since only buys are ordered by it"""
-    monkeypatch.setattr("engine.review.BUY_ORDER", "bogus")
     sample = held_by_seller(bot_conn)
     broker = TradingBroker(sample["orders"], positions={"AAPL": 10})
 
-    run_cycle(inputs(CycleConnection(bot_conn), {"seller": Seller()}, data_client=priced("AAPL"), broker=broker),
-              seen_before())
+    run_cycle(inputs(CycleConnection(bot_conn), {"seller": Seller()}, data_client=priced("AAPL"), broker=broker,
+                     buy_order="bogus"), seen_before())
 
     assert broker.sells() == [("AAPL", 10)]
 
