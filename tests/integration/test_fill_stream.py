@@ -11,9 +11,11 @@ import pyodbc
 import pytest
 
 #Local Imports
+from credentials import MissingSecret
 from execution.broker import BrokerOrder, BrokerUnavailable
 from fill_samples import CommitCounter, add_bracket, add_strategy, message, positions
 from fills.stream import FillStream
+from storage.connections import DatabaseNotConfigured
 
 class KeepOpen(CommitCounter):
     """The test connection, which the stream may 'close' without ending the test's transaction"""
@@ -52,15 +54,25 @@ class DownBroker(SilentBroker):
     def get_fill_activities(self, since):
         raise BrokerUnavailable("No answer from Alpaca: read timed out")
 
+def no_password():
+    """Stands in for get_connection when DB_PASSWORD isn't in the secret store"""
+    raise MissingSecret("DB_PASSWORD isn't in the keyring (service 'noctis-dev')")
+
+def no_database_name():
+    """Stands in for get_connection when DB_NAME is missing from the settings file"""
+    raise DatabaseNotConfigured("DB_NAME is missing or blank in the settings file")
+
+NOT_CONFIGURED = [(no_password, "DB_PASSWORD isn't in"), (no_database_name, "DB_NAME is missing")]
+
 @pytest.fixture
 def sent():
     return []
 
-def make_stream(conn, sent, broker=None):
+def make_stream(conn, sent, broker=None, connect=None):
     def notify(kind, text, asset=None):
         sent.append((kind, text))
 
-    return FillStream(broker or SilentBroker(), connect=lambda: conn, notify=notify)
+    return FillStream(broker or SilentBroker(), connect=connect or (lambda: conn), notify=notify)
 
 def test_message_is_saved_and_handled(bot_conn, sent):
     """Turn a stream fill into its raw row, trade and position with no alerts"""
@@ -120,3 +132,32 @@ def test_catch_up_with_alpaca_down_only_logs(bot_conn, sent):
     stream.catch_up_once()
 
     assert sent == []
+
+@pytest.mark.parametrize("connect, text", NOT_CONFIGURED)
+def test_database_not_configured_alerts_and_keeps_listening(sent, connect, text):
+    """Alert instead of raising when a message arrives and DB_PASSWORD or a database setting is missing"""
+    stream = make_stream(None, sent, connect=connect)
+
+    stream.handle_message(message("fill", "alpaca-buy-1", status="filled", filled=10, execution_id="exec-1",
+                                  fill_quantity=10, price="5.01"))
+
+    assert stream.stream_conn is None
+    assert sent[0][0] == "critical" and text in sent[0][1]
+
+@pytest.mark.parametrize("connect, text", NOT_CONFIGURED)
+def test_unreadable_message_without_a_configured_database_is_still_alerted(sent, connect, text):
+    """Alert an unreadable message instead of raising when it can't be saved for lack of DB_PASSWORD or a setting"""
+    stream = make_stream(None, sent, connect=connect)
+
+    stream.handle_message({"event": "something_new", "execution_id": "x-1"})
+
+    assert [channel for channel, _ in sent] == ["critical"]
+
+@pytest.mark.parametrize("connect, text", NOT_CONFIGURED)
+def test_catch_up_without_a_configured_database_alerts(sent, connect, text):
+    """Alert instead of raising when the catch-up can't connect for lack of DB_PASSWORD or a database setting"""
+    stream = make_stream(None, sent, connect=connect)
+
+    stream.catch_up_once()
+
+    assert sent[0][0] == "critical" and text in sent[0][1]

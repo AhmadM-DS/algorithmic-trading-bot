@@ -6,8 +6,12 @@ Create a general logging structure.
 import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+import sys
+import threading
 import time
+import traceback
 import os
+from config.constants import MIN_MASK_CHARS
 from config.settings import MASK_ENV_VARS
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -20,11 +24,55 @@ formatter = logging.Formatter(
 )
 formatter.converter = time.gmtime
 
+MASK = "********"
+
+class MaskedValues:
+    """The secret values redact() hides, longest first so a value is hidden whole before a part of it; never shows
+    them"""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._values = frozenset()
+        self.ordered = ()
+
+    def add(self, value: str):
+        """Hide value from now on"""
+        with self._lock:
+            self._values = self._values | {value}
+            self.ordered = tuple(sorted(self._values, key=len, reverse=True))
+
+    def __repr__(self) -> str:
+        return f"<{len(self.ordered)} masked values>"
+
+    __str__ = __repr__
+
+_masked = MaskedValues()
+
+def mask(value: str) -> bool:
+    """Hide value in every log line and Discord message from now on; credentials calls it for each secret it reads
+
+    A value shorter than MIN_MASK_CHARS (blank included) is left out: hiding it would hide ordinary letters
+    everywhere. The caller warns.
+
+    Parameters:
+        value (str): The secret
+
+    Returns:
+        True when the value is now hidden
+    """
+    if not isinstance(value, str) or len(value.strip()) < MIN_MASK_CHARS:
+        return False
+    _masked.add(value)
+    return True
+
 def redact(text):
+    for value in _masked.ordered:
+        if value in text:
+            text = text.replace(value, MASK)
     for name in MASK_ENV_VARS:
         value = os.environ.get(name)
         if value and value in text:
-            text = text.replace(value, "********")
+            text = text.replace(value, MASK)
     return text
 
 class RedactFilter(logging.Filter):
@@ -34,7 +82,38 @@ class RedactFilter(logging.Filter):
         record.msg = redact(message)
         if record.exc_info:
             record.exc_text = redact(formatter.formatException(record.exc_info))
+        if record.stack_info:
+            record.stack_info = redact(record.stack_info)
         return True
+
+def write_uncaught(exc_type, exc, tb, *, write=None):
+    """Write the traceback of an exception nothing caught to stderr with every masked value hidden (sys.excepthook)
+
+    Parameters:
+        exc_type (type): The exception's class
+        exc (BaseException): The exception
+        tb (traceback | None): Its traceback
+        write (callable | None): Takes the text; None writes to sys.stderr (skipped when there's none)
+    """
+    if write is None:
+        if sys.stderr is None:
+            return
+        write = sys.stderr.write
+    write(redact("".join(traceback.format_exception(exc_type, exc, tb))))
+
+def _write_uncaught_in_thread(args):
+    """threading.excepthook: the thread's name, then its traceback masked; a SystemExit is silent, as by default"""
+    if args.exc_type is SystemExit or sys.stderr is None:
+        return
+    name = args.thread.name if args.thread is not None else threading.get_ident()
+    sys.stderr.write(redact(f"Exception in thread {name}:\n"))
+    write_uncaught(args.exc_type, args.exc_value, args.exc_traceback)
+
+def install_excepthook():
+    """Mask every traceback Python writes to stderr for an exception nothing caught, in any thread; each entry point
+    calls it first"""
+    sys.excepthook = write_uncaught
+    threading.excepthook = _write_uncaught_in_thread
 
 mask_filter = RedactFilter()
 error_handler = RotatingFileHandler(LOG_DIR / "errors.log", maxBytes=5000000, backupCount=3)

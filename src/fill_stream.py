@@ -1,35 +1,34 @@
 """
 fill_stream.py
-Start the fill stream process, which records every order event and fill from Alpaca
+Start the fill stream process, which records every order event and fill from Alpaca: boot it (environment from
+--env dev|test|prod, startup record, the wait for its Alpaca keys), then run the stream
 """
 
 #Standard Library
-import os
+import sys
 
 #Local Imports
 from alpaca_client import create_alpaca_trading_client
-from app import read_git_commit, report_crash, start_process
-from config.settings import load_env_vars
+from app import boot, report_crash
 from execution import AlpacaBroker
 from fills.stream import FillStream
+from logger import install_excepthook
 
-def main():
+PROCESS = "fill_stream"
+
+def main(argv=None):
+    install_excepthook()
     try:
-        _run()
+        _run(sys.argv[1:] if argv is None else argv)
     except Exception as error:
-        report_crash("fill_stream", error)
+        report_crash(PROCESS, error)
         raise
 
-def _run():
-    """Build the broker, start the process, then run the stream"""
-    trading_mode = load_env_vars()
-    api_key = os.environ[f"ALPACA_API_KEY_{trading_mode}"]
-    secret_key = os.environ[f"ALPACA_SECRET_KEY_{trading_mode}"]
-    paper = trading_mode == "PAPER"
-    broker = AlpacaBroker(create_alpaca_trading_client(api_key=api_key, secret_key=secret_key, paper=paper))
-    start_process("fill_stream", environment=trading_mode.lower(), token=os.environ.get("DISCORD_BOT_TOKEN"),
-                  git_commit=read_git_commit())
-    FillStream(broker, api_key, secret_key, paper).run()
+def _run(argv: list, *, start=boot, build_trading=create_alpaca_trading_client, stream=FillStream):
+    """Boot the fill stream (no stop flag, so boot never returns None), then run it for the booted account"""
+    booted = start(PROCESS, argv)
+    broker = AlpacaBroker(build_trading(api_key=booted.api_key, secret_key=booted.secret_key, paper=booted.paper))
+    stream(broker, booted.api_key, booted.secret_key, booted.paper).run()
 
 if __name__ == "__main__":
     main()

@@ -7,7 +7,6 @@ resend what couldn't be posted
 #Standard Library
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import os
 import threading
 import time
 from zoneinfo import ZoneInfo
@@ -16,6 +15,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 #Local Imports
+import credentials
 from config.constants import (DISCORD_API_BASE, DISCORD_MAX_MESSAGE_CHARS, DISCORD_MAX_RETRY_SECONDS,
                               DISCORD_MENTION, DISCORD_TIMEOUT_SECONDS, MARKET_TIME_ZONE, NOTIFY_RETRY_BATCH)
 from logger import ChangeLog, health_log, redact, routine_log
@@ -48,9 +48,9 @@ class Notifier:
     """Holds one process's routing setup; no method raises
 
     Each message has an ordered list of targets: the bot (when its channel and the token are set) and, for critical
-    only, the webhook (DISCORD_CRITICAL_HOOK unless hook_url is given). Targets are tried in order. No target means
-    the message is only logged. A part no target could post is saved to failed_log (when there is one) and resent by
-    retry_failed.
+    only, the webhook (DISCORD_CRITICAL_HOOK from credentials unless hook_url is given; read only for critical).
+    Targets are tried in order. No target means the message is only logged. A part no target could post is saved
+    to failed_log (when there is one) and resent by retry_failed.
     """
     def __init__(self, environment: str | None = None, token: str | None = None, routes: dict | None = None,
                  http_post=requests.post, sleep=time.sleep, hook_url: str | None = None,
@@ -159,8 +159,10 @@ class Notifier:
         if channel and self.token:
             targets.append(Target("bot", f"{DISCORD_API_BASE}/channels/{channel}/messages",
                                   {"Authorization": f"Bot {self.token}"}))
-        hook = self.hook_url or os.environ.get("DISCORD_CRITICAL_HOOK")
-        if kind == CRITICAL and hook:
+        if kind != CRITICAL:
+            return targets
+        hook = self.hook_url or credentials.get("DISCORD_CRITICAL_HOOK")
+        if hook:
             targets.append(Target("webhook", hook, None))
         return targets
 

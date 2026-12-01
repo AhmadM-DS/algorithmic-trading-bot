@@ -5,6 +5,7 @@ loop, and record the stop; nothing here stops the bot on a bad setting or a fail
 """
 
 #Standard Library
+from dataclasses import dataclass
 from pathlib import Path
 import re
 import subprocess
@@ -12,6 +13,7 @@ import time
 
 #Local Imports
 from app.clock import utc_now
+from app.environment import Environment
 from app.jobs import record_event, tick, with_connection
 from app.loop import Loop, StopFlag, install_stop_handlers
 from app.settings_check import AppSettings, check_app_settings, configured
@@ -55,6 +57,13 @@ def read_git_commit(run=subprocess.run, repo_dir: Path = REPO_DIR) -> str:
         return UNKNOWN_COMMIT
     return output
 
+@dataclass(frozen=True)
+class Reporter:
+    """Where a process records bot_events rows and sends messages before its Services exist (e.g. while it waits
+    for its Alpaca keys)"""
+    connect: object = get_connection
+    notify: object = send
+
 def build_strategies(classes: list) -> tuple:
     """Build one instance of each strategy class; a class that raises is skipped and reported, never a crash
 
@@ -73,24 +82,25 @@ def build_strategies(classes: list) -> tuple:
                             f"({type(error).__name__}: {error}); it's skipped")
     return instances, problems
 
-def start_process(process: str, *, environment: str, token: str | None, git_commit: str, connect=get_connection,
+def start_process(process: str, env: Environment, *, token: str | None, git_commit: str, connect=get_connection,
                   notify=send, raw: dict | None = None, extra_problems=(), configure=configure_notifications,
                   start_monitor=start_health_reader, routes: dict = DISCORD_ROUTES) -> tuple:
     """Start one process the same way for the bot and the fill stream
 
-    Checks the app-wide settings (bad ones fall back), configures notifications, alerts the settings problems in one
-    message, saves each problem and a bot_started row in bot_events, and starts the health reader. A failure here
-    is logged and alerted; it never stops the process.
+    Checks the app-wide settings (bad ones fall back), configures notifications for the environment's Discord
+    channels, alerts the settings problems in one message, saves each problem and a bot_started row in bot_events,
+    and starts the health reader. A failure here is logged and alerted; it never stops the process.
 
     Parameters:
         process (str): One of PROCESSES ("bot", "fill_stream")
-        environment (str): The Discord environment, e.g. "paper"
+        env (Environment): From enter_environment; picks the Discord environment and names the start
         token (str | None): The Discord bot token
         git_commit (str): The checked-out commit
         connect (callable): Opens a database connection
         notify (callable): Sends (kind, message) like notifications.send
         raw (dict | None): The settings to check; None reads constants.py
-        extra_problems (iterable): Problems found before this (e.g. a strategy class that couldn't be built)
+        extra_problems (iterable): Problems found before this (a strategy class that couldn't be built, a missing
+            secret, a secret left in the settings file)
         configure (callable): notifications.configure or a fake
         start_monitor (callable): monitoring.start or a fake
         routes (dict): DISCORD_ROUTES
@@ -101,7 +111,7 @@ def start_process(process: str, *, environment: str, token: str | None, git_comm
     settings, problems = check_app_settings(configured() if raw is None else raw)
     problems = list(extra_problems) + problems
     try:
-        routing = configure(environment, token, routes, process=process)
+        routing = configure(env.discord, token, routes, process=process)
     except Exception as error:
         health_log.error("Configuring notifications failed", exc_info=error)
         routing = [f"notifications.configure failed: {type(error).__name__}: {error}"]
@@ -110,8 +120,8 @@ def start_process(process: str, *, environment: str, token: str | None, git_comm
     if problems:
         notify("critical", "Startup found setting problems; the bot runs on with safe values:\n- " +
                "\n- ".join(problems))
-    _record_start(process, environment, git_commit, problems, routing, connect, notify)
-    notify("routine", f"Noctis {process} started on {environment} (commit {git_commit[:12]}).")
+    _record_start(process, env.label, git_commit, problems, routing, connect, notify)
+    notify("routine", f"Noctis {process} started on {env.label} (commit {git_commit[:12]}).")
     try:
         reader = start_monitor(process)
     except Exception as error:
@@ -132,7 +142,7 @@ def report_crash(process: str, error: Exception, notify=send_critical):
     notify(f"Noctis {process} stopped on an error outside the loop: {type(error).__name__}: {error}. It isn't "
            "running; check the log and start it again.")
 
-def _record_start(process, environment, git_commit, problems, routing, connect, notify):
+def _record_start(process, label, git_commit, problems, routing, connect, notify):
     """Save the startup's problems and its bot_started row in one commit; alert (never raise) if that fails"""
     try:
         conn = connect()
@@ -141,7 +151,7 @@ def _record_start(process, environment, git_commit, problems, routing, connect, 
                 insert_bot_event(conn, SETTINGS_PROBLEM, problem)
             for problem in routing:
                 insert_bot_event(conn, NOTIFICATIONS_PROBLEM, problem)
-            insert_bot_event(conn, BOT_STARTED, f"{process} started on {environment} (commit {git_commit[:12]})")
+            insert_bot_event(conn, BOT_STARTED, f"{process} started on {label} (commit {git_commit[:12]})")
             conn.commit()
         finally:
             conn.close()
@@ -182,11 +192,11 @@ def run_startup(state: BotState, services: Services, now):
     for kind, message, asset in getattr(result, "alerts", []):
         services.notify(kind, message, asset)
 
-def stop_process(services: Services, process: str, reason: str | None):
+def stop_process(services: Services | Reporter, process: str, reason: str | None):
     """Record a clean stop in bot_events and say so in the routine channel
 
     Parameters:
-        services (Services): Where the connection and notify come from
+        services (Services | Reporter): Where the connection and notify come from
         process (str): One of PROCESSES
         reason (str | None): What asked for the stop, e.g. "SIGINT"
     """

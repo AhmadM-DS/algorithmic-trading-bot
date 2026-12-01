@@ -6,8 +6,8 @@ Algorithmic day-trading bot (Python, Alpaca, Azure SQL). The owner reviews every
 
 - **Tests first.** For new code and bug fixes: write the test, run it, see it fail for the right reason, then write the code.
 - **No profit math on real data.** Never total the owner's real profit, P&L, account size or spending (for example from fill prices × quantities) unless asked. Debug mechanics instead: counts, states, timings, which price was used. Made-up numbers in tests are fine.
-- **Never run the bot or `scripts/`, never read `.env*`, never commit.** `.claude/settings.json` blocks these on purpose. Don't work around a block; say what you needed and why.
-- **Never crash at startup.** A bad strategy or setting is skipped, recorded in `bot_events`, and alerted with `send_critical`. The rest of the bot keeps running.
+- **Never run the bot or `scripts/`, never read `.env*` or the keyring, never commit.** `.claude/settings.json` blocks these on purpose. Don't work around a block; say what you needed and why.
+- **Never crash at startup.** A bad strategy or setting is skipped, recorded in `bot_events`, and alerted with `send_critical`. The rest of the bot keeps running. Identity checks (environment, its settings file, `TRADING_MODE`, `SECRETS_SOURCE`, the dev / test guard) are the only deliberate stops: exit 78, nothing written (`app.enter_environment`).
 - **PowerShell:** never read a file with `Get-Content` and write it back (PowerShell 5.1 double-encodes UTF-8). Use Edit/Write, or Python with `encoding="utf-8"`. A hook blocks it.
 
 ## Workflow
@@ -18,7 +18,7 @@ Algorithmic day-trading bot (Python, Alpaca, Azure SQL). The owner reviews every
 
 ## Database
 
-- **Real data only through the reader helper:** `.\venv\Scripts\python.exe .claude/tools/read_db.py "SELECT ..." [--db dev]`. One SELECT per call, 200-row cap, runs as `claude_reader`. Name the columns: `SELECT *` and `COUNT(*)` are refused on tables with hidden columns.
+- **Real data only through the reader helper:** `.\venv\Scripts\python.exe .claude/tools/read_db.py "SELECT ..." [--db dev]`. One SELECT per call, 200-row cap, runs as `claude_reader` (its password is in the keyring; the owner sets it with `scripts/set_secrets.py --reader dev`). Name the columns: `SELECT *` and `COUNT(*)` are refused on tables with hidden columns.
 
 - New migration: `sql/migrations/NNN_name.sql`, then add it to `BUILD_FILES` in `tests/integration/conftest.py`. `views.sql` runs after every migration.
 - **Grants:** a new table gets its `bot_role` grants (INSERT / UPDATE / DELETE as needed) in the same migration that creates it; SELECT comes from the schema-wide grant. Append-only tables get `DENY UPDATE, DELETE`. Dev hides a missing grant (you're the owner there); prod fails with "permission denied".
@@ -32,7 +32,7 @@ Algorithmic day-trading bot (Python, Alpaca, Azure SQL). The owner reviews every
 - **Day trading first:** anything that differs between day and swing trading is chosen by holding type or a named setting, never hard-coded as "day".
 - **Asset class:** the final bot trades stocks (day and swing) and options. Anything that differs between stocks and options (symbol format, quantity unit and multiplier, exits, risk, market data, expiry events) is chosen by asset class, never hard-coded as shares. Options come after the live data plan (OPT tickets in the plan).
 - **Alpaca clients:** build every client through `alpaca_client.py`, so the rate limiter is attached. A client built directly skips the limiter and `api.log`.
-- **Secrets:** a new secret in `.env` goes into `MASK_ENV_VARS` in `settings.py`, or it isn't masked. Text sent anywhere other than logging or `notifications` passes through `logger.redact()` first.
+- **Secrets:** read only through `credentials` (never `os.environ`, never a settings file). A new secret goes into `credentials.SECRET_NAMES`; every value it returns is masked. Text sent anywhere other than logging or `notifications` passes through `logger.redact()` first.
 - **No surprises on import:** importing a file never connects to anything. Clients are built in `main.py` and passed in.
 - **Strategies only decide:** data in, signal out. No database, no API calls, and they never read the clock (the engine stamps the time).
 - **Same code everywhere:** live trading, backtests and ML training use the same strategies, features, sizing and risk rules.

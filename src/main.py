@@ -1,44 +1,47 @@
 """
 main.py
-Start the trading bot: build the clients and strategies, start the process, then run until Ctrl+C or SIGTERM
+Start the trading bot: boot it (environment from --env dev|test|prod, startup record, the wait for its Alpaca keys),
+build its clients and strategies, then run until Ctrl+C or SIGTERM
 """
 
 #Standard Library
-import os
+import sys
 
 #Local Imports
 from alpaca_client import create_alpaca_shd_client, create_alpaca_trading_client
-from app import Services, build_strategies, read_git_commit, report_crash, run_bot, start_process
+from app import Services, StopFlag, boot, build_strategies, install_stop_handlers, report_crash, run_bot
 from config.constants import DEFAULT_FILTERS
-from config.settings import load_env_vars
 from execution import AlpacaBroker
+from logger import install_excepthook
 from screener import get_tickers
 from strategies import ALL
 
-def main():
+PROCESS = "bot"
+
+def main(argv=None):
+    install_excepthook()
     try:
-        _run()
+        _run(sys.argv[1:] if argv is None else argv)
     except Exception as error:
-        report_crash("bot", error)
+        report_crash(PROCESS, error)
         raise
 
-def _run():
-    """Build the clients, strategies and services, then run the bot"""
-    trading_mode = load_env_vars()
-    api_key = os.environ[f"ALPACA_API_KEY_{trading_mode}"]
-    secret_key = os.environ[f"ALPACA_SECRET_KEY_{trading_mode}"]
-    trading_client = create_alpaca_trading_client(api_key=api_key, secret_key=secret_key,
-                                                  paper=trading_mode == "PAPER")
-    data_client = create_alpaca_shd_client(api_key=api_key, secret_key=secret_key)
-    strategies, problems = build_strategies(ALL)
-    git_commit = read_git_commit()
-    settings, health_reader = start_process("bot", environment=trading_mode.lower(),
-                                            token=os.environ.get("DISCORD_BOT_TOKEN"), git_commit=git_commit,
-                                            extra_problems=problems)
+def _run(argv: list, *, start=boot, build_trading=create_alpaca_trading_client, build_data=create_alpaca_shd_client,
+         run=run_bot, install=install_stop_handlers, strategy_classes=ALL):
+    """Boot the bot with its stop flag, then build the clients for the booted account and run it; a stop during the
+    wait for the keys ends here (boot recorded it)"""
+    stop = StopFlag()
+    install(stop)
+    strategies, problems = build_strategies(strategy_classes)
+    booted = start(PROCESS, argv, stop=stop, extra_problems=problems)
+    if booted is None:
+        return
+    trading_client = build_trading(api_key=booted.api_key, secret_key=booted.secret_key, paper=booted.paper)
+    data_client = build_data(api_key=booted.api_key, secret_key=booted.secret_key)
     services = Services(trading_client=trading_client, data_client=data_client, broker=AlpacaBroker(trading_client),
-                        strategies=strategies, git_commit=git_commit, trading_mode=trading_mode,
-                        screen=lambda: get_tickers(DEFAULT_FILTERS))
-    run_bot(services, settings, health_reader=health_reader)
+                        strategies=strategies, git_commit=booted.git_commit,
+                        trading_mode=booted.env.trading_mode.upper(), screen=lambda: get_tickers(DEFAULT_FILTERS))
+    run(services, booted.settings, health_reader=booted.health_reader, stop=stop)
 
 if __name__ == "__main__":
     main()

@@ -21,7 +21,7 @@ from fills.events import from_stream
 from fills.handler import Alert, process_update
 from logger import trades_log
 from notifications import send
-from storage.connections import get_connection
+from storage.connections import CONNECT_ERRORS, get_connection
 from storage.events import insert_bot_event
 from storage.fills import save_broker_event
 
@@ -97,7 +97,7 @@ class FillStream:
             return
         try:
             result = process_update(self._stream_connection(), update, _utc_now())
-        except pyodbc.Error as error:
+        except CONNECT_ERRORS as error:
             self._drop_stream_connection()
             trades_log.error(f"Couldn't save {update.event_type} for {update.alpaca_order_id}: {error}")
             self.send_alerts([Alert("critical", f"The fill stream couldn't save a {update.event_type} for "
@@ -114,7 +114,7 @@ class FillStream:
                               client_order_id=None, execution_id=data.get("execution_id"), ticker=None,
                               event_at=None, raw_json=json.dumps(data, default=str))
             conn.commit()
-        except pyodbc.Error as error:
+        except CONNECT_ERRORS as error:
             self._drop_stream_connection()
             trades_log.error(f"Couldn't save an unreadable trade update: {error}")
         self.send_alerts([Alert("critical", f"The fill stream got a message it couldn't read (event "
@@ -127,7 +127,7 @@ class FillStream:
         """Run one catch-up with a fresh connection; log and alert instead of raising"""
         try:
             conn = self.connect()
-        except pyodbc.Error as error:
+        except CONNECT_ERRORS as error:
             self.send_alerts([Alert("critical", f"The fill stream can't reach the database for its catch-up: {error}")])
             return
         try:

@@ -11,7 +11,16 @@ import pandas as pd
 import pyodbc
 
 #Local Imports
+import credentials
 from logger import db_log
+
+DATABASE_SETTINGS = ("DB_SERVER", "DB_NAME", "DB_USER", "DB_TRUST_SERVER_CERT")
+TRUST_SERVER_CERT_VALUES = ("yes", "no")
+
+class DatabaseNotConfigured(Exception):
+    """Raised by get_connection when a database setting is missing, blank or not a value it can use"""
+
+CONNECT_ERRORS = (pyodbc.Error, credentials.MissingSecret, DatabaseNotConfigured)
 
 def is_connection_error(e) -> bool:
     """Check whether a database error means the connection is gone or unusable (link failure, timeout, driver)
@@ -75,33 +84,61 @@ def to_db_time(value):
         return None
     return pd.Timestamp(value).tz_convert("UTC").tz_localize(None).to_pydatetime()
 
-def get_connection():
-    """Open a database connection from the DB_* settings in .env
+def _brace(value: str) -> str:
+    """Wrap an ODBC value in braces so ; and } inside it stay part of the value"""
+    return "{" + value.replace("}", "}}") + "}"
 
-    DB_TRUST_SERVER_CERT is yes locally and no on Azure. The caller closes the
-    connection at the end of the cycle.
+def _setting(environ, name: str) -> str:
+    """Return one setting trimmed, empty when it's missing"""
+    return (environ.get(name) or "").strip()
+
+def database_setting_problems(environ=os.environ) -> list:
+    """Return what's wrong with the DB_* settings: the one rule startup reports and get_connection refuses on
+
+    Parameters:
+        environ (dict): os.environ or a fake
+
+    Returns:
+        One readable problem per missing or blank setting, then one for a DB_TRUST_SERVER_CERT that isn't yes / no
+        (any case); empty when the database can be reached as far as the settings go
+    """
+    problems = [f"{name} is missing or blank in the settings file; the database can't be reached until it's set"
+                for name in DATABASE_SETTINGS if not _setting(environ, name)]
+    trust = _setting(environ, "DB_TRUST_SERVER_CERT")
+    if trust and trust.lower() not in TRUST_SERVER_CERT_VALUES:
+        problems.append(f"DB_TRUST_SERVER_CERT {trust!r} isn't one of {list(TRUST_SERVER_CERT_VALUES)}; the database "
+                        "can't be reached until it's fixed")
+    return problems
+
+def get_connection():
+    """Open a database connection from the DB_* settings in the settings file and DB_PASSWORD from credentials
+
+    DB_TRUST_SERVER_CERT is yes locally and no on Azure. Every other value is braced, so a ; or } inside one can't
+    add connection keywords. The caller closes the connection at the end of the cycle.
 
     Returns:
         An open pyodbc connection (autocommit off)
 
     Raises:
+        credentials.MissingSecret if DB_PASSWORD isn't in the secret store (nothing is tried)
+        DatabaseNotConfigured if a DB_* setting is missing, blank or unusable (nothing is tried)
         pyodbc.Error if the connection fails (logged first)
     """
-    server = os.environ["DB_SERVER"]
-    database = os.environ["DB_NAME"]
-    username = os.environ["DB_USER"]
-    password = os.environ["DB_PASSWORD"]
-    trust_server_cert = os.environ["DB_TRUST_SERVER_CERT"]
+    password = credentials.require("DB_PASSWORD")
+    problems = database_setting_problems()
+    if problems:
+        raise DatabaseNotConfigured(problems[0])
+    server, database = _setting(os.environ, "DB_SERVER"), _setting(os.environ, "DB_NAME")
 
     try:
         conn = pyodbc.connect(
             "DRIVER={ODBC Driver 18 for SQL Server};"
-            f"SERVER={server};"
-            f"DATABASE={database};"
-            f"UID={username};"
-            f"PWD={password};"
+            f"SERVER={_brace(server)};"
+            f"DATABASE={_brace(database)};"
+            f"UID={_brace(_setting(os.environ, 'DB_USER'))};"
+            f"PWD={_brace(password)};"
             "Encrypt=yes;"
-            f"TrustServerCertificate={trust_server_cert};"
+            f"TrustServerCertificate={_setting(os.environ, 'DB_TRUST_SERVER_CERT').lower()};"
         )
         db_log.debug(f"Connected to {database} on {server}")
     except pyodbc.Error as e:
