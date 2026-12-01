@@ -169,6 +169,8 @@ AUDIT_MINUTES_AFTER_CLOSE = 15
 AUDIT_CATCH_UP_MAX_DAYS = 30
 ACTIVITY_LOOKBACK_DAYS = 5
 AUDIT_REPEAT_MINUTES = 60
+AUDIT_RETRY_MINUTES = 15
+AUDIT_QUIET_MINUTES_BEFORE_CLOSE = 30
 CASH_TOLERANCE = 0.01
 SKIP_PRIORITY = ("shadow", "strategy_off", "kill_switch", "database_write_failed", "audit_mismatch", "audit_failure",
                  "drawdown_limit", "daily_halt", "max_leverage", "buying_power", "budget_exhausted", "max_positions",

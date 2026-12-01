@@ -390,6 +390,19 @@ def test_snapshot_holds_tickers_with_an_open_audit_failure(conn):
 
     assert context.audit_failure_tickers == frozenset({"AAPL"})
 
+def test_snapshot_blocks_a_day_position_left_open_until_a_later_check_finds_it_closed(conn):
+    """Block buys of a ticker with an open-position failure (AUD-17), and lift it once a later run with the now
+    checks no longer finds the position"""
+    open_audit_failure(conn, "eod_position_open", "AAPL")
+    blocked = build(conn, FakeBroker()).audit_failure_tickers
+    conn.execute("INSERT INTO audit_log (audit_date, audit_type, fills_at_alpaca, fills_in_db, missing_in_db, "
+                 "missing_at_alpaca, [status], catch_up_fills, audit_fills, price_mismatches, quantity_mismatches, "
+                 "share_mismatches) VALUES ('2026-11-06', 'end_of_day', 0, 0, 0, 0, 'pass', 0, 0, 0, 0, 0)")
+
+    lifted = build(conn, FakeBroker()).audit_failure_tickers
+
+    assert (blocked, lifted) == (frozenset({"AAPL"}), frozenset())
+
 def test_audit_failure_ticker_buy_is_skipped_through_the_front_door(conn):
     """Skip a buy of a ticker with an open audit failure with "audit_failure" """
     strategy_id = add_strategy(conn)

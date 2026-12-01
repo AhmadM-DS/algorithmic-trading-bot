@@ -52,8 +52,9 @@ def daily_due(now: datetime, at: time, last_day: date | None) -> bool:
     local = now.astimezone(NEW_YORK)
     return local.time() >= at and local.date() != last_day
 
-def calendar_range(today: date, strategies: list, margin_days: int, days_ahead: int) -> tuple:
-    """Return the dates to fetch the trading calendar for, back far enough for every strategy's lookback
+def calendar_range(today: date, strategies: list, margin_days: int, days_ahead: int, *, trading_days: int = 0) -> tuple:
+    """Return the dates to fetch the trading calendar for, back far enough for every strategy's lookback and for
+    trading_days
 
     A strategy whose time frame is unknown is left out here; load_strategies skips it with its reason.
 
@@ -62,11 +63,12 @@ def calendar_range(today: date, strategies: list, margin_days: int, days_ahead: 
         strategies (list): Strategy instances (TIME_FRAME, LOOKBACK_WINDOW)
         margin_days (int): CALENDAR_MARGIN_DAYS, extra calendar days for holidays
         days_ahead (int): CALENDAR_DAYS_AHEAD; the week's and month's candles need dates past today
+        trading_days (int): Trading days other parts need back from today (the audit's catch-up)
 
     Returns:
         (start, end) dates
     """
-    needed = [0]
+    needed = [trading_days]
     for strategy in strategies:
         try:
             needed.append(trading_days_needed(strategy.TIME_FRAME, strategy.LOOKBACK_WINDOW))

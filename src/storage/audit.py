@@ -381,23 +381,37 @@ def resolve_audits(conn, audit_ids: list) -> int:
     )
     return cursor.rowcount
 
-def get_open_failure_tickers(conn, exclude_kinds: tuple = ()) -> frozenset:
+def _decided_later(kinds: tuple) -> str:
+    """Return SQL leaving out failures f of these kinds that a later run with the now checks no longer found on that
+    ticker"""
+    if not kinds:
+        return ""
+    return (f" AND NOT (f.kind IN ({', '.join('?' * len(kinds))}) AND EXISTS ("
+            "SELECT 1 FROM audit_log later WHERE later.audit_id > f.audit_id "
+            "AND later.share_mismatches IS NOT NULL AND NOT EXISTS ("
+            "SELECT 1 FROM audit_failures g WHERE g.audit_id = later.audit_id AND g.kind = f.kind "
+            "AND g.ticker = f.ticker)))")
+
+def get_open_failure_tickers(conn, exclude_kinds: tuple = (), latest_check_kinds: tuple = ()) -> frozenset:
     """Return every ticker with a failure on a run not resolved yet
+
+    A failure of latest_check_kinds counts only until a later run with the now checks (share_mismatches not NULL)
+    no longer finds it on that ticker, whether or not its own run is resolved.
 
     Parameters:
         conn (Connection): An open database connection
         exclude_kinds (tuple): Failure kinds to leave out, e.g. ones that don't block buys
+        latest_check_kinds (tuple): Failure kinds the newest now check decides, e.g. ("eod_position_open",)
 
     Returns:
         A frozenset of tickers
     """
-    placeholders = ", ".join("?" * len(exclude_kinds))
-    left_out = f" AND f.kind NOT IN ({placeholders})" if exclude_kinds else ""
+    left_out = f" AND f.kind NOT IN ({', '.join('?' * len(exclude_kinds))})" if exclude_kinds else ""
     rows = conn.cursor().execute(
         "SELECT DISTINCT f.ticker FROM audit_failures f "
         "JOIN v_open_audit_failures o ON o.audit_id = f.audit_id "
-        f"WHERE f.ticker IS NOT NULL{left_out}",
-        tuple(exclude_kinds),
+        f"WHERE f.ticker IS NOT NULL{left_out}{_decided_later(latest_check_kinds)}",
+        (*exclude_kinds, *latest_check_kinds),
     ).fetchall()
     return frozenset(row.ticker for row in rows)
 
@@ -421,7 +435,7 @@ def get_first_activity_time(conn) -> datetime | None:
         ") firsts"
     ).fetchone()[0]
 
-def get_open_failure_keys(conn, audit_date, any_day_kinds: tuple = ()) -> set:
+def get_open_failure_keys(conn, audit_date, any_day_kinds: tuple = (), latest_check_kinds: tuple = ()) -> set:
     """Return the problems already open for one day, plus open problems of some kinds on any day
 
     Parameters:
@@ -429,6 +443,8 @@ def get_open_failure_keys(conn, audit_date, any_day_kinds: tuple = ()) -> set:
         audit_date (date): The New York day
         any_day_kinds (tuple): Kinds that belong to the account, not a day (shares, cash): open ones count whatever
             day found them
+        latest_check_kinds (tuple): Kinds left out once a later run with the now checks no longer found them on that
+            ticker, e.g. ("eod_position_open",)
 
     Returns:
         A set of (kind, ticker, alpaca_fill_id) tuples; ticker and alpaca_fill_id may be None
@@ -437,8 +453,9 @@ def get_open_failure_keys(conn, audit_date, any_day_kinds: tuple = ()) -> set:
     any_day = f" OR f.kind IN ({placeholders})" if any_day_kinds else ""
     rows = conn.cursor().execute(
         "SELECT DISTINCT f.kind, f.ticker, f.alpaca_fill_id FROM audit_failures f "
-        f"JOIN v_open_audit_failures o ON o.audit_id = f.audit_id WHERE o.audit_date = ?{any_day}",
-        (audit_date, *any_day_kinds),
+        f"JOIN v_open_audit_failures o ON o.audit_id = f.audit_id WHERE (o.audit_date = ?{any_day})"
+        f"{_decided_later(latest_check_kinds)}",
+        (audit_date, *any_day_kinds, *latest_check_kinds),
     ).fetchall()
     return {(row.kind, row.ticker, row.alpaca_fill_id) for row in rows}
 

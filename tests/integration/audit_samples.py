@@ -93,3 +93,7 @@ class Notes:
     def __call__(self, kind, message, asset=None):
         self.sent.append(message)
         self.routes.append((kind, asset))
+
+    def of(self, kind) -> list:
+        """Return the messages sent to one kind of channel, oldest first"""
+        return [message for message, (sent_kind, _) in zip(self.sent, self.routes) if sent_kind == kind]

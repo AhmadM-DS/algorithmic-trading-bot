@@ -127,7 +127,8 @@ def test_failed_startup_step_is_alerted_recorded_and_the_next_still_runs(bot_con
     assert events(bot_conn, "startup_step_failed")[0].startswith("settle:")
 
 def test_bot_runs_startup_then_ticks_until_stopped_and_records_the_stop(bot_conn):
-    """Run the startup steps, tick at once, and on a stop request finish, save bot_stopped and say so"""
+    """Run the startup steps, tick at once, and on a stop request finish, save bot_stopped and say so (the first
+    tick's audit job settles again before its audit)"""
     order, notes, cycle, stop = [], Notes(), CycleRecorder(), StopFlag()
     clock = [at("10:00:10")]
 
@@ -140,7 +141,7 @@ def test_bot_runs_startup_then_ticks_until_stopped_and_records_the_stop(bot_conn
 
     state = run_bot(run, settings, stop=stop, now=lambda: clock[0], sleep=sleep, install=lambda flag: None)
 
-    assert (order, len(cycle.inputs), sorted(state.runnable)) == (["settle"], 1, ["buyer"])
+    assert (order, len(cycle.inputs), sorted(state.runnable)) == (["settle", "settle"], 1, ["buyer"])
     assert events(bot_conn, "bot_stopped") == ["bot stopped (SIGTERM)"]
     assert routines(notes)[-1] == "Noctis bot stopped (SIGTERM)."
 
