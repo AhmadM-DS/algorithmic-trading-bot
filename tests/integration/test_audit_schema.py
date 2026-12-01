@@ -143,6 +143,22 @@ def test_failures_without_a_ticker_column_value_are_saved(bot_conn, kind):
 
     assert bot_conn.execute("SELECT kind FROM audit_failures WHERE audit_id = ?", audit_id).fetchone()[0] == kind
 
+def test_end_of_day_position_failure_is_saved_with_its_ticker(bot_conn):
+    """Save an eod_position_open failure (a day position still open after the close, AUD-17) on its ticker"""
+    audit_id = insert_audit(bot_conn, status="fail")
+
+    insert_failure(bot_conn, audit_id, kind="eod_position_open", ticker="NVDA")
+
+    row = bot_conn.execute("SELECT kind, ticker FROM audit_failures WHERE audit_id = ?", audit_id).fetchone()
+    assert (row.kind, row.ticker) == ("eod_position_open", "NVDA")
+
+def test_end_of_day_position_failure_needs_a_ticker(bot_conn):
+    """Refuse an eod_position_open failure with no ticker: it blocks that ticker's buys"""
+    audit_id = insert_audit(bot_conn, status="fail")
+
+    with pytest.raises(pyodbc.IntegrityError, match="ck_audit_failures_ticker"):
+        insert_failure(bot_conn, audit_id, kind="eod_position_open", ticker=None)
+
 def test_unknown_failure_kind_is_refused(bot_conn):
     """Refuse a failure kind that isn't on the list"""
     audit_id = insert_audit(bot_conn, status="fail")

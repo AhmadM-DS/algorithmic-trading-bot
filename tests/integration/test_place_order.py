@@ -11,7 +11,7 @@ from decimal import Decimal
 import pytest
 
 #Local Imports
-from execution import OrderRequest, place_order, settle_stuck_orders
+from execution import OrderRequest, place_order, settle_stuck_orders, unsettled_orders
 from execution.broker import BrokerOrder, BrokerUnavailable, DuplicateOrder, OrderRejected
 from storage.watchlist import get_or_create_ticker
 
@@ -325,6 +325,21 @@ def test_recent_order_is_not_touched(conn, alerts):
     settled = settle(conn, broker, minutes_later=0.5)
 
     assert (settled, broker.calls) == ([], [])
+
+def test_order_alpaca_didnt_answer_about_is_still_unsettled(conn, alerts):
+    """List a stuck order the settle had to leave (Alpaca didn't answer) by its client order ID"""
+    submitting_order(conn)
+    settle(conn, FakeBroker(conn, lookups=[BrokerUnavailable("timeout")]))
+
+    assert unsettled_orders(conn, NOW + timedelta(minutes=2)) == ["momentum-AAPL-buy-stuck-143005"]
+
+def test_settled_and_fresh_orders_are_not_unsettled(conn, alerts):
+    """Leave out an order the settle finished and one saved too recently to count as stuck"""
+    submitting_order(conn, saved_at=NOW - timedelta(minutes=5))
+    settle(conn, FakeBroker(conn, lookups=[None]))
+    submitting_order(conn, saved_at=NOW + timedelta(minutes=1, seconds=30))
+
+    assert unsettled_orders(conn, NOW + timedelta(minutes=2)) == []
 
 def test_every_stuck_order_is_settled_oldest_first(conn, alerts):
     """Settle each stuck row in one sweep, in the order they were saved"""

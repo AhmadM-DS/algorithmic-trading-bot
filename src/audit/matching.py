@@ -24,8 +24,9 @@ ID_LENGTH = 128
 LARGEST_AMOUNT = Decimal("1e15")
 DAY_KINDS = ("missing_in_db", "missing_at_alpaca", "price_mismatch", "quantity_mismatch", "order_fill_mismatch",
              "unreadable_activity", "untracked_symbol")
-NOW_KINDS = ("share_mismatch", "cash")
-NOT_BLOCKING_KINDS = NOW_KINDS
+NOW_KINDS = ("share_mismatch", "cash", "eod_position_open")
+NOT_BLOCKING_KINDS = ("share_mismatch", "cash")
+LATEST_CHECK_KINDS = ("eod_position_open",)
 
 @dataclass(frozen=True)
 class Fill:

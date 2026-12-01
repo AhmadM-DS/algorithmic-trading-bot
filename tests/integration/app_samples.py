@@ -55,6 +55,32 @@ class CycleRecorder:
     def __call__(self, inputs, state):
         self.inputs.append(inputs)
 
+AUDIT_PARAMETERS = ("conn", "broker", "now", "calendar", "watch")
+REMINDER_PARAMETERS = ("conn", "now", "calendar", "watch")
+
+class Recorder:
+    """Stands in for a job's function (the audit catch-up, the reminders): keeps each call's arguments by name, adds
+    its name to a shared order list when given one, and returns the queued results (an empty list after them)"""
+
+    def __init__(self, name: str, parameters: tuple, order: list | None = None, results=()):
+        self.name, self.parameters, self.order = name, parameters, order
+        self.results = list(results)
+        self.calls = []
+
+    def __call__(self, *args, **kwargs):
+        self.calls.append({**dict(zip(self.parameters, args)), **kwargs})
+        if self.order is not None:
+            self.order.append(self.name)
+        return self.results.pop(0) if self.results else []
+
+def audit_recorder(order: list | None = None, results=()) -> Recorder:
+    """A Recorder standing in for audit.catch_up_audits"""
+    return Recorder("audit", AUDIT_PARAMETERS, order, results)
+
+def reminder_recorder(order: list | None = None) -> Recorder:
+    """A Recorder standing in for audit.audit_reminders"""
+    return Recorder("reminders", REMINDER_PARAMETERS, order)
+
 class Connector:
     """Hands out the test connection (closes recorded, never made); raises the queued errors first"""
 
@@ -68,7 +94,8 @@ class Connector:
         return self.conn
 
 def services(conn, *, notes=None, broker=None, calendar=None, cycle=None, screen=None, strategies=None,
-             connect=None, settle=None, catch_up=None, reports=None, retries=None) -> Services:
+             connect=None, settle=None, catch_up=None, reports=None, retries=None, audit=None,
+             reminders=None, unsettled=None) -> Services:
     """Services wired to the test database and fakes"""
     return Services(trading_client=object(), data_client=object(), broker=broker or AppBroker(),
                     strategies=[Buyer()] if strategies is None else strategies, git_commit="c" * 40,
@@ -79,7 +106,8 @@ def services(conn, *, notes=None, broker=None, calendar=None, cycle=None, screen
                     get_calendar=calendar or CalendarSource(), cycle=cycle or CycleRecorder(),
                     retry=(lambda: retries.append(1) or 0) if retries is not None else (lambda: 0),
                     report_failed=(lambda: reports.append(1) or 0) if reports is not None else
-                    (lambda: 0))
+                    (lambda: 0), audit=audit or audit_recorder(), reminders=reminders or reminder_recorder(),
+                    unsettled=unsettled or (lambda conn, now, **kwargs: []))
 
 def bot_state(**changes) -> BotState:
     """A fresh BotState with constants.py's settings, some changed"""

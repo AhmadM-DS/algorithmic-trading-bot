@@ -1,29 +1,36 @@
 """
 jobs.py
 One tick of the bot (APP-3): load the strategies, keep the calendar and tradable tickers fresh, build the watchlist at
-the open, run the trading cycle while the market is open, and send the status messages; each job retried until it
-works, alerted once when it breaks and once when it's back
+the open, run the trading cycle while the market is open, send the status messages, run the end-of-day audit after
+startup and after the close, and remind about open audit failures; each job retried until it works, alerted once when
+it breaks and once when it's back
 """
 
 #Standard Library
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 #Local Imports
 from app.clock import NEW_YORK, calendar_range, daily_due, ny_date
 from app.settings_check import unknown_priority_names
 from app.state import BotState, Services
-from config.constants import CALENDAR_DAYS_AHEAD, MAX_TICKERS, MIN_TRADES_FOR_POPULAR, SCREENER_SOURCE
+from audit import BATCH_STOPPING_CAUSES, CALENDAR_TRADING_DAYS, audit_time
+from config.constants import (AUDIT_QUIET_MINUTES_BEFORE_CLOSE, AUDIT_RETRY_MINUTES, CALENDAR_DAYS_AHEAD, MAX_TICKERS,
+                              MIN_TRADES_FOR_POPULAR, SCREENER_SOURCE)
 from data import is_market_open, session_times
 from engine import CycleInputs
 from execution import BrokerUnavailable
 from logger import db_log, health_log, routine_log
+from storage.connections import to_db_time
 from storage.events import insert_bot_event
 from strategies import load_strategies, skip_alert
 from watchlist import build_watchlist, restore_watchlist, sync_tradable
 
 JOB_FAILED = "job_failed"
 JOB_RECOVERED = "job_recovered"
+
+class OrdersStillStuck(Exception):
+    """Settling left bot orders stuck, so the audit waits: their fills would be recorded as manual"""
 
 @dataclass(frozen=True)
 class Job:
@@ -106,7 +113,8 @@ def _calendar(state: BotState, services: Services, now: datetime) -> bool:
     stale = state.calendar_day != today and daily_due(now, state.settings.premarket_job_time, state.calendar_day)
     if state.calendar is not None and not stale:
         return False
-    start, end = calendar_range(today, services.strategies, state.settings.calendar_margin_days, CALENDAR_DAYS_AHEAD)
+    start, end = calendar_range(today, services.strategies, state.settings.calendar_margin_days, CALENDAR_DAYS_AHEAD,
+                                trading_days=CALENDAR_TRADING_DAYS)
     calendar = services.get_calendar(services.trading_client, start, end)
     if not calendar:
         raise ValueError(f"Alpaca returned no trading days between {start} and {end}")
@@ -203,6 +211,54 @@ def _failed_report(state: BotState, services: Services, now: datetime) -> bool:
     state.done["failed_report"] = ny_date(now)
     return True
 
+def _critical(services: Services):
+    """Return a one-argument sender of critical alerts"""
+    return lambda message: services.notify("critical", message)
+
+def _audit_due(state: BotState, now: datetime) -> bool:
+    """Return True on the first tick since startup, once after today's audit time, and at the retry time after an
+    outage; never from AUDIT_QUIET_MINUTES_BEFORE_CLOSE before a close until its audit time, so exits go out on time
+    and the day's late fills are in"""
+    _, close_at = session_times(state.calendar, now)
+    ready_at = audit_time(state.calendar, now)
+    if close_at is not None and close_at - timedelta(minutes=AUDIT_QUIET_MINUTES_BEFORE_CLOSE) <= now < ready_at:
+        return False
+    if state.audit_retry_at is not None:
+        return now >= state.audit_retry_at
+    if state.audit_ran_at is None:
+        return True
+    return ready_at is not None and state.audit_ran_at < ready_at <= now
+
+def _audit(state: BotState, services: Services, now: datetime) -> bool:
+    """Settle stuck orders and catch up missed fills, then audit every day that needs it; either failing skips it,
+    and a batch Alpaca or the database stopped is tried again after AUDIT_RETRY_MINUTES"""
+    if not _audit_due(state, now):
+        return False
+    state.audit_retry_at = now
+    with_connection(services, lambda conn: services.settle(conn, services.broker, now))
+    stuck = with_connection(services, lambda conn: services.unsettled(conn, now, stuck_seconds=0))
+    if stuck:
+        raise OrdersStillStuck(f"{len(stuck)} order(s) still unsettled ({', '.join(stuck)}), so the audit waits")
+    result = with_connection(services, lambda conn: services.catch_up(conn, services.broker, to_db_time(now)))
+    for kind, message, asset in getattr(result, "alerts", []):
+        services.notify(kind, message, asset)
+    reports = with_connection(services, lambda conn: services.audit(conn, services.broker, now, state.calendar,
+                                                                    state.audit_watch, alert=_critical(services),
+                                                                    notify=services.notify))
+    if any(report.cause in BATCH_STOPPING_CAUSES for report in reports):
+        state.audit_retry_at = now + timedelta(minutes=AUDIT_RETRY_MINUTES)
+    else:
+        state.audit_ran_at, state.audit_retry_at = now, None
+    return True
+
+def _audit_reminders(state: BotState, services: Services, now: datetime) -> bool:
+    """Remind about open audit failures while the market is open (audit_reminders decides when one is due)"""
+    if not is_market_open(state.calendar, now):
+        return False
+    with_connection(services, lambda conn: services.reminders(conn, now, state.calendar, state.audit_watch,
+                                                              alert=_critical(services), notify=services.notify))
+    return True
+
 def _resend(state: BotState, services: Services, now: datetime) -> bool:
     """Resend the Discord messages that couldn't be sent earlier (notifications.retry_failed)"""
     services.retry()
@@ -225,6 +281,11 @@ CYCLE = Job("cycle", _cycle, "The trading cycle failed", "Tried again on the nex
             "The trading cycle runs again.")
 CLOSE_STATUS = Job("close_status", _close_status, "Couldn't send the market-closed message",
                    "Tried again each tick.", "The market-closed message went out.")
+AUDIT = Job("audit", _audit, "The end-of-day audit job failed",
+            "Stuck orders are settled and missed fills caught up before every audit; all three are tried again next "
+            "tick.", "The end-of-day audit job runs again.")
+AUDIT_REMINDERS = Job("audit_reminders", _audit_reminders, "Couldn't check the audit reminders", "Tried again each tick.",
+                      "Audit reminders are checked again.")
 RESEND = Job("resend", _resend, "Couldn't resend the failed Discord messages", "Tried again each tick.",
              "Failed Discord messages are resent again.")
 FAILED_REPORT = Job("failed_report", _failed_report, "Couldn't report the failed Discord messages",
@@ -257,8 +318,9 @@ def run_job(state: BotState, services: Services, job: Job, now: datetime) -> boo
 
 def tick(state: BotState, services: Services, now: datetime):
     """Run one tick: strategies, calendar and tradable sync first; with a calendar, the cycle (before the watchlist,
-    so a slow screener never delays exits), watchlist, open status and close status; then the failed-message report,
-    and a resend of failed messages when the cycle didn't run (it resends its own)
+    so a slow screener never delays exits), watchlist, open status, close status, the end-of-day audit and its
+    reminders; then the failed-message report, and a resend of failed messages when the cycle didn't run (it resends
+    its own)
 
     Parameters:
         state (BotState): What the bot remembers; updated in place
@@ -272,7 +334,7 @@ def tick(state: BotState, services: Services, now: datetime):
         if is_market_open(state.calendar, now):
             state.open_day = ny_date(now)
         cycled = run_job(state, services, CYCLE, now)
-        for job in (WATCHLIST, OPEN_STATUS, CLOSE_STATUS):
+        for job in (WATCHLIST, OPEN_STATUS, CLOSE_STATUS, AUDIT, AUDIT_REMINDERS):
             run_job(state, services, job, now)
     run_job(state, services, FAILED_REPORT, now)
     if not cycled:

@@ -79,6 +79,23 @@ def test_calendar_range_with_no_strategies_uses_the_margin():
 
     assert calendar_range(today, [], margin_days=10, days_ahead=40)[0] == today - timedelta(days=10)
 
+def test_calendar_range_reaches_back_for_the_trading_days_the_audit_needs():
+    """Go back far enough for the audit's catch-up (35 trading days x 7/5 = 49 calendar days, plus the margin) when
+    no strategy needs more"""
+    today = date(2026, 11, 30)
+
+    start, _ = calendar_range(today, [strategy("15Min", 50)], margin_days=10, days_ahead=40, trading_days=35)
+
+    assert start == today - timedelta(days=49 + 10)
+
+def test_calendar_range_keeps_a_strategy_lookback_larger_than_the_audits():
+    """Use the strategy's lookback (72 calendar days, as above) when it's more than the audit's 35 trading days"""
+    today = date(2026, 11, 30)
+
+    start, _ = calendar_range(today, [strategy("1Day", 50)], margin_days=10, days_ahead=40, trading_days=35)
+
+    assert start == today - timedelta(days=72 + 10)
+
 def test_calendar_range_skips_a_strategy_with_a_bad_time_frame():
     """Leave out a strategy whose time frame is unknown (load_strategies skips it); the others still count"""
     today = date(2026, 11, 30)

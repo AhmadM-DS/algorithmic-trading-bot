@@ -274,6 +274,19 @@ def place_order(request: OrderRequest, conn, broker, now: datetime | None = None
     return OrderResult(status=answer.status, order_id=order_id, client_order_id=client_order_id,
                        alpaca_order_id=answer.alpaca_order_id)
 
+def unsettled_orders(conn, now: datetime, stuck_seconds: int = STUCK_ORDER_SECONDS) -> list:
+    """Return the orders still stuck at "submitting" or "unknown", e.g. ones a settle left because Alpaca didn't answer
+
+    Parameters:
+        conn (Connection): An open database connection
+        now (datetime): The UTC time now
+        stuck_seconds (int): How old a row must be before it counts as stuck
+
+    Returns:
+        Their client_order_ids, oldest first
+    """
+    return [row["client_order_id"] for row in get_stuck_orders(conn, before=now - timedelta(seconds=stuck_seconds))]
+
 def settle_stuck_orders(conn, broker, now: datetime | None = None,
                         stuck_seconds: int = STUCK_ORDER_SECONDS) -> list:
     """Look up orders left at "submitting" or "unknown" and copy Alpaca's version onto them

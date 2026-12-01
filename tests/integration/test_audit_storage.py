@@ -279,6 +279,35 @@ def test_open_failure_keys_are_one_days_unresolved_problems(bot_conn):
 
     assert get_open_failure_keys(bot_conn, DAY) == {("price_mismatch", "ABC", "f1"), ("cash", None, None)}
 
+def decided_positions(conn) -> None:
+    """Save a run with open-position failures on ABC, XYZ and MNO (MNO also missing in the database), then a later
+    run with the now checks that still finds only XYZ open"""
+    first = insert_audit(conn, audit_date=DAY, audit_type="end_of_day", counts=COUNTS, status="fail")
+    insert_failures(conn, first, [Failure("eod_position_open", "ABC"), Failure("eod_position_open", "XYZ"),
+                                  Failure("eod_position_open", "MNO"), Failure("missing_in_db", "MNO", "f1")])
+    later = insert_audit(conn, audit_date=DAY + timedelta(days=1), audit_type="end_of_day", counts=COUNTS,
+                         status="fail")
+    insert_failures(conn, later, [Failure("eod_position_open", "XYZ")])
+
+def test_open_position_block_lifts_per_ticker_once_a_later_check_misses_it(bot_conn):
+    """Stop blocking ABC, whose position a later now check didn't find; keep XYZ (still open) and MNO (also missing
+    in the database)"""
+    decided_positions(bot_conn)
+
+    blocked = get_open_failure_tickers(bot_conn, exclude_kinds=("cash", "share_mismatch"),
+                                       latest_check_kinds=("eod_position_open",))
+
+    assert blocked == frozenset({"XYZ", "MNO"})
+
+def test_open_failure_keys_leave_out_a_decided_open_position(bot_conn):
+    """Leave out the open-position keys a later now check decided, so a new one on that ticker is alerted"""
+    decided_positions(bot_conn)
+
+    keys = get_open_failure_keys(bot_conn, DAY + timedelta(days=2), any_day_kinds=("eod_position_open",),
+                                 latest_check_kinds=("eod_position_open",))
+
+    assert keys == {("eod_position_open", "XYZ", None)}
+
 def test_open_failure_tickers_with_nothing_left_out_returns_every_ticker(bot_conn):
     """Return every open failure's ticker when no kinds are left out (an empty list must not hide them all)"""
     open_run = insert_audit(bot_conn, audit_date=DAY, audit_type="end_of_day", counts=COUNTS, status="fail")

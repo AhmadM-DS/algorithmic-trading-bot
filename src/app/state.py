@@ -5,13 +5,14 @@ What the bot is built with (Services) and what it remembers between ticks (BotSt
 
 #Standard Library
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 
 #Local Imports
 from app.settings_check import AppSettings
+from audit import AuditWatch, audit_reminders, catch_up_audits
 from data import get_calendar
 from engine import CycleState, run_cycle
-from execution import settle_stuck_orders
+from execution import settle_stuck_orders, unsettled_orders
 from fills import catch_up
 from logger import ChangeLog, health_log
 from notifications import report_failed, retry_failed, send
@@ -35,6 +36,9 @@ class Services:
     cycle: object = run_cycle
     retry: object = retry_failed
     report_failed: object = report_failed
+    audit: object = catch_up_audits
+    reminders: object = audit_reminders
+    unsettled: object = unsettled_orders
 
 @dataclass
 class BotState:
@@ -42,7 +46,9 @@ class BotState:
     Alpaca
 
     runnable, calendar and watchlist are None until they first load; done maps a once-a-day job to the New York
-    date it last ran; open_day is the New York date the bot last saw the market open.
+    date it last ran; open_day is the New York date the bot last saw the market open; audit_ran_at is when the
+    end-of-day audit last ran cleanly (None since startup, so it runs on the first tick with a calendar);
+    audit_retry_at is when to try again after a try that didn't finish (None when the last one did).
     """
     settings: AppSettings
     cycle_state: CycleState = field(default_factory=CycleState)
@@ -55,3 +61,6 @@ class BotState:
     done: dict = field(default_factory=dict)
     watch: ChangeLog = field(default_factory=lambda: ChangeLog(health_log))
     health_reader: object = None
+    audit_watch: AuditWatch = field(default_factory=AuditWatch)
+    audit_ran_at: datetime | None = None
+    audit_retry_at: datetime | None = None
