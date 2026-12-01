@@ -1,6 +1,7 @@
 """
 read_db.py
-Claude's read-only window into a Noctis database: runs one SELECT as claude_reader and prints the rows
+Claude's read-only window into a Noctis database: runs one SELECT as claude_reader and prints the rows; the password
+comes from the keyring, never from a file
 """
 
 #Standard Library
@@ -11,11 +12,15 @@ import re
 import sys
 
 #Third Party Libraries
+import keyring
+from keyring.errors import KeyringError
 import pyodbc
 
 CONFIG_PATH = Path(__file__).parent.parent / "reader.local.json"
 EXAMPLE_NAME = "reader.example.json"
-REQUIRED_KEYS = ("server", "database", "user", "password", "trust_server_cert")
+REQUIRED_KEYS = ("server", "database", "user", "trust_server_cert")
+TRUST_SERVER_CERT_VALUES = ("yes", "no")
+READER_SERVICE = "noctis-reader"
 MAX_ROWS = 200
 LOGIN_TIMEOUT_SECONDS = 10
 
@@ -52,11 +57,11 @@ def load_connection(path: Path, name: str) -> dict:
         name (str): The database entry to use, e.g. "dev"
 
     Returns:
-        The entry's settings: server, database, user, password, trust_server_cert
+        The entry's settings: server, database, user, trust_server_cert
 
     Raises:
         FileNotFoundError if the file doesn't exist
-        ValueError if the entry is missing or lacks a setting
+        ValueError if the entry is missing, lacks a setting, or its trust_server_cert isn't yes / no
     """
     if not path.exists():
         raise FileNotFoundError(f"No reader config at {path}. Copy {EXAMPLE_NAME} next to it and fill it in")
@@ -66,21 +71,37 @@ def load_connection(path: Path, name: str) -> dict:
     missing = sorted(key for key in REQUIRED_KEYS if not entries[name].get(key))
     if missing:
         raise ValueError(f"Reader config entry {name!r} is missing {missing}")
+    trust = entries[name]["trust_server_cert"]
+    if str(trust).strip().lower() not in TRUST_SERVER_CERT_VALUES:
+        raise ValueError(f"Reader config entry {name!r} trust_server_cert {trust!r} isn't one of "
+                         f"{list(TRUST_SERVER_CERT_VALUES)}")
     return entries[name]
 
 def _brace(value: str) -> str:
     """Wrap an ODBC value in braces so ; and } inside it stay part of the value"""
     return "{" + value.replace("}", "}}") + "}"
 
-def _password(entry: dict) -> str:
-    """Return the entry's password"""
-    return entry["password"]
+def read_password(name: str, backend=keyring) -> str | None:
+    """Return the reader's password for one database entry from the keyring
 
-def build_connection_string(entry: dict) -> str:
+    Parameters:
+        name (str): The entry's name, e.g. "dev" (the keyring username under service noctis-reader)
+        backend: The keyring module or a fake
+
+    Returns:
+        The password, or None when the keyring has no entry
+
+    Raises:
+        keyring.errors.KeyringError if the keyring can't be read
+    """
+    return backend.get_password(READER_SERVICE, name)
+
+def build_connection_string(entry: dict, password: str) -> str:
     """Build an encrypted SQL Server connection string for a SQL login
 
     Parameters:
         entry (dict): Settings from load_connection
+        password (str): From read_password
 
     Returns:
         The ODBC connection string, with every value braced
@@ -89,7 +110,7 @@ def build_connection_string(entry: dict) -> str:
             f"SERVER={_brace(entry['server'])};"
             f"DATABASE={_brace(entry['database'])};"
             f"UID={_brace(entry['user'])};"
-            f"PWD={_brace(_password(entry))};"
+            f"PWD={_brace(password)};"
             "Encrypt=yes;"
             f"TrustServerCertificate={entry['trust_server_cert']};")
 
@@ -137,22 +158,40 @@ def format_table(columns: list, rows: list, more: bool) -> str:
         lines.append(f"(first {len(rows)} rows shown; more exist)")
     return "\n".join(lines)
 
-def _scrub(error: Exception, entry: dict) -> str:
+def _scrub(error: Exception, password: str) -> str:
     """Return the error text with the password removed"""
     text = str(error)
-    for secret in (_password(entry), _brace(_password(entry))):
+    for secret in (_brace(password), password):
         text = text.replace(secret, "***")
     return text
 
-def main(argv: list, connect=pyodbc.connect) -> int:
+def _password_for(name: str, entry: dict, read) -> str | None:
+    """Return the keyring's password for the entry, printing why when there's none; warn about one left in the file"""
+    if "password" in entry:
+        print(f"reader.local.json still has a password for {name!r}; it's ignored (the keyring's is used); remove it",
+              file=sys.stderr)
+    try:
+        password = read(name)
+    except KeyringError as error:
+        print(f"Couldn't read the keyring (service {READER_SERVICE!r}): {type(error).__name__}: {error}",
+              file=sys.stderr)
+        return None
+    if not password:
+        print(f"No reader password for {name!r} in the keyring (service {READER_SERVICE!r}). Set it with: python "
+              f"scripts/set_secrets.py --reader {name}", file=sys.stderr)
+        return None
+    return password
+
+def main(argv: list, connect=pyodbc.connect, read_password=read_password) -> int:
     """Run one read-only query from the command line and print the rows
 
     Parameters:
         argv (list): Command-line arguments: the query, then optional --db, --max-rows, --config
         connect (callable): Opens the connection; tests pass a fake
+        read_password (callable): Returns the entry's password from the keyring; tests pass a fake
 
     Returns:
-        0 on success, 1 if the config, connection or query fails, 2 if the query isn't read-only
+        0 on success, 1 if the config, password, connection or query fails, 2 if the query isn't read-only
     """
     parser = argparse.ArgumentParser(description="Run one read-only query as claude_reader")
     parser.add_argument("query")
@@ -169,15 +208,18 @@ def main(argv: list, connect=pyodbc.connect) -> int:
     except (FileNotFoundError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1
+    password = _password_for(args.db, entry, read_password)
+    if password is None:
+        return 1
     try:
-        conn = connect(build_connection_string(entry), autocommit=False, timeout=LOGIN_TIMEOUT_SECONDS)
+        conn = connect(build_connection_string(entry, password), autocommit=False, timeout=LOGIN_TIMEOUT_SECONDS)
     except pyodbc.Error as error:
-        print(f"Couldn't connect to {args.db} as {entry['user']}: {_scrub(error, entry)}", file=sys.stderr)
+        print(f"Couldn't connect to {args.db} as {entry['user']}: {_scrub(error, password)}", file=sys.stderr)
         return 1
     try:
         columns, rows, more = run_query(conn, args.query, args.max_rows)
     except pyodbc.Error as error:
-        print(f"Query failed: {_scrub(error, entry)}", file=sys.stderr)
+        print(f"Query failed: {_scrub(error, password)}", file=sys.stderr)
         return 1
     finally:
         conn.rollback()

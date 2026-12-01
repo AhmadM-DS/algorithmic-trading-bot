@@ -5,7 +5,6 @@ for gainers data and yfinance for relative-volume history and float data.
 """
 
 #Standard Library
-import os
 import time
 
 #Third Party Library
@@ -13,6 +12,7 @@ import requests
 import yfinance as yf
 
 #Local imports
+import credentials
 from logger import legacy_log as logger
 from config.constants import RELATIVE_VOLUME_LOOKBACK_DAYS, MAX_RETRIES, RETRY_BACKOFF_SECONDS
 
@@ -30,7 +30,7 @@ def _get(endpoint, params=None):
     retrying won't fix a bad request or permissions issue.
     """
     params = dict(params or {})
-    fmp_api_key = os.environ["FMP_API_KEY"]
+    fmp_api_key = credentials.require("FMP_API_KEY")
     url = f"{BASE_URL}/{endpoint}"
 
     for attempt in range(1, MAX_RETRIES + 1):

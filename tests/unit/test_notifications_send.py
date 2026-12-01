@@ -12,6 +12,7 @@ import pytest
 import requests
 
 #Local Imports
+import credentials
 import notifications
 from config.constants import DISCORD_MENTION
 from notifications.routing import check_routes
@@ -95,9 +96,10 @@ def test_other_kinds_get_no_mention():
 
     assert DISCORD_MENTION not in discord.calls[0]["content"]
 
-def test_secret_in_a_message_is_redacted(monkeypatch):
-    """Mask a secret's value before it leaves the bot"""
-    monkeypatch.setenv("DB_PASSWORD", "hunter2-secret")
+def test_secret_in_a_message_is_redacted(use_secrets):
+    """Mask a secret's value, read through credentials, before it leaves the bot"""
+    use_secrets({"DB_PASSWORD": "hunter2-secret"})
+    credentials.get("DB_PASSWORD")
     discord = FakeDiscord()
 
     notifier(discord).send("routine", "login failed with hunter2-secret")
@@ -160,9 +162,39 @@ def test_critical_without_channel_yet_uses_the_webhook():
 
     assert discord.channels() == ["webhook"]
 
-def test_without_hook_or_token_critical_is_only_logged(monkeypatch, caplog):
+def test_webhook_comes_from_the_secret_store(use_secrets):
+    """Send critical through the DISCORD_CRITICAL_HOOK the secret store holds when no hook_url is given"""
+    use_secrets({"DISCORD_CRITICAL_HOOK": HOOK})
+    discord = FakeDiscord()
+    sender = Notifier(environment="paper", token=None, routes=ROUTES, http_post=discord, sleep=lambda s: None)
+
+    sent = sender.send("critical", "Kill switch on")
+
+    assert (sent, [call["url"] for call in discord.calls]) == (True, [HOOK])
+
+def test_message_that_is_not_critical_never_reads_the_webhook(use_secrets):
+    """Leave the secret store alone for a routine message, so a slow or locked store never delays it"""
+    backend = use_secrets({"DISCORD_CRITICAL_HOOK": HOOK})
+    sender = Notifier(environment="paper", token="bot-token", routes=ROUTES, http_post=FakeDiscord(),
+                      sleep=lambda s: None)
+
+    sender.send("routine", "Market open")
+
+    assert backend.reads == []
+
+def test_webhook_in_an_environment_variable_is_not_used(monkeypatch, use_secrets):
+    """Ignore a DISCORD_CRITICAL_HOOK environment variable: the webhook comes only from the secret store"""
+    monkeypatch.setenv("DISCORD_CRITICAL_HOOK", HOOK)
+    use_secrets({})
+    discord = FakeDiscord()
+    sender = Notifier(environment="paper", token=None, routes=ROUTES, http_post=discord, sleep=lambda s: None)
+
+    sent = sender.send("critical", "Kill switch on")
+
+    assert (sent, discord.calls) == (False, [])
+
+def test_without_hook_or_token_critical_is_only_logged(caplog):
     """Log a critical message when neither the bot nor the webhook is set up, without raising"""
-    monkeypatch.delenv("DISCORD_CRITICAL_HOOK", raising=False)
     discord = FakeDiscord()
     sender = Notifier(environment="paper", token=None, routes=ROUTES, http_post=discord, sleep=lambda s: None)
 
@@ -272,10 +304,10 @@ def test_configure_reports_and_alerts_bad_entries(monkeypatch, tmp_path):
     assert discord.channels() == [CRITICAL]
     assert "health" in discord.calls[0]["content"]
 
-def test_configure_reports_an_environment_without_routes(monkeypatch, tmp_path):
+def test_configure_reports_an_environment_without_routes(monkeypatch, tmp_path, use_secrets):
     """Report an environment the table has no routes for, and still send critical through the webhook"""
     monkeypatch.setattr(notifications, "_notifier", notifications._notifier)
-    monkeypatch.setenv("DISCORD_CRITICAL_HOOK", HOOK)
+    use_secrets({"DISCORD_CRITICAL_HOOK": HOOK})
     discord = FakeDiscord()
 
     problems = notifications.configure("staging", "bot-token", ROUTES, process="bot", log_dir=tmp_path,
@@ -295,9 +327,8 @@ def test_critical_without_a_usable_route_goes_through_the_webhook(routes):
     assert discord.channels() == ["webhook"]
     assert "[no route" not in discord.calls[0]["content"]
 
-def test_critical_with_nowhere_to_go_is_a_warning(monkeypatch, caplog):
+def test_critical_with_nowhere_to_go_is_a_warning(caplog):
     """Log a critical alert that can't be posted anywhere as a health warning with its text"""
-    monkeypatch.delenv("DISCORD_CRITICAL_HOOK", raising=False)
     sender = Notifier(environment="paper", token=None, routes=ROUTES, http_post=FakeDiscord(), sleep=lambda s: None)
 
     with caplog.at_level(logging.WARNING, logger="health"):

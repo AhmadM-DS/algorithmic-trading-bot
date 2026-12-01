@@ -4,6 +4,7 @@ Unit tests for what main.py builds at startup: the commit it runs and one instan
 """
 
 #Standard Library
+import importlib
 import subprocess
 from types import SimpleNamespace
 
@@ -16,6 +17,12 @@ class Good:
 class Broken:
     def __init__(self):
         raise RuntimeError("bad setup")
+
+def test_entry_points_import_without_running():
+    """Import main.py and fill_stream.py (every name they use exists) without starting anything"""
+    entry_points = [importlib.import_module(name) for name in ("main", "fill_stream")]
+
+    assert [module.PROCESS for module in entry_points] == ["bot", "fill_stream"]
 
 def test_commit_is_read_from_git():
     """Return git's commit hash, without the trailing newline"""

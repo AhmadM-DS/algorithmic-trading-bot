@@ -459,9 +459,8 @@ def test_critical_is_kept_when_the_bot_is_down_and_the_webhook_refuses(log_path)
 
     assert (resent, len(sender.failed_log.pending()), sender.failed_log.dropped()) == (0, 1, [])
 
-def test_report_with_no_way_to_post_is_logged_not_saved(log_path, monkeypatch, caplog):
+def test_report_with_no_way_to_post_is_logged_not_saved(log_path, caplog):
     """Log the summary as a health warning when no channel, token or webhook exists, instead of saving it forever"""
-    monkeypatch.delenv("DISCORD_CRITICAL_HOOK", raising=False)
     sender = Notifier(environment="paper", token=None, routes=ROUTES, http_post=FakeDiscord(), sleep=lambda s: None,
                       failed_log=FailedLog(log_path), clock=FakeClock())
     sender.failed_log.save("routine", None, ["one"], FAILED_AT)

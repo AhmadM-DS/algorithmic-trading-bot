@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 #Third Party Libraries
+from keyring.errors import KeyringLocked
 import pytest
 
 TOOL_PATH = Path(__file__).parent.parent.parent / ".claude" / "tools" / "read_db.py"
@@ -38,7 +39,8 @@ WRITE_QUERIES = ["INSERT INTO tickers (ticker) VALUES ('X')",
                  "-- only a comment"]
 
 DEV_ENTRY = {"server": "localhost\\SQLEXPRESS", "database": "noctis_dev", "user": "claude_reader",
-             "password": "secret", "trust_server_cert": "yes"}
+             "trust_server_cert": "yes"}
+PASSWORD = "fake-reader-password"
 
 def load_tool():
     """Import read_db.py from .claude/tools, which isn't on the import path"""
@@ -76,6 +78,31 @@ class FakeConnection:
 
     def close(self):
         self.closed = True
+
+class ReaderKeyring:
+    """Stands in for the keyring module: {(service, name): value}, keeps each read, or raises error"""
+
+    def __init__(self, values=None, error=None):
+        self.values = dict(values or {})
+        self.error = error
+        self.reads = []
+
+    def get_password(self, service, name):
+        self.reads.append((service, name))
+        if self.error is not None:
+            raise self.error
+        return self.values.get((service, name))
+
+class Connector:
+    """Stands in for pyodbc.connect: keeps each connection string and hands out one FakeConnection"""
+
+    def __init__(self):
+        self.strings = []
+        self.conn = FakeConnection()
+
+    def __call__(self, text, **kwargs):
+        self.strings.append(text)
+        return self.conn
 
 def write_config(path, data):
     """Save a reader config file for a test"""
@@ -127,30 +154,39 @@ def test_load_connection_unknown_name_lists_known_names(tmp_path):
 def test_load_connection_missing_key_names_it(tmp_path):
     """Name every setting an entry is missing"""
     read_db = load_tool()
-    entry = {key: value for key, value in DEV_ENTRY.items() if key not in ("password", "user")}
+    entry = {key: value for key, value in DEV_ENTRY.items() if key not in ("server", "user")}
     path = write_config(tmp_path / "reader.local.json", {"dev": entry})
 
-    with pytest.raises(ValueError, match=r"'dev' is missing \['password', 'user'\]"):
+    with pytest.raises(ValueError, match=r"'dev' is missing \['server', 'user'\]"):
+        read_db.load_connection(path, "dev")
+
+@pytest.mark.parametrize("trust", ["true", "yes;Server=other"])
+def test_load_connection_refuses_a_trust_setting_that_is_not_yes_or_no(tmp_path, trust):
+    """Refuse a trust_server_cert other than yes / no, the one value that goes into the connection unbraced"""
+    read_db = load_tool()
+    path = write_config(tmp_path / "reader.local.json", {"dev": {**DEV_ENTRY, "trust_server_cert": trust}})
+
+    with pytest.raises(ValueError, match=r"'dev' trust_server_cert .* isn't one of \['yes', 'no'\]"):
         read_db.load_connection(path, "dev")
 
 def test_build_connection_string_uses_entry_settings():
     """Build an encrypted SQL login connection from the entry"""
     read_db = load_tool()
 
-    text = read_db.build_connection_string(DEV_ENTRY)
+    text = read_db.build_connection_string(DEV_ENTRY, PASSWORD)
 
     assert "SERVER={localhost\\SQLEXPRESS};" in text
     assert "DATABASE={noctis_dev};" in text
     assert "UID={claude_reader};" in text
+    assert "PWD={fake-reader-password};" in text
     assert "Encrypt=yes;" in text
     assert "TrustServerCertificate=yes;" in text
 
 def test_build_connection_string_escapes_password():
     """Keep a password with ; and } in one piece"""
     read_db = load_tool()
-    entry = dict(DEV_ENTRY, password="pa}ss;word")
 
-    text = read_db.build_connection_string(entry)
+    text = read_db.build_connection_string(DEV_ENTRY, "pa}ss;word")
 
     assert "PWD={pa}}ss;word};" in text
 
@@ -219,7 +255,7 @@ def test_main_prints_table_and_rolls_back(tmp_path, capsys):
     conn = FakeConnection()
 
     code = read_db.main(["SELECT ticker, is_active FROM tickers", "--config", str(path)],
-                        connect=lambda *args, **kwargs: conn)
+                        connect=lambda *args, **kwargs: conn, read_password=lambda name: PASSWORD)
 
     assert code == 0
     assert "SPY" in capsys.readouterr().out
@@ -233,8 +269,102 @@ def test_main_never_prints_password(tmp_path, capsys):
     def connect(text, **kwargs):
         raise read_db.pyodbc.Error("28000", f"Login failed using {text}")
 
-    code = read_db.main(["SELECT 1", "--config", str(path)], connect=connect)
+    code = read_db.main(["SELECT 1", "--config", str(path)], connect=connect, read_password=lambda name: PASSWORD)
 
     output = capsys.readouterr()
     assert code == 1
-    assert "secret" not in output.out + output.err
+    assert PASSWORD not in output.out + output.err
+
+def test_password_is_read_from_the_reader_keyring_service():
+    """Read the password from service noctis-reader, username = the database entry's name"""
+    read_db = load_tool()
+    backend = ReaderKeyring({("noctis-reader", "dev"): PASSWORD})
+
+    password = read_db.read_password("dev", backend=backend)
+
+    assert (password, backend.reads) == (PASSWORD, [("noctis-reader", "dev")])
+
+def test_main_logs_in_with_the_keyring_password(tmp_path):
+    """Connect with the password the keyring holds for the entry"""
+    read_db = load_tool()
+    path = write_config(tmp_path / "reader.local.json", {"dev": DEV_ENTRY})
+    connect = Connector()
+
+    code = read_db.main(["SELECT 1", "--config", str(path)], connect=connect, read_password=lambda name: PASSWORD)
+
+    assert code == 0
+    assert "PWD={fake-reader-password};" in connect.strings[0]
+
+def test_main_reads_the_password_of_the_database_it_was_asked_for(tmp_path):
+    """Read the keyring entry named by --db, not always dev"""
+    read_db = load_tool()
+    path = write_config(tmp_path / "reader.local.json", {"dev": DEV_ENTRY, "test": DEV_ENTRY})
+    asked = []
+
+    read_db.main(["SELECT 1", "--db", "test", "--config", str(path)], connect=Connector(),
+                 read_password=lambda name: asked.append(name) or PASSWORD)
+
+    assert asked == ["test"]
+
+def test_main_with_a_blank_keyring_password_says_how_to_set_it(tmp_path, capsys):
+    """Treat an empty keyring password like a missing one: exit 1 before connecting"""
+    read_db = load_tool()
+    path = write_config(tmp_path / "reader.local.json", {"dev": DEV_ENTRY})
+    connect = Connector()
+
+    code = read_db.main(["SELECT 1", "--config", str(path)], connect=connect, read_password=lambda name: "")
+
+    assert (code, connect.strings) == (1, [])
+    assert "scripts/set_secrets.py --reader dev" in capsys.readouterr().err
+
+def test_main_never_prints_a_braced_password(tmp_path, capsys):
+    """Keep a password holding } and ; out of the output, in its braced form too, when the connection fails"""
+    read_db = load_tool()
+    path = write_config(tmp_path / "reader.local.json", {"dev": DEV_ENTRY})
+
+    def connect(text, **kwargs):
+        raise read_db.pyodbc.Error("28000", f"Login failed using {text}")
+
+    read_db.main(["SELECT 1", "--config", str(path)], connect=connect, read_password=lambda name: "pa}ss;word")
+
+    output = capsys.readouterr()
+    assert "pa}ss;word" not in output.out + output.err and "pa}}ss;word" not in output.out + output.err
+
+def test_main_without_a_keyring_password_says_how_to_set_it(tmp_path, capsys):
+    """Exit with code 1 before connecting, and name the setup command, when the keyring has no password"""
+    read_db = load_tool()
+    path = write_config(tmp_path / "reader.local.json", {"dev": DEV_ENTRY})
+    connect = Connector()
+
+    code = read_db.main(["SELECT 1", "--config", str(path)], connect=connect, read_password=lambda name: None)
+
+    assert (code, connect.strings) == (1, [])
+    assert "scripts/set_secrets.py --reader dev" in capsys.readouterr().err
+
+def test_main_with_an_unreadable_keyring_stops(tmp_path, capsys):
+    """Exit with code 1 before connecting, naming the keyring error, when the keyring can't be read"""
+    read_db = load_tool()
+    path = write_config(tmp_path / "reader.local.json", {"dev": DEV_ENTRY})
+    connect = Connector()
+
+    def locked(name):
+        return read_db.read_password(name, backend=ReaderKeyring(error=KeyringLocked("locked")))
+
+    code = read_db.main(["SELECT 1", "--config", str(path)], connect=connect, read_password=locked)
+
+    assert (code, connect.strings) == (1, [])
+    assert "KeyringLocked: locked" in capsys.readouterr().err
+
+def test_password_left_in_the_config_file_is_ignored_with_a_warning(tmp_path, capsys):
+    """Use the keyring's password, not one left in reader.local.json, and say to remove it"""
+    read_db = load_tool()
+    path = write_config(tmp_path / "reader.local.json", {"dev": dict(DEV_ENTRY, password="old-json-password")})
+    connect = Connector()
+
+    code = read_db.main(["SELECT 1", "--config", str(path)], connect=connect, read_password=lambda name: PASSWORD)
+
+    output = capsys.readouterr()
+    assert code == 0
+    assert "old-json-password" not in connect.strings[0]
+    assert "old-json-password" not in output.out + output.err
+    assert "remove it" in output.err

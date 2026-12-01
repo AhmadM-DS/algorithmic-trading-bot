@@ -11,8 +11,9 @@ from datetime import timedelta
 import pyodbc
 
 #Local Imports
+from app.environment import Environment
 from app.loop import StopFlag
-from app.startup import run_bot, run_startup, start_process
+from app.startup import Reporter, run_bot, run_startup, start_process, stop_process
 from app_samples import Connector, CycleRecorder, at, bot_state, criticals, events, routines, services
 from config.constants import DISCORD_ROUTES
 from cycle_samples import Notes
@@ -20,6 +21,8 @@ from fills import catch_up
 from fills.handler import Alert
 
 DOWN = pyodbc.OperationalError("08001", "TCP Provider: No connection could be made")
+PROD_PAPER = Environment(name="prod", trading_mode="paper", settings_file=".env")
+DEV = Environment(name="dev", trading_mode="paper", settings_file=".env.dev")
 
 class Configure:
     """Stands in for notifications.configure: records its call and returns the given problems"""
@@ -34,7 +37,7 @@ class Configure:
 
 def start(conn, *, raw=None, configure=None, notes=None, connect=None, extra_problems=(), start_monitor=None):
     """Call start_process for the bot with fakes"""
-    return start_process("bot", environment="paper", token="token", git_commit="c" * 40,
+    return start_process("bot", PROD_PAPER, token="token", git_commit="c" * 40,
                          connect=connect or Connector(conn), notify=(notes or Notes()).send, raw=raw,
                          extra_problems=extra_problems, configure=configure or Configure(),
                          start_monitor=start_monitor or (lambda process: f"reader for {process}"))
@@ -45,9 +48,9 @@ def test_start_records_the_process_environment_and_commit(bot_conn):
 
     settings, reader = start(bot_conn, configure=configure, notes=notes)
 
-    assert events(bot_conn, "bot_started") == ["bot started on paper (commit cccccccccccc)"]
+    assert events(bot_conn, "bot_started") == ["bot started on prod (paper) (commit cccccccccccc)"]
     assert (configure.calls, reader, criticals(notes)) == ([("paper", "token", True, "bot")], "reader for bot", [])
-    assert routines(notes) == ["Noctis bot started on paper (commit cccccccccccc)."]
+    assert routines(notes) == ["Noctis bot started on prod (paper) (commit cccccccccccc)."]
     assert settings.cycle_seconds > 0
 
 def test_settings_problems_are_recorded_and_alerted_once(bot_conn):
@@ -201,11 +204,11 @@ def test_fill_stream_starts_under_its_own_process_name(bot_conn):
     """Configure notifications for the fill stream and record its start under its own name"""
     configure, notes = Configure(), Notes()
 
-    start_process("fill_stream", environment="paper", token=None, git_commit="d" * 40, connect=Connector(bot_conn),
+    start_process("fill_stream", PROD_PAPER, token=None, git_commit="d" * 40, connect=Connector(bot_conn),
                   notify=notes.send, configure=configure, start_monitor=lambda process: None)
 
     assert configure.calls == [("paper", None, True, "fill_stream")]
-    assert events(bot_conn, "bot_started") == ["fill_stream started on paper (commit dddddddddddd)"]
+    assert events(bot_conn, "bot_started") == ["fill_stream started on prod (paper) (commit dddddddddddd)"]
 
 def test_bot_ticks_on_the_cycle_seconds_it_was_started_with(bot_conn):
     """Tick on 30-second boundaries when CYCLE_SECONDS is 30, and send the loop's alerts through notify"""
@@ -227,3 +230,22 @@ def test_bot_ticks_on_the_cycle_seconds_it_was_started_with(bot_conn):
 
     assert [inputs.now for inputs in cycle.inputs] == [at("10:00:10"), at("10:01:00")]
     assert any(message.startswith("Cycles ran over CYCLE_SECONDS (30 s)") for message in criticals(notes))
+
+def test_dev_start_posts_to_the_dev_discord_environment(bot_conn):
+    """Configure notifications for Discord's dev channels and name dev (paper) in the startup row"""
+    configure = Configure()
+
+    start_process("bot", DEV, token="token", git_commit="e" * 40, connect=Connector(bot_conn), notify=Notes().send,
+                  configure=configure, start_monitor=lambda process: None)
+
+    assert configure.calls == [("dev", "token", True, "bot")]
+    assert events(bot_conn, "bot_started") == ["bot started on dev (paper) (commit eeeeeeeeeeee)"]
+
+def test_stop_before_the_services_exist_is_recorded(bot_conn):
+    """Save bot_stopped and say so when the bot stops while it waits for its Alpaca keys"""
+    notes = Notes()
+
+    stop_process(Reporter(connect=Connector(bot_conn), notify=notes.send), "bot", "SIGINT")
+
+    assert events(bot_conn, "bot_stopped") == ["bot stopped (SIGINT)"]
+    assert routines(notes) == ["Noctis bot stopped (SIGINT)."]

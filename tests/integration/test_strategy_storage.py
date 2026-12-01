@@ -11,6 +11,7 @@ import pyodbc
 import pytest
 
 #Local Imports
+from logger import mask
 from storage.events import insert_bot_event
 from storage.strategies import count_open_positions, get_active_strategies, get_strategy_rows, register_strategy
 from storage.watchlist import get_or_create_ticker
@@ -103,6 +104,15 @@ def test_bot_event_is_saved_with_strategy(bot_conn):
     assert row.event_type == "strategy_skipped" and row.details == "rsi_reversal: test"
     assert row.strategy_id == strategy_id
     assert row.occurred_at is not None
+
+def test_bot_event_details_hide_masked_values(bot_conn):
+    """Save a bot event's details with every masked value hidden, as logs and alerts hide them"""
+    mask("fake-event-secret-1")
+
+    insert_bot_event(bot_conn, "startup", details="login with fake-event-secret-1 failed")
+
+    row = bot_conn.execute("SELECT details FROM bot_events").fetchone()
+    assert row.details == "login with ******** failed"
 
 def test_bot_event_without_strategy_is_saved(bot_conn):
     """Save a bot event that isn't about a strategy"""
