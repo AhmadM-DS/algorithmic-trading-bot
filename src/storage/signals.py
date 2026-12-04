@@ -35,11 +35,12 @@ def insert_signal(conn, *, side: str, time_frame: str, holding_type: str, ticker
                   quantity: int, stop_price: float | None, target_price: float | None, reason: str,
                   strategy_version: str, generated_at: datetime, source: str, git_commit: str,
                   market_data_plan: str, data_feed: str, skip_reasons: tuple,
-                  feature_version: str | None = None) -> int:
+                  feature_version: str | None = None, model_version: str | None = None,
+                  probability: float | None = None) -> int:
     """Save one signal; it's taken when it has no skip reasons
 
     The ticker is found or created (first_seen = the New York date of generated_at). The model and label columns
-    stay empty until the model slot and labeler fill them. Doesn't commit.
+    stay empty until the labeler fills them. Doesn't commit.
 
     Parameters:
         conn (Connection): An open database connection
@@ -60,6 +61,9 @@ def insert_signal(conn, *, side: str, time_frame: str, holding_type: str, ticker
         data_feed (str): The candle feed, e.g. "sip"
         skip_reasons (tuple): Skip codes, most important first; empty when taken
         feature_version (str | None): The feature builder's FEATURE_VERSION; None when it never ran
+        model_version (str | None): The entry model's "name version" on a buy; None on a sell (never scored) or
+            when the entry model failed
+        probability (float | None): The model's probability of a win, 0 to 1; None when it gave none
 
     Returns:
         The new signal_id as an int
@@ -79,12 +83,12 @@ def insert_signal(conn, *, side: str, time_frame: str, holding_type: str, ticker
     cursor.execute(
         "INSERT INTO signals (side, time_frame, holding_type, quantity, stop_price, target_price, reason, "
         "generated_at, taken, [source], strategy_version, git_commit, market_data_plan, data_feed, strategy_id, "
-        "ticker_id, primary_skip_reason_id, feature_version) "
+        "ticker_id, primary_skip_reason_id, feature_version, model_version, probability) "
         "OUTPUT INSERTED.signal_id "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (side, time_frame, holding_type, quantity, stop_price, target_price, reason, to_db_time(generated_at),
          not skip_ids, source, strategy_version, git_commit, market_data_plan, data_feed, strategy_id,
-         ticker_id, skip_ids[0] if skip_ids else None, feature_version),
+         ticker_id, skip_ids[0] if skip_ids else None, feature_version, model_version, probability),
     )
     signal_id = cursor.fetchone()[0]
     for skip_reason_id in skip_ids:

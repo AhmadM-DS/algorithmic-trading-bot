@@ -12,10 +12,12 @@ from datetime import datetime
 import pyodbc
 
 #Local Imports
+import ml
 from audit import ReconciliationWatch, reconcile, reconcile_failed
 from config.constants import MARKET_DATA_PLAN
 from data import data_now, latest_close
 from engine.due import is_due
+from engine.entry import EntryWatch
 from engine.errors import DataCheckWatch, ErrorWatch
 from engine.features import FeatureWatch
 from engine.keys import SignalKey, TimeFrameKey
@@ -54,6 +56,7 @@ class CycleInputs:
     buy_order: str = BUY_ORDERS[0]
     strategy_priority: tuple = ()
     market_data_plan: str = MARKET_DATA_PLAN
+    entry_model: object = field(default_factory=ml.PassAll)
 
 @dataclass
 class CycleState:
@@ -67,6 +70,7 @@ class CycleState:
     snapshot_watch: ChangeLog = field(default_factory=lambda: ChangeLog(trades_log))
     connection_watch: ChangeLog = field(default_factory=lambda: ChangeLog(db_log))
     step_watch: ChangeLog = field(default_factory=lambda: ChangeLog(health_log))
+    entry_watch: EntryWatch = field(default_factory=EntryWatch)
     last_candle: dict = field(default_factory=dict)
     failed_writes: set = field(default_factory=set)
 
@@ -171,6 +175,7 @@ class _Cycle:
     plan: _Due = field(default_factory=_Due)
     context: RiskContext | None = None
     book: ShareBook | None = None
+    reviewed: ReviewRun | None = None
 
     def step(self, name: str, action, default=None, key=None):
         """Run one cycle step so its bug can't stop the steps after it (exits above all)
@@ -224,6 +229,7 @@ class _Cycle:
         if self.step("signals", lambda: self._signals(run)) is not None:
             self.step("remember", lambda: self._remember_candles(run))
         self.step("features", lambda: self._report_features(run))
+        self.step("entry_model_alerts", self._report_entry_model)
 
     def _due(self) -> _Due:
         """Return the due strategies ((Strategy, strategy_id) for each active, runnable strategy whose time frame
@@ -292,6 +298,11 @@ class _Cycle:
                               check_watch=self.state.check_watch, alert=self.alert,
                               market_data_plan=self.inputs.market_data_plan)
 
+    def _report_entry_model(self):
+        """Alert the entry model starting or stopping failing, last so a slow alert never delays a sell"""
+        for message in self.state.entry_watch.update(self.reviewed, self.inputs.entry_model.NAME):
+            self.alert(message)
+
     def _report_features(self, run: StrategyRun):
         """Alert the features that started or stopped failing, last so a slow alert never delays a sell"""
         for message in self.state.feature_watch.update(run.candidates, run.fetched):
@@ -349,13 +360,13 @@ class _Cycle:
             failed = self._without_snapshot([candidate], stamp)
             return context.with_failed_write(ORDER_WRITE) if failed else context
 
-        reviewed = ReviewRun()
+        reviewed = self.reviewed = ReviewRun()
         try:
             review_candidates(
                 self.conn, inputs.data_client, candidates, self.context, now=inputs.now, calendar=inputs.calendar,
                 profile=inputs.profile, stamp=stamp, failed_writes=state.failed_writes, watch=state.step_watch,
                 alert=self.alert, act=act, result=reviewed, fallback=fallback, buy_order=inputs.buy_order,
-                priority=inputs.strategy_priority)
+                priority=inputs.strategy_priority, entry_model=inputs.entry_model)
         except OrderFactsUnavailable as error:
             self.tally.errors += 1
             rollback_quietly(self.conn, "the order facts")

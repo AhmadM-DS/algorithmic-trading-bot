@@ -39,7 +39,7 @@ ALLOWED_COLUMNS = [("strategies", "strategy_id, strategy, time_frame, default_ho
                    ("signals", "signal_id, side, time_frame, holding_type, quantity, stop_price, target_price, "
                                "reason, generated_at, taken, [source], strategy_version, git_commit, "
                                "market_data_plan, data_feed, model_version, probability, label_source, "
-                               "strategy_id, ticker_id, primary_skip_reason_id, feature_version"),
+                               "strategy_id, ticker_id, primary_skip_reason_id, feature_version, label_version, label_status"),
                    ("signal_features", "feature_id, signal_id, [name], [value]"),
                    ("signal_skip_reasons", "signal_id, skip_reason_id"),
                    ("risk_decisions", "risk_decision_id, signal_id, sizer, sized_quantity, open_positions, "
@@ -83,9 +83,10 @@ ALLOWED_COLUMNS = [("strategies", "strategy_id, strategy, time_frame, default_ho
 
 BLOCKED_TABLES = ["payment_methods", "subscriptions", "expenses"]
 
-READABLE_VIEWS = ["v_trades_current", "v_open_positions", "v_order_fill_mismatches", "v_open_audit_failures"]
+READABLE_VIEWS = ["v_trades_current", "v_open_positions", "v_order_fill_mismatches", "v_open_audit_failures",
+                  "v_feature_missing_rates"]
 
-BLOCKED_VIEWS = ["v_strategy_daily_pnl", "v_ticker_stats"]
+BLOCKED_VIEWS = ["v_strategy_daily_pnl", "v_ticker_stats", "v_signal_labels", "v_training_signals"]
 
 WRITE_STATEMENTS = ["INSERT INTO tickers (ticker, first_seen) SELECT 'TEST', '2026-01-02' WHERE 1 = 0",
                     "UPDATE tickers SET is_active = 0 WHERE 1 = 0",

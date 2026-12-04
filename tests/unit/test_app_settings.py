@@ -10,10 +10,11 @@ from datetime import time
 from app.settings_check import FALLBACKS, check_app_settings, configured, unknown_priority_names
 from config import constants
 from config.constants import MARKET_DATA_PROFILES
+from ml import ENTRY_MODELS, PassAll
 
 GOOD = {"BUY_ORDER": "strategy_priority", "STRATEGY_PRIORITY": ["momentum", "ict"], "MARKET_DATA_PLAN": "live",
         "CYCLE_SECONDS": 30, "PREMARKET_JOB_TIME": "08:45", "NOTIFY_FAILED_REPORT_TIME": "16:30",
-        "OVERRUN_ALERT_COUNT": 2, "CALENDAR_MARGIN_DAYS": 5}
+        "OVERRUN_ALERT_COUNT": 2, "CALENDAR_MARGIN_DAYS": 5, "ENTRY_MODEL": "pass_all"}
 
 def with_value(name, value) -> dict:
     """GOOD with one setting changed"""
@@ -163,3 +164,33 @@ def test_priority_given_as_a_tuple_is_kept():
     settings, problems = check_app_settings(with_value("STRATEGY_PRIORITY", ("ict", "momentum")))
 
     assert (settings.strategy_priority, problems) == (("ict", "momentum"), [])
+
+class Broken:
+    """A model whose file can't be loaded"""
+    NAME = "broken"
+    VERSION = "1.0.0"
+
+    def __init__(self):
+        raise FileNotFoundError("models/broken.pkl")
+
+def test_entry_model_setting_builds_the_named_model():
+    """Build the entry model ENTRY_MODEL names once, at startup"""
+    settings, problems = check_app_settings(GOOD)
+
+    assert (settings.entry_model.NAME, type(settings.entry_model), problems) == ("pass_all", PassAll, [])
+
+def test_unknown_entry_model_falls_back_to_pass_all():
+    """Run with pass_all and report the problem when ENTRY_MODEL names no model"""
+    settings, problems = check_app_settings(with_value("ENTRY_MODEL", "xgboost_v9"))
+
+    assert (settings.entry_model.NAME, type(settings.entry_model)) == ("pass_all", PassAll)
+    assert len(problems) == 1 and "ENTRY_MODEL" in problems[0] and "xgboost_v9" in problems[0]
+
+def test_model_that_cant_be_built_falls_back_to_pass_all():
+    """Never crash at startup: a model whose constructor raises is replaced by pass_all and reported"""
+    models = {**ENTRY_MODELS, "broken": Broken}
+
+    settings, problems = check_app_settings(with_value("ENTRY_MODEL", "broken"), entry_models=models)
+
+    assert (settings.entry_model.NAME, type(settings.entry_model)) == ("pass_all", PassAll)
+    assert len(problems) == 1 and "broken" in problems[0] and "FileNotFoundError" in problems[0]

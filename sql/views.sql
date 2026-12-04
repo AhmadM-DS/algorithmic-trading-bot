@@ -169,9 +169,153 @@ LEFT JOIN
 ) p ON p.ticker_id = tk.ticker_id;
 GO
 
+-- ML-6: one label per buy. Actual labels come from the closed live position (derived, so never stored);
+-- simulated ones are what the shadow labeler wrote on a shadow buy. A win (1) is a P/L above 0 after costs.
+CREATE OR ALTER VIEW dbo.v_signal_labels
+AS
+SELECT
+    s.signal_id,
+    s.strategy_id,
+    s.ticker_id,
+    s.generated_at,
+    p.realized_pnl AS label_pnl,
+    CASE WHEN p.realized_pnl > 0 THEN 1 ELSE 0 END AS label,
+    CAST('actual' AS NVARCHAR(10)) AS label_source,
+    CAST(NULL AS NVARCHAR(20)) AS label_version
+FROM dbo.signals s
+JOIN dbo.positions p ON p.signal_id = s.signal_id
+WHERE s.side = 'buy' AND p.[status] = 'closed'
+
+UNION ALL
+
+SELECT
+    s.signal_id,
+    s.strategy_id,
+    s.ticker_id,
+    s.generated_at,
+    s.label_pnl,
+    CASE WHEN s.label_pnl > 0 THEN 1 ELSE 0 END,
+    s.label_source,
+    s.label_version
+FROM dbo.signals s
+WHERE s.side = 'buy' AND s.label_pnl IS NOT NULL;
+GO
+
+-- ML-4 / ML-9: the training table, one row per signal with a column per feature of FEATURE_NAMES (a unit test
+-- pins the list), its label, and for a shadow buy with none, why (label_status). A feature that wasn't saved is NULL.
+-- Strategy features (strategy.*) are left out.
+CREATE OR ALTER VIEW dbo.v_training_signals
+AS
+SELECT
+    s.signal_id,
+    s.generated_at,
+    s.strategy_id,
+    s.ticker_id,
+    s.side,
+    s.time_frame,
+    s.holding_type,
+    s.strategy_version,
+    s.feature_version,
+    s.model_version,
+    s.probability,
+    s.taken,
+    sr.code AS skip_reason,
+    f.[entry_price],
+    f.[gap],
+    f.[minutes_since_open],
+    f.[relative_volume_20],
+    f.[return_1],
+    f.[return_20],
+    f.[return_5],
+    f.[reward_to_risk],
+    f.[stop_distance],
+    f.[target_distance],
+    f.[time_of_day],
+    f.[volatility_20],
+    f.[weekday],
+    l.label_pnl,
+    l.label,
+    l.label_source,
+    l.label_version,
+    s.label_status
+FROM dbo.signals s
+LEFT JOIN dbo.skip_reasons sr ON sr.skip_reason_id = s.primary_skip_reason_id
+LEFT JOIN
+(
+    SELECT
+        signal_id,
+        MAX(CASE WHEN [name] = 'entry_price' THEN [value] END) AS [entry_price],
+        MAX(CASE WHEN [name] = 'gap' THEN [value] END) AS [gap],
+        MAX(CASE WHEN [name] = 'minutes_since_open' THEN [value] END) AS [minutes_since_open],
+        MAX(CASE WHEN [name] = 'relative_volume_20' THEN [value] END) AS [relative_volume_20],
+        MAX(CASE WHEN [name] = 'return_1' THEN [value] END) AS [return_1],
+        MAX(CASE WHEN [name] = 'return_20' THEN [value] END) AS [return_20],
+        MAX(CASE WHEN [name] = 'return_5' THEN [value] END) AS [return_5],
+        MAX(CASE WHEN [name] = 'reward_to_risk' THEN [value] END) AS [reward_to_risk],
+        MAX(CASE WHEN [name] = 'stop_distance' THEN [value] END) AS [stop_distance],
+        MAX(CASE WHEN [name] = 'target_distance' THEN [value] END) AS [target_distance],
+        MAX(CASE WHEN [name] = 'time_of_day' THEN [value] END) AS [time_of_day],
+        MAX(CASE WHEN [name] = 'volatility_20' THEN [value] END) AS [volatility_20],
+        MAX(CASE WHEN [name] = 'weekday' THEN [value] END) AS [weekday]
+    FROM dbo.signal_features
+    GROUP BY signal_id
+) f ON f.signal_id = s.signal_id
+LEFT JOIN dbo.v_signal_labels l ON l.signal_id = s.signal_id;
+GO
+
+-- ML-18: how often each feature of a version is missing. The names are listed here, so a feature that is never
+-- saved still shows (rate 1.0). Sells have no stop / target features by design, so those rates include them.
+CREATE OR ALTER VIEW dbo.v_feature_missing_rates
+AS
+WITH feature_names AS
+(
+    SELECT feature_version, [name]
+    FROM (VALUES
+        ('1.0.0', 'entry_price'),
+        ('1.0.0', 'gap'),
+        ('1.0.0', 'minutes_since_open'),
+        ('1.0.0', 'relative_volume_20'),
+        ('1.0.0', 'return_1'),
+        ('1.0.0', 'return_20'),
+        ('1.0.0', 'return_5'),
+        ('1.0.0', 'reward_to_risk'),
+        ('1.0.0', 'stop_distance'),
+        ('1.0.0', 'target_distance'),
+        ('1.0.0', 'time_of_day'),
+        ('1.0.0', 'volatility_20'),
+        ('1.0.0', 'weekday')
+    ) v (feature_version, [name])
+),
+built AS
+(
+    SELECT feature_version, COUNT(*) AS signals
+    FROM dbo.signals
+    WHERE feature_version IS NOT NULL
+    GROUP BY feature_version
+),
+saved AS
+(
+    SELECT s.feature_version, sf.[name], COUNT(*) AS saved
+    FROM dbo.signal_features sf
+    JOIN dbo.signals s ON s.signal_id = sf.signal_id
+    WHERE s.feature_version IS NOT NULL
+    GROUP BY s.feature_version, sf.[name]
+)
+SELECT
+    n.feature_version,
+    n.[name],
+    ISNULL(b.signals, 0) AS signals,
+    ISNULL(v.saved, 0) AS saved,
+    CASE WHEN b.signals IS NULL THEN NULL ELSE 1.0 - CAST(ISNULL(v.saved, 0) AS FLOAT) / b.signals END AS missing_rate
+FROM feature_names n
+LEFT JOIN built b ON b.feature_version = n.feature_version
+LEFT JOIN saved v ON v.feature_version = n.feature_version AND v.[name] = n.[name];
+GO
+
 -- A view grant skips the column checks on the tables beneath it, so views that show profit are never granted.
 GRANT SELECT ON dbo.v_trades_current TO claude_reader_role;
 GRANT SELECT ON dbo.v_open_positions TO claude_reader_role;
 GRANT SELECT ON dbo.v_order_fill_mismatches TO claude_reader_role;
 GRANT SELECT ON dbo.v_open_audit_failures TO claude_reader_role;
+GRANT SELECT ON dbo.v_feature_missing_rates TO claude_reader_role;
 GO

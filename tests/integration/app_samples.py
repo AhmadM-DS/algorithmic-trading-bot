@@ -11,6 +11,7 @@ from app.settings_check import check_app_settings, configured
 from app.state import BotState, Services
 from cycle_samples import CycleConnection, Notes
 from engine_samples import CALENDAR, Buyer, ny
+from labels import LabelRun
 
 WEDNESDAY = date(2026, 11, 25)
 
@@ -57,13 +58,14 @@ class CycleRecorder:
 
 AUDIT_PARAMETERS = ("conn", "broker", "now", "calendar", "watch")
 REMINDER_PARAMETERS = ("conn", "now", "calendar", "watch")
+LABEL_PARAMETERS = ("conn", "data_client", "calendar", "now")
 
 class Recorder:
     """Stands in for a job's function (the audit catch-up, the reminders): keeps each call's arguments by name, adds
     its name to a shared order list when given one, and returns the queued results (an empty list after them)"""
 
-    def __init__(self, name: str, parameters: tuple, order: list | None = None, results=()):
-        self.name, self.parameters, self.order = name, parameters, order
+    def __init__(self, name: str, parameters: tuple, order: list | None = None, results=(), empty=list):
+        self.name, self.parameters, self.order, self.empty = name, parameters, order, empty
         self.results = list(results)
         self.calls = []
 
@@ -71,11 +73,15 @@ class Recorder:
         self.calls.append({**dict(zip(self.parameters, args)), **kwargs})
         if self.order is not None:
             self.order.append(self.name)
-        return self.results.pop(0) if self.results else []
+        return self.results.pop(0) if self.results else self.empty()
 
 def audit_recorder(order: list | None = None, results=()) -> Recorder:
     """A Recorder standing in for audit.catch_up_audits"""
     return Recorder("audit", AUDIT_PARAMETERS, order, results)
+
+def label_recorder(order: list | None = None, results=()) -> Recorder:
+    """A Recorder standing in for labels.label_shadow_buys: returns the queued LabelRuns, then empty ones"""
+    return Recorder("labels", LABEL_PARAMETERS, order, results, empty=LabelRun)
 
 def reminder_recorder(order: list | None = None) -> Recorder:
     """A Recorder standing in for audit.audit_reminders"""
@@ -95,7 +101,7 @@ class Connector:
 
 def services(conn, *, notes=None, broker=None, calendar=None, cycle=None, screen=None, strategies=None,
              connect=None, settle=None, catch_up=None, reports=None, retries=None, audit=None,
-             reminders=None, unsettled=None) -> Services:
+             reminders=None, unsettled=None, label=None) -> Services:
     """Services wired to the test database and fakes"""
     return Services(trading_client=object(), data_client=object(), broker=broker or AppBroker(),
                     strategies=[Buyer()] if strategies is None else strategies, git_commit="c" * 40,
@@ -107,7 +113,7 @@ def services(conn, *, notes=None, broker=None, calendar=None, cycle=None, screen
                     retry=(lambda: retries.append(1) or 0) if retries is not None else (lambda: 0),
                     report_failed=(lambda: reports.append(1) or 0) if reports is not None else
                     (lambda: 0), audit=audit or audit_recorder(), reminders=reminders or reminder_recorder(),
-                    unsettled=unsettled or (lambda conn, now, **kwargs: []))
+                    unsettled=unsettled or (lambda conn, now, **kwargs: []), label=label or label_recorder())
 
 def bot_state(**changes) -> BotState:
     """A fresh BotState with constants.py's settings, some changed"""

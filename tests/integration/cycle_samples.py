@@ -17,6 +17,7 @@ from engine_samples import CALENDAR, LIVE_PROFILE, Buyer, FakeDataClient, Seller
 from execution.broker import BrokerUnavailable
 from exit_samples import bracket_position
 from fill_samples import FailingConnection
+from ml import PassAll
 from risk_samples import FakeBroker, add_strategy
 
 NOW = ny("2026-11-25 10:15:30").to_pydatetime()
@@ -62,8 +63,8 @@ class Notes:
 
 def inputs(conn, runnable, *, now=NOW, broker=None, notes=None, retries=None, connect=None, data_client=None,
            watchlist=("AAPL",), profile=LIVE_PROFILE, buy_order="strategy_priority",
-           strategy_priority=(), market_data_plan="live") -> CycleInputs:
-    """One tick's inputs at NOW with AAPL on the watchlist"""
+           strategy_priority=(), market_data_plan="live", entry_model=None) -> CycleInputs:
+    """One tick's inputs at NOW with AAPL on the watchlist (and pass_all in the entry slot unless entry_model is given)"""
     return CycleInputs(trading_client=object(), data_client=data_client or FakeDataClient("AAPL"),
                        broker=broker or FakeBroker(), calendar=CALENDAR, watchlist=list(watchlist),
                        runnable=runnable, now=now, git_commit="a" * 40,
@@ -71,7 +72,7 @@ def inputs(conn, runnable, *, now=NOW, broker=None, notes=None, retries=None, co
                        connect=connect or (lambda: conn),
                        retry=(lambda: retries.append(1) or 0) if retries is not None else (lambda: 0),
                        buy_order=buy_order, strategy_priority=tuple(strategy_priority),
-                       market_data_plan=market_data_plan)
+                       market_data_plan=market_data_plan, entry_model=entry_model or PassAll())
 
 def priced(*tickers) -> FakeDataClient:
     """Bars for tickers and a fresh $3.00 trade for each (Buyer's entry is the last close, $3.00)"""

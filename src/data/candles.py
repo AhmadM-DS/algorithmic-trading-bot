@@ -235,11 +235,7 @@ def get_candles(data_client, tickers: list, time_frame: str, lookback: int, prof
     """
     as_of = data_now(now, profile)
     start = request_start(as_of, time_frame, lookback, calendar, preferred)
-    frames = fetch(data_client, tickers, time_frame, start, as_of, profile)
-    if kind(time_frame) != "session":
-        frames = {t: regular_hours_only(f, calendar) for t, f in frames.items()}
-    if kind(time_frame) == "built":
-        frames = {t: build_candles(f, time_frame) for t, f in frames.items()}
+    frames = _in_hours(fetch(data_client, tickers, time_frame, start, as_of, profile), time_frame, calendar)
     if time_frame == "1Day":
         source = fetch(data_client, tickers, "30Min", start, as_of, profile)
         frames = {t: regular_hours_volume(f, regular_hours_only(source[t], calendar)) for t, f in frames.items()}
@@ -249,6 +245,43 @@ def get_candles(data_client, tickers: list, time_frame: str, lookback: int, prof
     api_log.debug(f"candles: {time_frame} {len(candles)} tickers, "
                   f"{sum(len(f) for f in candles.values())} candles, empty: {empty or 'none'}")
     return candles
+
+def get_candles_between(data_client, tickers: list, time_frame: str, start: datetime, end: datetime, profile: dict,
+                        now: datetime, calendar: dict) -> dict:
+    """Return each ticker's regular-hours candles from start up to end that have closed by now's data clock
+
+    One Alpaca request for all tickers. Alpaca errors aren't caught: the caller decides what a failed fetch means.
+
+    Parameters:
+        data_client (StockHistoricalDataClient): Alpaca data client from alpaca_client.py
+        tickers (list): Ticker symbols
+        time_frame (str): An intraday or built key in TIME_FRAMES
+        start (datetime): The first candle's earliest start, in UTC
+        end (datetime): The last candle's latest end, in UTC
+        profile (dict): The market data profile from get_market_data_profile
+        now (datetime): The current time in UTC
+        calendar (dict): Trading days from market_calendar.get_calendar
+
+    Returns:
+        {ticker: DataFrame with COLUMNS, oldest first}
+
+    Raises:
+        ValueError for a session time frame (1Day and longer)
+    """
+    if kind(time_frame) == "session":
+        raise ValueError(f"Time frame {time_frame!r} is a session candle. Expected an intraday or built one")
+    as_of = data_now(now, profile)
+    frames = _in_hours(fetch(data_client, tickers, time_frame, start, min(end, as_of), profile), time_frame, calendar)
+    return {t: closed_only(f, time_frame, as_of, calendar) for t, f in frames.items()}
+
+def _in_hours(frames: dict, time_frame: str, calendar: dict) -> dict:
+    """Return Alpaca's candles per ticker cut to regular hours (intraday and built kinds) and built up to
+    time_frame (built kinds)"""
+    if kind(time_frame) != "session":
+        frames = {t: regular_hours_only(f, calendar) for t, f in frames.items()}
+    if kind(time_frame) == "built":
+        frames = {t: build_candles(f, time_frame) for t, f in frames.items()}
+    return frames
 
 def lookback_only(candles: dict, time_frame: str, lookback: int, profile: dict, now: datetime, calendar: dict) -> dict:
     """Return the candles get_candles gives with no preferred ones, so fetching more never changes what's read

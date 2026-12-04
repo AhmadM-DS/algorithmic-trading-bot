@@ -4,7 +4,7 @@ Review and save this cycle's signals against the risk snapshot: sells first, the
 """
 
 #Standard Library
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 #Third Party Libraries
@@ -12,14 +12,18 @@ import pyodbc
 
 #Local Imports
 from engine.candidates import Candidate
+from engine.entry import score
 from engine.keys import SignalKey
 from engine.ordering import BUY_ORDERS, order_buys
 from engine.saving import ORDER_WRITE, SignalStamp, save_signal
 from logger import ChangeLog, health_log
-from order_review import (OrderFactsUnavailable, OrderReview, build_order_facts, log_review, record_price_state,
-                          review_order)
+from order_review import (OrderFactsUnavailable, OrderReview, build_order_facts, log_review, merge_failures,
+                          record_price_state, review_order)
 from risk import RiskContext, RiskRequest
 from storage.connections import is_connection_error, rollback_quietly
+
+ENTRY_MODEL_SKIP = "entry_model"
+"""The skip code of a buy the entry model rejected"""
 
 @dataclass(frozen=True)
 class Approved:
@@ -31,8 +35,11 @@ class Approved:
 
 @dataclass
 class ReviewRun:
-    """What the review step did: the errors it counted"""
+    """What the review step did: the errors it counted, how many buys the entry model scored and the errors it
+    raised (alerted by the cycle after the sells)"""
     errors: int = 0
+    scored: int = 0
+    entry_model_errors: list = field(default_factory=list)
 
 def sells_in_order(candidates: list) -> list:
     """Return the sell candidates by strategy, then ticker; never touches the buy order, so a bad setting can't stop a
@@ -84,7 +91,7 @@ def _what_happens(side: str, acted: bool, resend: bool) -> str:
 def review_candidates(conn, data_client, candidates: list, context: RiskContext, *, now: datetime, calendar: dict,
                       profile: dict, stamp: SignalStamp, failed_writes: set, watch: ChangeLog, alert,
                       act=None, result: ReviewRun | None = None, fallback=None, buy_order: str = BUY_ORDERS[0],
-                      priority: tuple = ()) -> ReviewRun:
+                      priority: tuple = (), entry_model=None) -> ReviewRun:
     """Review each signal, save it with its decision and price check, and hand each approved one to act
 
     The order facts are built once, for the buy tickers. Sells go first (by strategy, then ticker), then the buys
@@ -117,6 +124,8 @@ def review_candidates(conn, data_client, candidates: list, context: RiskContext,
             and returns the next context (buys blocked if its order couldn't be saved); None drops the sell
         buy_order (str): The rule the buys are reviewed in, one of BUY_ORDERS (checked at startup)
         priority (tuple): STRATEGY_PRIORITY, strategy names highest first
+        entry_model (object | None): The entry model built at startup; each buy is scored just before its own review,
+            after every sell was sent, so the model never delays a sell. None scores nothing
 
     Returns:
         The ReviewRun
@@ -163,12 +172,13 @@ def review_candidates(conn, data_client, candidates: list, context: RiskContext,
     for candidate in sells_in_order(candidates):
         context = attempt(candidate, context)
     for candidate in order_buys(buys, buy_order, list(priority)):
-        context = attempt(candidate, context)
+        context = attempt(score(candidate, entry_model, result), context)
     return result
 
 def _one(conn, candidate: Candidate, context: RiskContext, facts, stamp: SignalStamp, failed_writes: set, alert,
          act) -> RiskContext:
-    """Review, save and (if approved) act on one signal; return the context for the next one
+    """Review, save and (if approved) act on one signal (a buy already scored by the entry model); return the
+    context for the next one
 
     Raises:
         _OrderStepFailed if act raised (a lost connection is raised as it is, so the cycle ends)
@@ -176,6 +186,8 @@ def _one(conn, candidate: Candidate, context: RiskContext, facts, stamp: SignalS
     signal = candidate.signal
     request = RiskRequest(signal=signal, strategy_id=candidate.strategy_id, price=signal.entry_price)
     review = review_order(request, context, facts)
+    if candidate.verdict is not None and not candidate.verdict.passed:
+        review = replace(review, decision=merge_failures(review.decision, [ENTRY_MODEL_SKIP]))
     signal_id = save_signal(conn, candidate, review, context, stamp=stamp, failed_writes=failed_writes)
     if signal_id is None and signal.side == "buy":
         return context

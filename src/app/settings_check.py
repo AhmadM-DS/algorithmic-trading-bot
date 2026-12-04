@@ -4,17 +4,19 @@ Check the app-wide settings once at startup: a bad one falls back to a safe valu
 """
 
 #Standard Library
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, time
 
 #Local Imports
 from config import constants
 from config.constants import MARKET_DATA_PROFILES
 from engine.ordering import BUY_ORDERS
+from logger import health_log
+from ml import ENTRY_MODELS, PassAll
 
 FALLBACKS = {"BUY_ORDER": BUY_ORDERS[0], "STRATEGY_PRIORITY": (), "MARKET_DATA_PLAN": "delayed", "CYCLE_SECONDS": 60,
              "PREMARKET_JOB_TIME": "09:00", "NOTIFY_FAILED_REPORT_TIME": "16:30", "OVERRUN_ALERT_COUNT": 3,
-             "CALENDAR_MARGIN_DAYS": 10}
+             "CALENDAR_MARGIN_DAYS": 10, "ENTRY_MODEL": PassAll.NAME}
 TIME_FORMAT = "%H:%M"
 
 @dataclass(frozen=True)
@@ -29,6 +31,7 @@ class AppSettings:
     failed_report_time: time
     overrun_alert_count: int
     calendar_margin_days: int
+    entry_model: object = field(default_factory=PassAll)
 
 def configured() -> dict:
     """Return the checked settings as constants.py has them
@@ -83,7 +86,7 @@ class _Checker:
                 kept.append(name)
         return tuple(kept)
 
-def check_app_settings(raw: dict, profiles: dict = MARKET_DATA_PROFILES) -> tuple:
+def check_app_settings(raw: dict, profiles: dict = MARKET_DATA_PROFILES, entry_models: dict = ENTRY_MODELS) -> tuple:
     """Check the app-wide settings and return the ones to run with, plus every problem found
 
     Each bad or missing setting falls back to its value in FALLBACKS, so a bad edit never stops the bot. The caller
@@ -92,6 +95,7 @@ def check_app_settings(raw: dict, profiles: dict = MARKET_DATA_PROFILES) -> tupl
     Parameters:
         raw (dict): {setting name: value}, from configured()
         profiles (dict): MARKET_DATA_PROFILES
+        entry_models (dict): ENTRY_MODELS; the named entry model is built here, once
 
     Returns:
         (AppSettings, problems), problems a list of readable strings, empty when everything is good
@@ -109,11 +113,24 @@ def check_app_settings(raw: dict, profiles: dict = MARKET_DATA_PROFILES) -> tupl
                           "a whole number of 1 or more")
     margin = check.pick("CALENDAR_MARGIN_DAYS", lambda value: _is_int(value) and value >= 0,
                         "a whole number of 0 or more")
+    name = check.pick("ENTRY_MODEL", lambda value: isinstance(value, str) and value in entry_models,
+                      f"one of {list(entry_models)}")
+    entry_model = _build_entry_model(name, entry_models, check.problems)
     settings = AppSettings(buy_order=buy_order, strategy_priority=priority, market_data_plan=plan,
                            profile=profiles[plan], cycle_seconds=cycle_seconds,
                            premarket_job_time=_parse_time(premarket), failed_report_time=_parse_time(report),
-                           overrun_alert_count=overruns, calendar_margin_days=margin)
+                           overrun_alert_count=overruns, calendar_margin_days=margin, entry_model=entry_model)
     return settings, check.problems
+
+def _build_entry_model(name: str, entry_models: dict, problems: list):
+    """Return the entry model built from entry_models, or pass_all with the problem noted when it can't be built"""
+    try:
+        return entry_models[name]()
+    except Exception as error:
+        health_log.error(f"Entry model {name!r} couldn't be built", exc_info=error)
+        problems.append(f"ENTRY_MODEL {name!r} couldn't be built ({type(error).__name__}: {error}); using "
+                        f"{PassAll.NAME!r}")
+        return PassAll()
 
 def unknown_priority_names(priority: tuple, runnable: dict) -> list:
     """Return the STRATEGY_PRIORITY names no runnable strategy has (they're ignored when ordering buys)
