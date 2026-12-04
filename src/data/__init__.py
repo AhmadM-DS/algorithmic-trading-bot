@@ -4,7 +4,7 @@ Market data: the trading calendar, closed candles, latest prices, the data clock
 """
 
 #Local Imports
-from data.candles import COLUMNS, get_candles, trading_days_needed
+from data.candles import COLUMNS, get_candles, lookback_only, trading_days_needed
 from data.market_calendar import (NEW_YORK, get_calendar, is_market_open, last_trading_day, session_times,
                                   trading_days_between)
 from data.prices import PriceUnavailable, get_latest_trades

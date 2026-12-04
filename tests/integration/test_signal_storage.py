@@ -13,11 +13,24 @@ import pytest
 #Local Imports
 from fill_samples import CommitCounter
 from risk_samples import add_strategy
-from storage.signals import insert_signal
+from storage.signals import insert_signal, insert_signal_features
 from strategies.signals import REASON_LENGTH, TICKER_LENGTH, VERSION_LENGTH
 
 GENERATED_AT = datetime(2026, 11, 27, 15, 0, tzinfo=timezone.utc)
 """The cycle's real now, timezone-aware the way the engine stamps it"""
+
+class CountingConnection:
+    """Counts the statements its cursors run, each one a round trip to the database"""
+
+    def __init__(self, conn):
+        self._conn, self.statements = conn, 0
+
+    def cursor(self):
+        return self
+
+    def execute(self, sql, *params):
+        self.statements += 1
+        return self._conn.execute(sql, *params)
 
 def signal_values(strategy_id, **changes) -> dict:
     """A taken day-trade buy; each test changes what it needs"""
@@ -112,3 +125,23 @@ def test_saving_a_signal_leaves_the_commit_to_the_caller(bot_conn):
     insert_signal(counter, **values)
 
     assert counter.commits == 0
+
+def test_features_are_saved_in_one_statement(bot_conn):
+    """Save every feature in one round trip, since the order waits for this save"""
+    signal_id = insert_signal(bot_conn, **signal_values(add_strategy(bot_conn)))
+    counting = CountingConnection(bot_conn)
+
+    saved = insert_signal_features(counting, signal_id, {f"f_{i}": float(i) for i in range(20)})
+
+    rows = bot_conn.execute("SELECT COUNT(feature_id) FROM signal_features WHERE signal_id = ?",
+                            (signal_id,)).fetchone()[0]
+    assert (saved, rows, counting.statements) == (20, 20, 1)
+
+def test_more_features_than_one_statement_holds_are_all_saved(bot_conn):
+    """Split past SQL Server's 2100 parameters a statement instead of failing the signal"""
+    signal_id = insert_signal(bot_conn, **signal_values(add_strategy(bot_conn)))
+
+    insert_signal_features(bot_conn, signal_id, {f"f_{i}": float(i) for i in range(800)})
+
+    assert bot_conn.execute("SELECT COUNT(feature_id) FROM signal_features WHERE signal_id = ?",
+                            (signal_id,)).fetchone()[0] == 800

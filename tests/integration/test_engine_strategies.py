@@ -1,19 +1,21 @@
 """
 test_engine_strategies.py
 Integration tests for the strategy-run step: one fetch per time frame, data_health, each strategy on its own copy
-of the candles, and one alert when a fetch or a ticker starts or stops failing
+of the candles, one alert when a fetch or a ticker starts or stops failing
 """
 
 #Third Party Libraries
+import pandas as pd
 import pyodbc
 import pytest
 import requests
 
 #Local Imports
-from engine.errors import ErrorWatch
+import engine.strategies as strategies_step
+from engine.errors import DataCheckWatch, ErrorWatch
 from engine.strategies import run_strategies
 from engine_samples import (CALENDAR, LIVE_PROFILE, Buyer, Faulty, FakeDataClient, HalfHourBuyer, Recorder,
-                            Scribbler, Seller, ny)
+                            Scribbler, Seller, ShortBuyer, Wordy, alpaca_bars, ny)
 from fill_samples import CommitCounter, FailingConnection
 from logger import ChangeLog, api_log
 from risk_samples import add_strategy
@@ -21,12 +23,20 @@ from risk_samples import add_strategy
 NOW = ny("2026-11-25 10:20").to_pydatetime()
 """Mid-session: the 9:30, 9:45 and 10:00 candles are closed, 10:15 is still forming"""
 
-def run(conn, client, due, watchlist=("AAPL",), positions=None, error_watch=None, fetch_watch=None, alert=None):
+def run(conn, client, due, watchlist=("AAPL",), positions=None, error_watch=None, fetch_watch=None, alert=None,
+        check_watch=None):
     """Run the step at NOW with fresh watches unless given; commits are counted, never made"""
     counter = conn if isinstance(conn, CommitCounter) else CommitCounter(conn)
     return run_strategies(counter, client, due, watchlist=list(watchlist), positions=positions or {}, now=NOW,
                           calendar=CALENDAR, profile=LIVE_PROFILE, error_watch=error_watch or ErrorWatch(),
-                          fetch_watch=fetch_watch or ChangeLog(api_log), alert=alert)
+                          fetch_watch=fetch_watch or ChangeLog(api_log),
+                          check_watch=check_watch or DataCheckWatch(), alert=alert)
+
+def client_with(*bars) -> FakeDataClient:
+    """A data client answering every request with these bars"""
+    client = FakeDataClient()
+    client.bars = pd.concat(bars)
+    return client
 
 def test_due_strategy_signal_becomes_a_candidate(bot_conn):
     """Turn a due strategy's signal into a Candidate with its name and id, and count it as fetched"""
@@ -37,7 +47,7 @@ def test_due_strategy_signal_becomes_a_candidate(bot_conn):
     [candidate] = result.candidates
     assert (candidate.strategy, candidate.strategy_id, candidate.signal.ticker, candidate.signal.side) == \
         ("buyer", strategy_id, "AAPL", "buy")
-    assert result.fetched == {"buyer"}
+    assert set(result.fetched) == {"buyer"}
 
 def test_strategies_on_one_time_frame_share_one_request_with_their_own_lookback(bot_conn):
     """Ask Alpaca once for two 15Min strategies, and cut each one's candles to its own lookback"""
@@ -46,7 +56,8 @@ def test_strategies_on_one_time_frame_share_one_request_with_their_own_lookback(
     result = run(bot_conn, client, [(Buyer(), add_strategy(bot_conn, name="buyer")),
                                     (recorder, add_strategy(bot_conn, name="recorder"))])
 
-    assert (len(client.requests), recorder.seen["AAPL"][0], result.fetched) == (1, [2.0, 3.0], {"buyer", "recorder"})
+    assert (len(client.requests), recorder.seen["AAPL"][0], set(result.fetched)) == (1, [2.0, 3.0],
+                                                                                     {"buyer", "recorder"})
 
 def test_each_strategy_gets_its_own_copy_of_the_candles(bot_conn):
     """Keep a strategy that overwrites its candles from changing what the next strategy on the same fetch sees"""
@@ -100,10 +111,10 @@ def test_failed_fetch_skips_only_its_time_frame_and_alerts_on_change(bot_conn):
     second = run(bot_conn, down, due, fetch_watch=fetch_watch)
     back = run(bot_conn, FakeDataClient("AAPL"), due, fetch_watch=fetch_watch)
 
-    assert (first.fetched, first.errors, second.alerts) == ({"half_hour"}, 1, [])
+    assert (set(first.fetched), first.errors, second.alerts) == ({"half_hour"}, 1, [])
     assert first.alerts == ["Couldn't fetch 15Min candles for buyer: ConnectionError: down. Those strategies skip "
                             "until it works; exits still run."]
-    assert (back.fetched, back.alerts) == ({"buyer", "half_hour"}, ["15Min candles are back; buyer runs again."])
+    assert (set(back.fetched), back.alerts) == ({"buyer", "half_hour"}, ["15Min candles are back; buyer runs again."])
 
 def test_empty_ticker_is_saved_as_bad_data_and_not_given_to_the_strategy(bot_conn):
     """Save a bad data_health row for a ticker with no candles, skip it for the strategy, and count it"""
@@ -127,7 +138,7 @@ def test_failed_data_health_save_is_dropped_and_strategies_still_run(bot_conn):
     result = run(conn, FakeDataClient("AAPL"), [(recorder, add_strategy(bot_conn, name="recorder"))],
                  watchlist=("AAPL", "ZZZZ"))
 
-    assert (list(recorder.seen), result.fetched, conn.commits, conn.rollbacks) == (["AAPL"], {"recorder"}, 0, 1)
+    assert (list(recorder.seen), set(result.fetched), conn.commits, conn.rollbacks) == (["AAPL"], {"recorder"}, 0, 1)
 
 def test_lost_connection_on_data_health_save_ends_the_step(bot_conn):
     """Raise a lost connection from the data_health save, after asking for a rollback, so the cycle ends"""
@@ -176,7 +187,7 @@ def test_bug_in_one_time_frame_alerts_once_and_the_others_still_run(bot_conn, mo
     first = run(bot_conn, FakeDataClient("AAPL"), due, fetch_watch=fetch_watch)
     second = run(bot_conn, FakeDataClient("AAPL"), due, fetch_watch=fetch_watch)
 
-    assert (first.fetched, first.errors, second.alerts) == ({"half_hour"}, 1, [])
+    assert (set(first.fetched), first.errors, second.alerts) == ({"half_hour"}, 1, [])
     assert first.alerts == ["Couldn't run the 15Min strategies (buyer): RuntimeError: boom. The other time frames "
                             "still run."]
 
@@ -192,13 +203,13 @@ def test_data_check_bug_alerts_once_per_time_frame_and_once_on_recovery(bot_conn
 
     failing = {"MSFT"}
     monkeypatch.setattr("engine.strategies.check_candles", fails_on_msft)
-    fetch_watch, due = ChangeLog(api_log), [(Recorder(), add_strategy(bot_conn, name="recorder"))]
+    check_watch, due = DataCheckWatch(), [(Recorder(), add_strategy(bot_conn, name="recorder"))]
     client = FakeDataClient("MSFT")
 
-    first = run(bot_conn, client, due, watchlist=("MSFT",), fetch_watch=fetch_watch)
-    second = run(bot_conn, client, due, watchlist=("MSFT",), fetch_watch=fetch_watch)
+    first = run(bot_conn, client, due, watchlist=("MSFT",), check_watch=check_watch)
+    second = run(bot_conn, client, due, watchlist=("MSFT",), check_watch=check_watch)
     failing.clear()
-    back = run(bot_conn, client, due, watchlist=("MSFT",), fetch_watch=fetch_watch)
+    back = run(bot_conn, client, due, watchlist=("MSFT",), check_watch=check_watch)
 
     assert first.alerts == ["15Min data checks failed on 1 ticker: MSFT (TypeError: bad timestamp). Those tickers "
                             "are skipped; the others still run."]
@@ -229,13 +240,13 @@ def test_ticker_whose_data_check_starts_failing_while_another_still_fails_is_ale
         return real(frame, *args, **kwargs)
 
     monkeypatch.setattr("engine.strategies.check_candles", fails_on)
-    fetch_watch, due = ChangeLog(api_log), [(Recorder(), add_strategy(bot_conn, name="recorder"))]
+    check_watch, due = DataCheckWatch(), [(Recorder(), add_strategy(bot_conn, name="recorder"))]
     client = FakeDataClient("AAPL", "MSFT")
     failing = {0}
-    first = run(bot_conn, client, due, watchlist=("AAPL", "MSFT"), fetch_watch=fetch_watch)
+    first = run(bot_conn, client, due, watchlist=("AAPL", "MSFT"), check_watch=check_watch)
     failing.add(1)
 
-    second = run(bot_conn, client, due, watchlist=("AAPL", "MSFT"), fetch_watch=fetch_watch)
+    second = run(bot_conn, client, due, watchlist=("AAPL", "MSFT"), check_watch=check_watch)
 
     assert [message[:44] for message in first.alerts + second.alerts] == \
         ["15Min data checks failed on 1 ticker: AAPL (", "15Min data checks failed on 1 ticker: MSFT ("]
@@ -298,3 +309,60 @@ def test_bug_inside_the_candle_fetch_is_logged_with_its_traceback(bot_conn, capl
     run(bot_conn, client, [(Buyer(), add_strategy(bot_conn, name="buyer"))])
 
     assert any(record.exc_info for record in caplog.records if "fetch 15Min" in record.getMessage())
+
+def test_data_check_reads_only_the_strategies_candles(bot_conn, use_features, monkeypatch):
+    """Grade the candles the strategies use, so a longer fetch for features doesn't change data_health"""
+    use_features({"closes": lambda inputs: len(inputs.candles)}, candles=3)
+    checked = []
+    real = strategies_step.check_candles
+    monkeypatch.setattr(strategies_step, "check_candles",
+                        lambda frame, *rest: checked.append(len(frame)) or real(frame, *rest))
+
+    run(bot_conn, FakeDataClient("AAPL"), [(ShortBuyer(), add_strategy(bot_conn, name="short_buyer"))])
+
+    assert checked == [1]
+
+def test_halted_ticker_is_not_run_on_the_features_older_candles(bot_conn, use_features):
+    """Skip a ticker whose only candles are older than the strategies reach, however far back the features go"""
+    use_features({"count": lambda inputs: len(inputs.candles)}, candles=27)
+    recorder = Recorder()
+    client = client_with(alpaca_bars("AAPL"), alpaca_bars("MSFT", day="2026-11-23"))
+
+    result = run(bot_conn, client, [(recorder, add_strategy(bot_conn, name="recorder"))], watchlist=("AAPL", "MSFT"))
+
+    assert (list(recorder.seen), result.tickers_bad) == (["AAPL"], 1)
+
+def test_thin_ticker_is_not_filled_with_the_features_older_candles(bot_conn, use_features):
+    """Give a strategy only the candles its own lookback reaches, and the features the older ones too"""
+    use_features({"count": lambda inputs: len(inputs.candles)}, candles=27)
+    recorder = Recorder()
+    client = client_with(alpaca_bars("AAPL", ("15:30", "15:45"), day="2026-11-23"), alpaca_bars("AAPL", ("10:00",)))
+
+    result = run(bot_conn, client, [(recorder, add_strategy(bot_conn, name="recorder")),
+                                    (Buyer(), add_strategy(bot_conn, name="buyer"))])
+
+    assert (recorder.seen["AAPL"][0], [c.features.values["count"] for c in result.candidates]) == ([1.0], [3.0])
+
+def test_result_that_is_not_a_signal_fails_only_its_ticker(bot_conn):
+    """Count a strategy's bad result as its failure on that ticker, and still run its others and other strategies"""
+    wordy_id, seller_id = add_strategy(bot_conn, name="wordy"), add_strategy(bot_conn, name="seller")
+
+    result = run(bot_conn, FakeDataClient("AAPL", "MSFT", "TSLA"), [(Wordy(), wordy_id), (Seller(), seller_id)],
+                 watchlist=("AAPL", "MSFT", "TSLA"), positions={(seller_id, "MSFT"): 5})
+
+    assert [(c.strategy, c.signal.ticker) for c in result.candidates] == [("wordy", "AAPL"), ("wordy", "TSLA"),
+                                                                          ("seller", "MSFT")]
+    assert (result.alerts, result.errors) == (
+        ["wordy failed on 1 ticker: MSFT (TypeError: generate_signal returned a str. Expected a Signal or None). Its "
+         "other tickers still run."], 1)
+
+def test_data_check_of_a_ticker_that_left_the_list_is_not_called_working(bot_conn, monkeypatch):
+    """Send no recovery for a failing ticker that's no longer checked"""
+    check_watch, due = DataCheckWatch(), [(Recorder(), add_strategy(bot_conn, name="recorder"))]
+    with monkeypatch.context() as patch:
+        patch.setattr(strategies_step, "check_candles", lambda *args: 1 / 0)
+        run(bot_conn, FakeDataClient("MSFT"), due, watchlist=("MSFT",), check_watch=check_watch)
+
+    left = run(bot_conn, FakeDataClient("AAPL"), due, watchlist=("AAPL",), check_watch=check_watch)
+
+    assert (left.alerts, check_watch.failing) == ([], set())

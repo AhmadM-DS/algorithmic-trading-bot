@@ -24,9 +24,9 @@ def ny(text):
 CALENDAR = {day.date(): {"open": ny(f"{day.date()} 09:30"), "close": ny(f"{day.date()} 16:00")}
             for day in pd.bdate_range("2026-11-02", "2026-11-25")}
 
-def alpaca_bars(symbol, ny_times=("09:30", "09:45", "10:00", "10:15")):
-    """Alpaca-shaped 15Min bars for one ticker on Nov 25, closes 1.0, 2.0, 3.0 ..."""
-    stamps = pd.to_datetime([f"2026-11-25 {t}" for t in ny_times]).tz_localize("America/New_York").tz_convert("UTC")
+def alpaca_bars(symbol, ny_times=("09:30", "09:45", "10:00", "10:15"), day="2026-11-25"):
+    """Alpaca-shaped 15Min bars for one ticker on one day, closes 1.0, 2.0, 3.0 ..."""
+    stamps = pd.to_datetime([f"{day} {t}" for t in ny_times]).tz_localize("America/New_York").tz_convert("UTC")
     frame = pd.DataFrame({"symbol": symbol, "timestamp": stamps, "open": 1.0, "high": 1.0, "low": 1.0,
                           "close": [float(i + 1) for i in range(len(stamps))], "volume": 100.0,
                           "trade_count": 1.0, "vwap": 1.0})
@@ -67,6 +67,11 @@ class Buyer(Strategy):
     def generate_signal(self, ticker, candles, position):
         return self.make_signal(ticker=ticker, side="buy", reason="test", entry_price=candles["close"].iloc[-1],
                                 features={})
+
+class ShortBuyer(Buyer):
+    """Test-only strategy: Buyer that reads only the newest candle"""
+    NAME = "short_buyer"
+    LOOKBACK_WINDOW = 1
 
 class Recorder(Strategy):
     """Test-only strategy: records the candles and position it was given, signals nothing"""
@@ -111,6 +116,13 @@ class Seller(Buyer):
     def generate_signal(self, ticker, candles, position):
         return self.make_signal(ticker=ticker, side="sell", reason="test", entry_price=candles["close"].iloc[-1],
                                 features={})
+
+class Wordy(Buyer):
+    """Test-only strategy: returns text instead of a Signal on MSFT, buys everything else"""
+    NAME = "wordy"
+
+    def generate_signal(self, ticker, candles, position):
+        return "buy" if ticker == "MSFT" else super().generate_signal(ticker, candles, position)
 
 class HalfHourBuyer(Buyer):
     """Test-only strategy: Buyer on 30Min candles"""

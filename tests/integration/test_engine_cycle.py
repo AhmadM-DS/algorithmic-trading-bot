@@ -414,6 +414,31 @@ def test_order_facts_outage_alerts_once_and_recovers_once(bot_conn):
     facts = [message[:28] for _, message in notes.sent if message.startswith("Order facts")]
     assert facts == ["Order facts unavailable: Cou", "Order facts are back; buys a"]
 
+def test_failing_data_check_is_remembered_between_ticks(bot_conn, monkeypatch):
+    """Alert a failing data check once over two ticks"""
+    def broken(*args, **kwargs):
+        raise TypeError("bad timestamp")
+
+    monkeypatch.setattr("engine.strategies.check_candles", broken)
+    add_strategy(bot_conn, name="recorder", mode="shadow")
+    state, notes = seen_before(), Notes()
+
+    for _ in range(2):
+        state.last_candle["recorder"] = ny("2026-11-25 10:00")
+        run_cycle(inputs(CycleConnection(bot_conn), {"recorder": Recorder()}, notes=notes), state)
+
+    assert len([message for _, message in notes.sent if message.startswith("15Min data checks failed")]) == 1
+
+def test_unused_time_frames_data_check_failures_are_closed_silently(bot_conn):
+    """Forget a failing data check of a time frame no strategy uses any more, with no alert"""
+    add_strategy(bot_conn, name="recorder", mode="shadow")
+    state, notes = seen_before(), Notes()
+    state.check_watch.update("30Min", {"AAPL"}, {"AAPL": "TypeError: bad timestamp"})
+
+    run_cycle(inputs(CycleConnection(bot_conn), {"recorder": Recorder()}, notes=notes), state)
+
+    assert (state.check_watch.failing, notes.sent) == (set(), [])
+
 def test_bug_forgetting_retired_failures_still_runs_the_exits(bot_conn, monkeypatch):
     """Treat a bug in the cycle's own bookkeeping as a failed step: alerted once, and the exits still run"""
     def broken(*args, **kwargs):

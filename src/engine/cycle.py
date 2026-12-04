@@ -16,7 +16,8 @@ from audit import ReconciliationWatch, reconcile, reconcile_failed
 from config.constants import MARKET_DATA_PLAN
 from data import data_now, latest_close
 from engine.due import is_due
-from engine.errors import ErrorWatch
+from engine.errors import DataCheckWatch, ErrorWatch
+from engine.features import FeatureWatch
 from engine.keys import SignalKey, TimeFrameKey
 from engine.ordering import BUY_ORDERS
 from engine.orders import make_act, sell_without_snapshot
@@ -61,6 +62,8 @@ class CycleState:
     reconciliation_watch: ReconciliationWatch = field(default_factory=ReconciliationWatch)
     error_watch: ErrorWatch = field(default_factory=ErrorWatch)
     fetch_watch: ChangeLog = field(default_factory=lambda: ChangeLog(api_log))
+    check_watch: DataCheckWatch = field(default_factory=DataCheckWatch)
+    feature_watch: FeatureWatch = field(default_factory=FeatureWatch)
     snapshot_watch: ChangeLog = field(default_factory=lambda: ChangeLog(trades_log))
     connection_watch: ChangeLog = field(default_factory=lambda: ChangeLog(db_log))
     step_watch: ChangeLog = field(default_factory=lambda: ChangeLog(health_log))
@@ -152,6 +155,8 @@ def _forget_retired(state: CycleState, active: dict):
     for key in list(state.fetch_watch.failing):
         if isinstance(key, TimeFrameKey) and key.time_frame not in time_frames:
             state.fetch_watch.forget(key)
+    state.check_watch.keep_time_frames(time_frames)
+    state.feature_watch.forget_others(set(active))
 
 @dataclass
 class _Cycle:
@@ -216,9 +221,9 @@ class _Cycle:
         if run is None:
             return
         self.tally.add(run)
-        if self.step("signals", lambda: self._signals(run)) is None:
-            return
-        self.step("remember", lambda: self._remember_candles(run))
+        if self.step("signals", lambda: self._signals(run)) is not None:
+            self.step("remember", lambda: self._remember_candles(run))
+        self.step("features", lambda: self._report_features(run))
 
     def _due(self) -> _Due:
         """Return the due strategies ((Strategy, strategy_id) for each active, runnable strategy whose time frame
@@ -284,7 +289,13 @@ class _Cycle:
         return run_strategies(self.conn, inputs.data_client, self.plan.due, watchlist=inputs.watchlist,
                               positions=positions, now=inputs.now, calendar=inputs.calendar, profile=inputs.profile,
                               error_watch=self.state.error_watch, fetch_watch=self.state.fetch_watch,
-                              alert=self.alert, market_data_plan=self.inputs.market_data_plan)
+                              check_watch=self.state.check_watch, alert=self.alert,
+                              market_data_plan=self.inputs.market_data_plan)
+
+    def _report_features(self, run: StrategyRun):
+        """Alert the features that started or stopped failing, last so a slow alert never delays a sell"""
+        for message in self.state.feature_watch.update(run.candidates, run.fetched):
+            self.alert(message)
 
     def _signals(self, run: StrategyRun) -> bool:
         """Handle this cycle's signals: reviewed against the snapshot, or through D10's path without one; returns

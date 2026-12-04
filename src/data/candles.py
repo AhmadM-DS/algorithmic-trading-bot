@@ -38,7 +38,8 @@ def trading_days_needed(time_frame: str, lookback: int) -> int:
     session_minutes = to_minutes("1Day")
     return math.ceil(lookback * minutes / session_minutes) + math.ceil(minutes / session_minutes)
 
-def request_start(as_of: datetime, time_frame: str, lookback: int, calendar: dict) -> pd.Timestamp:
+def request_start(as_of: datetime, time_frame: str, lookback: int, calendar: dict,
+                  preferred: int = 0) -> pd.Timestamp:
     """Return how far back to ask Alpaca so at least `lookback` candles come back
 
     Counts back trading days from the calendar, plus one candle's worth as a margin.
@@ -49,12 +50,13 @@ def request_start(as_of: datetime, time_frame: str, lookback: int, calendar: dic
         time_frame (str): A key in TIME_FRAMES
         lookback (int): Number of closed candles needed
         calendar (dict): Trading days from market_calendar.get_calendar
+        preferred (int): More candles wanted, as far back as the calendar goes
 
     Returns:
         The request start in UTC
 
     Raises:
-        ValueError if the calendar doesn't go back far enough
+        ValueError if the calendar doesn't go back far enough for lookback
     """
     days_needed = trading_days_needed(time_frame, lookback)
     as_of_day = as_of.astimezone(ZoneInfo(NEW_YORK)).date()
@@ -62,7 +64,8 @@ def request_start(as_of: datetime, time_frame: str, lookback: int, calendar: dic
     if len(days) < days_needed:
         raise ValueError(f"Calendar has {len(days)} trading days up to {as_of_day}; "
                          f"{lookback} {time_frame} candles need {days_needed}")
-    return pd.Timestamp(days[-days_needed]).tz_localize(NEW_YORK).tz_convert("UTC")
+    days_wanted = trading_days_needed(time_frame, max(lookback, preferred))
+    return pd.Timestamp(days[-min(days_wanted, len(days))]).tz_localize(NEW_YORK).tz_convert("UTC")
 
 def build_request(tickers: list, time_frame: str, start: datetime, end: datetime, profile: dict) -> StockBarsRequest:
     """Return one bars request for every ticker
@@ -206,8 +209,9 @@ def fetch(data_client, tickers: list, time_frame: str, start: datetime, end: dat
     request = build_request(tickers, time_frame, start, end, profile)
     return split_by_ticker(data_client.get_stock_bars(request).df, tickers)
 
-def get_candles(data_client, tickers: list, time_frame: str, lookback: int, profile: dict, now: datetime, calendar: dict) -> dict:
-    """Return the last `lookback` closed candles per ticker, in memory
+def get_candles(data_client, tickers: list, time_frame: str, lookback: int, profile: dict, now: datetime,
+                calendar: dict, preferred: int = 0) -> dict:
+    """Return the last `lookback` closed candles per ticker, in memory, or `preferred` when that's more
 
     One Alpaca request for all tickers (two for 1Day: the second rebuilds volume).
     Strategies must get a copy (df.copy()) so none can change another's data.
@@ -221,15 +225,16 @@ def get_candles(data_client, tickers: list, time_frame: str, lookback: int, prof
         profile (dict): The market data profile from get_market_data_profile
         now (datetime): The current time in UTC
         calendar (dict): Trading days from market_calendar.get_calendar
+        preferred (int): More candles wanted, as far back as the calendar goes
 
     Returns:
-        {ticker: DataFrame with COLUMNS, oldest first, at most `lookback` rows}
+        {ticker: DataFrame with COLUMNS, oldest first, at most the larger of lookback and preferred rows}
 
     Raises:
-        ValueError if the calendar doesn't go back far enough
+        ValueError if the calendar doesn't go back far enough for lookback
     """
     as_of = data_now(now, profile)
-    start = request_start(as_of, time_frame, lookback, calendar)
+    start = request_start(as_of, time_frame, lookback, calendar, preferred)
     frames = fetch(data_client, tickers, time_frame, start, as_of, profile)
     if kind(time_frame) != "session":
         frames = {t: regular_hours_only(f, calendar) for t, f in frames.items()}
@@ -238,9 +243,31 @@ def get_candles(data_client, tickers: list, time_frame: str, lookback: int, prof
     if time_frame == "1Day":
         source = fetch(data_client, tickers, "30Min", start, as_of, profile)
         frames = {t: regular_hours_volume(f, regular_hours_only(source[t], calendar)) for t, f in frames.items()}
-    candles = {t: closed_only(f, time_frame, as_of, calendar).tail(lookback).reset_index(drop=True)
+    candles = {t: closed_only(f, time_frame, as_of, calendar).tail(max(lookback, preferred)).reset_index(drop=True)
                for t, f in frames.items()}
     empty = [t for t, f in candles.items() if f.empty]
     api_log.debug(f"candles: {time_frame} {len(candles)} tickers, "
                   f"{sum(len(f) for f in candles.values())} candles, empty: {empty or 'none'}")
     return candles
+
+def lookback_only(candles: dict, time_frame: str, lookback: int, profile: dict, now: datetime, calendar: dict) -> dict:
+    """Return the candles get_candles gives with no preferred ones, so fetching more never changes what's read
+
+    Limits both how far back a candle is and how many there are: a thin or halted ticker isn't filled with older ones.
+
+    Parameters:
+        candles (dict): {ticker: DataFrame with COLUMNS} from get_candles
+        time_frame (str): A key in TIME_FRAMES
+        lookback (int): Number of closed candles per ticker
+        profile (dict): The market data profile from get_market_data_profile
+        now (datetime): The time given to get_candles, in UTC
+        calendar (dict): Trading days from market_calendar.get_calendar
+
+    Returns:
+        {ticker: DataFrame with COLUMNS, oldest first, at most lookback rows}
+
+    Raises:
+        ValueError if the calendar doesn't go back far enough for lookback
+    """
+    start = request_start(data_now(now, profile), time_frame, lookback, calendar)
+    return {t: f.loc[f["timestamp"] >= start].tail(lookback).reset_index(drop=True) for t, f in candles.items()}

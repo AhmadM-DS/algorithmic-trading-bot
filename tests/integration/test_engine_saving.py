@@ -13,8 +13,9 @@ import pytest
 
 #Local Imports
 from engine.candidates import Candidate
-from engine.saving import SignalStamp, save_signal
+from engine.saving import SignalStamp, save_signal, save_unreviewed_sell
 from fill_samples import CommitCounter, FailingConnection
+from ml import FeatureSet
 from order_review import OrderFacts, TradePrice, review_order
 from risk import RiskRequest, build_context
 from risk_samples import FakeBroker, add_strategy, aware, db_now, open_position
@@ -27,13 +28,17 @@ DENIED = pyodbc.ProgrammingError("42000", "The INSERT permission was denied on t
 def conn(bot_conn):
     return CommitCounter(bot_conn)
 
-def candidate(strategy_id, side="buy", ticker="AAPL") -> Candidate:
+FEATURES = {"entry_price": 10.0, "strategy.ema_20": 9.95}
+"""What the feature builder found for the sample signal"""
+
+def candidate(strategy_id, side="buy", ticker="AAPL", features=None, feature_version=None) -> Candidate:
     """A $10 day-trade buy (stop $9.80, target $10.40) or a sell, from the strategy "momentum" """
     buy = side == "buy"
     signal = Signal(side=side, time_frame="15Min", holding_type="day", entry_price=10.0,
                     stop_price=9.8 if buy else None, target_price=10.4 if buy else None, reason="breakout",
                     strategy_version="1.0.0", ticker=ticker, features={})
-    return Candidate(strategy="momentum", strategy_id=strategy_id, signal=signal)
+    return Candidate(strategy="momentum", strategy_id=strategy_id, signal=signal,
+                     features=FeatureSet(features or {}, feature_version))
 
 def reviewed(conn, item: Candidate, broker=None):
     """Review a candidate against a real snapshot, mid-session, with a fresh $10 trade"""
@@ -56,6 +61,12 @@ def saved_rows(conn, signal_id) -> tuple:
     reviews = conn.execute("SELECT COUNT(signal_id) FROM order_reviews WHERE signal_id = ?",
                            (signal_id,)).fetchone()[0]
     return signal.taken, signal.quantity, decisions, reviews
+
+def saved_features(conn, signal_id) -> tuple:
+    """Return (feature_version, {name: value}) for one signal"""
+    version = conn.execute("SELECT feature_version FROM signals WHERE signal_id = ?", (signal_id,)).fetchone()[0]
+    rows = conn.execute("SELECT [name], [value] FROM signal_features WHERE signal_id = ?", (signal_id,)).fetchall()
+    return version, {row.name: row.value for row in rows}
 
 def test_taken_buy_saves_signal_decision_and_review_in_one_commit(conn):
     """Save the signal, its risk decision and its price check together, commit once and return the signal_id"""
@@ -142,3 +153,66 @@ def test_successful_sell_does_not_clear_a_failing_order_review(conn):
     save_signal(conn, item, review, context, stamp=stamp(now), failed_writes=failed_writes)
 
     assert failed_writes == {"order_reviews"}
+
+def test_signal_saves_its_features_and_feature_version_in_the_same_commit(conn):
+    """Save one signal_features row per feature and the builder's version on the signal, with one commit"""
+    item = candidate(add_strategy(conn), features=FEATURES, feature_version="1.0.0")
+    review, context, now = reviewed(conn, item)
+
+    signal_id = save_signal(conn, item, review, context, stamp=stamp(now), failed_writes=set())
+
+    assert (saved_features(conn, signal_id), conn.commits) == (("1.0.0", FEATURES), 1)
+
+def test_sell_saved_without_a_review_saves_its_features(conn):
+    """Save the features of a sell decided without a risk snapshot (D10) too"""
+    item = candidate(add_strategy(conn), side="sell", features={"entry_price": 10.0}, feature_version="1.0.0")
+
+    signal_id = save_unreviewed_sell(conn, item, quantity=5, skip_reasons=(), stamp=stamp(aware(db_now(conn))),
+                                     failed_writes=set())
+
+    assert saved_features(conn, signal_id) == ("1.0.0", {"entry_price": 10.0})
+
+def test_signal_with_no_features_saves_no_version(conn):
+    """Leave feature_version NULL and save no rows when the builder never ran"""
+    item = candidate(add_strategy(conn))
+    review, context, now = reviewed(conn, item)
+
+    signal_id = save_signal(conn, item, review, context, stamp=stamp(now), failed_writes=set())
+
+    assert saved_features(conn, signal_id) == (None, {})
+
+def test_failed_feature_save_rolls_back_the_signal_and_is_recorded_until_it_works(conn):
+    """Roll back the whole signal when its features can't be saved, and keep "signal_features" failing until they
+    save again"""
+    item = candidate(add_strategy(conn), features=FEATURES, feature_version="1.0.0")
+    review, context, now = reviewed(conn, item)
+    denied = pyodbc.ProgrammingError("42000", "The INSERT permission was denied on the object 'signal_features'")
+    failing = FailingConnection(conn._conn, "INSERT INTO signal_features", denied)
+    failed_writes = set()
+
+    result = save_signal(failing, item, review, context, stamp=stamp(now), failed_writes=failed_writes)
+    after_failure = set(failed_writes)
+    save_signal(conn, item, review, context, stamp=stamp(now), failed_writes=failed_writes)
+
+    assert (result, failing.commits, failing.rollbacks, after_failure) == (None, 0, 1, {"signal_features"})
+    assert failed_writes == set()
+
+def test_save_with_no_feature_rows_does_not_clear_failing_features(conn):
+    """Keep "signal_features" failing after a signal with no features saves, since it wrote no feature row"""
+    item = candidate(add_strategy(conn), feature_version="1.0.0")
+    review, context, now = reviewed(conn, item)
+    failed_writes = {"signal_features"}
+
+    save_signal(conn, item, review, context, stamp=stamp(now), failed_writes=failed_writes)
+
+    assert failed_writes == {"signal_features"}
+
+def test_saved_signal_clears_every_step_that_wrote_a_row(conn):
+    """Clear each failing save a buy with features made again, the signal row's included"""
+    item = candidate(add_strategy(conn), features=FEATURES, feature_version="1.0.0")
+    review, context, now = reviewed(conn, item)
+    failed_writes = {"signals", "signal_features", "risk_decisions", "order_reviews", "orders"}
+
+    save_signal(conn, item, review, context, stamp=stamp(now), failed_writes=failed_writes)
+
+    assert failed_writes == {"orders"}

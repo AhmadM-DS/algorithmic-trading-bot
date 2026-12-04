@@ -1,7 +1,7 @@
 """
 conftest.py
 Setup shared by every test: each test starts with no secret store configured and no masked values; fake_store makes
-credentials' store read a fake, and use_secrets also configures credentials with it
+credentials' store read a fake, and use_secrets also configures credentials with it; use_features replaces the features
 """
 
 #Third Party Libraries
@@ -10,8 +10,10 @@ import pytest
 #Local Imports
 import credentials
 import logger
+import ml
 from credentials import seam
 from credentials.stores import STORES, KeyringStore
+from ml.features import Feature
 
 FAKE_SOURCE = "keyring"
 
@@ -61,3 +63,12 @@ def use_secrets(fake_store):
         return backend
 
     return configure
+
+@pytest.fixture
+def use_features(monkeypatch):
+    """Return a function that replaces the stock features with {name: function}, each reading `candles` candles"""
+    def replace(functions: dict, candles: int = 0):
+        stock = {name: Feature(function, candles=candles) for name, function in functions.items()}
+        monkeypatch.setattr(ml.features, "FEATURES", {"stock": stock})
+
+    return replace
