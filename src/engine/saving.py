@@ -95,14 +95,15 @@ def save_unreviewed_sell(conn, candidate: Candidate, *, quantity: int, skip_reas
 
 def _insert(conn, candidate: Candidate, quantity: int, skip_reasons: tuple, stamp: SignalStamp, step) -> int:
     """Insert the signal row and its features and return the signal_id; the caller commits"""
-    signal = candidate.signal
+    signal, verdict = candidate.signal, candidate.verdict
     signal_id = insert_signal(
         conn, side=signal.side, time_frame=signal.time_frame, holding_type=signal.holding_type, ticker=signal.ticker,
         strategy_id=candidate.strategy_id, quantity=quantity, stop_price=signal.stop_price,
         target_price=signal.target_price, reason=signal.reason, strategy_version=signal.strategy_version,
         generated_at=stamp.generated_at, source=stamp.source, git_commit=stamp.git_commit,
         market_data_plan=stamp.market_data_plan, data_feed=stamp.data_feed, skip_reasons=skip_reasons,
-        feature_version=candidate.features.version)
+        feature_version=candidate.features.version, model_version=verdict.model_version if verdict else None,
+        probability=verdict.probability if verdict else None)
     step.wrote()
     step("signal_features")
     if insert_signal_features(conn, signal_id, candidate.features.values):

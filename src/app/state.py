@@ -14,7 +14,8 @@ from data import get_calendar
 from engine import CycleState, run_cycle
 from execution import settle_stuck_orders, unsettled_orders
 from fills import catch_up
-from logger import ChangeLog, health_log
+from labels import label_shadow_buys
+from logger import ChangeLog, health_log, signals_log
 from notifications import report_failed, retry_failed, send
 from storage.connections import get_connection
 
@@ -39,6 +40,7 @@ class Services:
     audit: object = catch_up_audits
     reminders: object = audit_reminders
     unsettled: object = unsettled_orders
+    label: object = label_shadow_buys
 
 @dataclass
 class BotState:
@@ -48,7 +50,8 @@ class BotState:
     runnable, calendar and watchlist are None until they first load; done maps a once-a-day job to the New York
     date it last ran; open_day is the New York date the bot last saw the market open; audit_ran_at is when the
     end-of-day audit last ran cleanly (None since startup, so it runs on the first tick with a calendar);
-    audit_retry_at is when to try again after a try that didn't finish (None when the last one did).
+    audit_retry_at is when to try again after a try that didn't finish (None when the last one did); labels_ran_at
+    and labels_retry_at are the same for the shadow labeler, and label_watch the causes shadow buys fail to label with.
     """
     settings: AppSettings
     cycle_state: CycleState = field(default_factory=CycleState)
@@ -64,3 +67,6 @@ class BotState:
     audit_watch: AuditWatch = field(default_factory=AuditWatch)
     audit_ran_at: datetime | None = None
     audit_retry_at: datetime | None = None
+    labels_ran_at: datetime | None = None
+    labels_retry_at: datetime | None = None
+    label_watch: ChangeLog = field(default_factory=lambda: ChangeLog(signals_log))

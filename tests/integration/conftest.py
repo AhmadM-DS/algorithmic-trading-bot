@@ -26,6 +26,7 @@ BUILD_FILES = [SQL_DIR / "migrations" / "001_initial_schema.sql",
                SQL_DIR / "migrations" / "012_monitoring.sql",
                SQL_DIR / "migrations" / "013_eod_position_open.sql",
                SQL_DIR / "migrations" / "014_feature_version.sql",
+               SQL_DIR / "migrations" / "015_model_slot_labels.sql",
                SQL_DIR / "views.sql"]
 
 # Never read from .env: this database gets dropped on every run.

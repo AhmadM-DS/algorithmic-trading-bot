@@ -79,6 +79,8 @@ CREATE TABLE signals
     ticker_id        INT           NOT NULL,
     primary_skip_reason_id INT     NULL,
     feature_version  NVARCHAR(20)  NULL,
+    label_version    NVARCHAR(20)  NULL,
+    label_status     NVARCHAR(20)  NULL,
     CONSTRAINT pk_signals PRIMARY KEY (signal_id),
     CONSTRAINT fk_signals_strategy_id FOREIGN KEY (strategy_id) REFERENCES strategies (strategy_id),
     CONSTRAINT fk_signals_ticker_id   FOREIGN KEY (ticker_id)   REFERENCES tickers (ticker_id),
@@ -89,6 +91,8 @@ CREATE TABLE signals
     CONSTRAINT ck_signals_source       CHECK ([source] IN ('live', 'backtest')),
     CONSTRAINT ck_signals_probability  CHECK (probability BETWEEN 0 AND 1),
     CONSTRAINT ck_signals_label_source CHECK (label_source IN ('actual', 'simulated')),
+    CONSTRAINT ck_signals_label_status CHECK (label_status IN ('skipped', 'given_up')),
+    CONSTRAINT ck_signals_label_or_status CHECK (label_pnl IS NULL OR label_status IS NULL),
 
     CONSTRAINT ck_signals_taken_primary_skip_reason CHECK (
         (taken = 1 AND primary_skip_reason_id IS NULL) OR (taken = 0 AND primary_skip_reason_id IS NOT NULL)
@@ -638,7 +642,8 @@ VALUES
     (22, 'stale_price',              'No recent trade to check the price against',  210),
     (23, 'price_moved',              'Price moved too far since the signal',        220),
     (24, 'audit_failure',            'An audit found this ticker''s records wrong', 45),
-    (25, 'database_write_failed',    'A database save is failing',                  35);
+    (25, 'database_write_failed',    'A database save is failing',                  35),
+    (26, 'entry_model',              'The entry model rejected this buy',           15);
 GO
 
 CREATE TRIGGER trg_strategies_budget_set_at ON strategies
