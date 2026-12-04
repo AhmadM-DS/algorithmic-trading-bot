@@ -1,6 +1,7 @@
 """
 test_append_only.py
-Integration tests for AUD-8: the bot can add rows to the audit tables but never change or delete them
+Integration tests for AUD-8 and ML-3: the bot can add rows to the audit tables and signal_features but never change
+or delete them
 """
 
 #Standard Library
@@ -11,6 +12,7 @@ import pyodbc
 import pytest
 
 #Local Imports
+from risk_samples import add_strategy, as_admin
 from storage.watchlist import get_or_create_ticker
 
 FILLED_AT = datetime(2026, 10, 30, 17, 42, 20)
@@ -40,6 +42,19 @@ def insert_trade(conn):
 def insert_broker_event(conn):
     conn.execute("INSERT INTO broker_events (event_type, raw_json) VALUES ('fill', '{}')")
 
+def insert_signal_feature(conn):
+    """Insert one feature row with the strategy and signal it belongs to"""
+    strategy_id = add_strategy(conn)
+    signal_id = conn.execute(
+        "INSERT INTO signals (side, time_frame, holding_type, quantity, reason, generated_at, taken, [source], "
+        "strategy_version, git_commit, market_data_plan, data_feed, strategy_id, ticker_id) "
+        "OUTPUT INSERTED.signal_id VALUES ('buy', '15Min', 'day', 1, 'test', ?, 1, 'live', '1.0.0', ?, 'delayed', "
+        "'sip', ?, ?)",
+        (FILLED_AT, "a" * 40, strategy_id, get_or_create_ticker(conn, "AAPL", date(2026, 10, 30))),
+    ).fetchone()[0]
+    conn.execute("INSERT INTO signal_features (signal_id, [name], [value]) VALUES (?, 'entry_price', 10.0)",
+                 (signal_id,))
+
 def insert_account_activity(conn):
     conn.execute("INSERT INTO account_activities (alpaca_activity_id, activity_type, activity_at, raw_json) "
                  "VALUES ('20261030134220960::7f050d7a', 'FILL', ?, '{}')", FILLED_AT)
@@ -49,6 +64,7 @@ APPEND_ONLY = {
     "trades": (insert_trade, "quantity"),
     "broker_events": (insert_broker_event, "event_type"),
     "account_activities": (insert_account_activity, "activity_type"),
+    "signal_features": (insert_signal_feature, "[value]"),
 }
 
 @pytest.mark.parametrize("table", APPEND_ONLY)
@@ -78,3 +94,14 @@ def test_bot_cannot_delete(bot_conn, table):
 
     with pytest.raises(pyodbc.ProgrammingError, match="permission"):
         bot_conn.execute(f"DELETE FROM {table}")
+
+@pytest.mark.parametrize("table", APPEND_ONLY)
+def test_a_later_grant_cannot_open_an_append_only_table(bot_conn, table):
+    """Keep refusing changes after someone grants UPDATE and DELETE, which only a DENY does"""
+    insert, column = APPEND_ONLY[table]
+    insert(bot_conn)
+    as_admin(bot_conn, f"GRANT UPDATE, DELETE ON dbo.{table} TO test_bot")
+
+    for change in (f"UPDATE {table} SET {column} = {column}", f"DELETE FROM {table}"):
+        with pytest.raises(pyodbc.ProgrammingError, match="permission"):
+            bot_conn.execute(change)

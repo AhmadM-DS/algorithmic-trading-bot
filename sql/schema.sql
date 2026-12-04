@@ -78,6 +78,7 @@ CREATE TABLE signals
     strategy_id      INT           NOT NULL,
     ticker_id        INT           NOT NULL,
     primary_skip_reason_id INT     NULL,
+    feature_version  NVARCHAR(20)  NULL,
     CONSTRAINT pk_signals PRIMARY KEY (signal_id),
     CONSTRAINT fk_signals_strategy_id FOREIGN KEY (strategy_id) REFERENCES strategies (strategy_id),
     CONSTRAINT fk_signals_ticker_id   FOREIGN KEY (ticker_id)   REFERENCES tickers (ticker_id),

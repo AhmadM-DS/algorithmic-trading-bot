@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from data.candles import (COLUMNS, split_by_ticker, regular_hours_only, build_candles, regular_hours_volume,
-                          request_start, build_request, get_candles, trading_days_needed)
+                          request_start, build_request, get_candles, lookback_only, trading_days_needed)
 
 def alpaca_frame(rows):
     """Build a DataFrame shaped like Alpaca's BarSet.df from (symbol, timestamp, close) tuples"""
@@ -264,3 +264,67 @@ def test_trading_days_needed_counts_whole_sessions_plus_one_candle():
 
     assert [trading_days_needed("15Min", 50), trading_days_needed("1Day", 50), trading_days_needed("1Week", 2)] == [
         3, 51, 15]
+
+def test_request_start_reaches_back_for_the_preferred_candles():
+    """Start where the larger preferred lookback needs, when the calendar covers it"""
+    assert request_start(AS_OF, "15Min", 10, WEEKDAYS_2026, preferred=50) == request_start(AS_OF, "15Min", 50,
+                                                                                           WEEKDAYS_2026)
+
+def test_request_start_takes_what_a_short_calendar_has_for_the_preferred_candles():
+    """Start at the calendar's first day instead of raising when only the preferred candles don't fit"""
+    start = request_start(AS_OF, "15Min", 10, NOV_24_25, preferred=10_000)
+
+    assert start == pd.Timestamp("2026-11-02 05:00", tz="UTC")
+
+def test_request_start_still_refuses_a_calendar_too_short_for_the_lookback():
+    """Raise when the strategy's own candles don't fit, whatever is preferred"""
+    with pytest.raises(ValueError, match="1000 15Min candles need"):
+        request_start(AS_OF, "15Min", 1000, NOV_24_25, preferred=10)
+
+def test_smaller_preference_does_not_shorten_the_lookback():
+    """Never ask for less than the strategy needs"""
+    assert request_start(AS_OF, "15Min", 50, WEEKDAYS_2026, preferred=1) == request_start(AS_OF, "15Min", 50,
+                                                                                          WEEKDAYS_2026)
+
+def test_get_candles_returns_the_preferred_candles_when_they_exist():
+    """Return more than the lookback when more is preferred, and no more than exist"""
+    client = FakeDataClient({"15Min": FIFTEEN})
+    now = ny("2026-11-25 10:20")
+
+    short = get_candles(client, ["AAPL"], "15Min", 1, LIVE_PROFILE, now, NOV_24_25)
+    long = get_candles(client, ["AAPL"], "15Min", 1, LIVE_PROFILE, now, NOV_24_25, preferred=3)
+
+    assert (len(short["AAPL"]), len(long["AAPL"])) == (1, 3)
+
+def fifteens(*stamps) -> pd.DataFrame:
+    """One ticker's candles starting at these New York times"""
+    return pd.DataFrame({"timestamp": [ny(stamp) for stamp in stamps], "open": 1.0, "high": 1.0, "low": 1.0,
+                         "close": [float(number) for number in range(len(stamps))], "volume": 1.0})
+
+def kept(frame: pd.DataFrame, time_frame: str = "15Min", lookback: int = 20) -> list:
+    """The closes lookback_only keeps of one ticker's candles at 10:20 on Nov 25 (20 candles reach back to Nov 24)"""
+    now = ny("2026-11-25 10:20")
+    return list(lookback_only({"AAPL": frame}, time_frame, lookback, LIVE_PROFILE, now, WEEKDAYS_2026)["AAPL"]["close"])
+
+def test_lookback_only_drops_candles_older_than_the_lookback_reaches():
+    """Leave a ticker halted since Nov 23 with no candles, as a fetch for the lookback alone would"""
+    assert kept(fifteens("2026-11-23 15:30", "2026-11-23 15:45")) == []
+
+def test_lookback_only_never_fills_a_thin_ticker_with_older_candles():
+    """Keep fewer candles than the lookback when the ticker traded too few of them"""
+    assert kept(fifteens("2026-11-23 15:45", "2026-11-24 15:45", "2026-11-25 09:30")) == [1.0, 2.0]
+
+def test_lookback_only_keeps_the_newest_lookback_candles():
+    """Keep at most lookback candles of a ticker with more"""
+    assert kept(fifteens("2026-11-25 09:30", "2026-11-25 09:45", "2026-11-25 10:00"), lookback=2) == [1.0, 2.0]
+
+def test_lookback_only_keeps_a_daily_candle_stamped_at_the_start():
+    """Keep the daily candle stamped midnight on the first day the lookback reaches (Nov 24)"""
+    assert kept(fifteens("2026-11-23 00:00", "2026-11-24 00:00"), "1Day", lookback=1) == [1.0]
+
+def test_lookback_only_keeps_an_empty_ticker_empty():
+    """Return a ticker with no candles as an empty table with its columns"""
+    out = lookback_only({"ZZZZ": pd.DataFrame(columns=COLUMNS)}, "15Min", 20, LIVE_PROFILE, ny("2026-11-25 10:20"),
+                        WEEKDAYS_2026)
+
+    assert out["ZZZZ"].empty and list(out["ZZZZ"].columns) == COLUMNS

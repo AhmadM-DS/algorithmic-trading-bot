@@ -37,12 +37,12 @@ def test_tick_before_the_open_loads_strategies_and_the_calendar_but_runs_no_cycl
 
 def test_calendar_reaches_back_for_the_audit_and_ahead(bot_conn):
     """Ask for the calendar from far enough back for the audit's catch-up (30 days + 5 days of activities = 35
-    trading days = 49 calendar days, more than Buyer's 3, plus the margin), through CALENDAR_DAYS_AHEAD"""
+    trading days = 52 calendar days, more than Buyer's 3, plus the margin), through CALENDAR_DAYS_AHEAD"""
     calendar = CalendarSource()
 
     tick(bot_state(CALENDAR_MARGIN_DAYS=10), services(bot_conn, calendar=calendar), at("08:00"))
 
-    assert calendar.calls == [(WEDNESDAY - timedelta(days=49 + 10), WEDNESDAY + timedelta(days=40))]
+    assert calendar.calls == [(WEDNESDAY - timedelta(days=52 + 10), WEDNESDAY + timedelta(days=40))]
 
 def test_skipped_strategy_is_alerted_at_load(bot_conn):
     """Send the skip alert for a strategy whose row doesn't match its class, and keep the others"""
@@ -83,6 +83,16 @@ def test_failed_step_is_recorded_in_bot_events_once(bot_conn):
 
     assert (len(events(bot_conn, "job_failed")), len(events(bot_conn, "job_recovered"))) == (1, 1)
     assert events(bot_conn, "job_failed")[0].startswith("calendar:")
+
+def test_calendar_reaches_back_for_the_features_candles(bot_conn, use_features):
+    """Ask for the calendar far enough back for the features' candles (2000 15Min ones = 78 trading days = 114
+    calendar days), or the candle fetch would fail and the strategies would skip"""
+    use_features({"reads_2000": None}, candles=2000)
+    calendar = CalendarSource()
+
+    tick(bot_state(CALENDAR_MARGIN_DAYS=10), services(bot_conn, calendar=calendar), at("08:00"))
+
+    assert calendar.calls[0][0] == WEDNESDAY - timedelta(days=114 + 10)
 
 def test_no_calendar_means_no_cycle_until_it_comes_back(bot_conn):
     """Run no cycle while the calendar can't be fetched, then run one on the tick it comes back"""

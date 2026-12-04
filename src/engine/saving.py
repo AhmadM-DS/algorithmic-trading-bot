@@ -16,7 +16,7 @@ from logger import db_log
 from order_review import OrderReview, save_order_review
 from risk import RiskContext, RiskRequest, save_risk_decision
 from storage.connections import is_connection_error, rollback_quietly
-from storage.signals import insert_signal
+from storage.signals import insert_signal, insert_signal_features
 
 ORDER_WRITE = "orders"
 """The failed_writes name of an order row the bot couldn't save"""
@@ -33,12 +33,13 @@ class SignalStamp:
 
 def save_signal(conn, candidate: Candidate, review: OrderReview, context: RiskContext, *, stamp: SignalStamp,
                 failed_writes: set) -> int | None:
-    """Save a reviewed signal, its risk decision and (for a buy) its price check, then commit once
+    """Save a reviewed signal, its features, its risk decision and (for a buy) its price check, then commit once
 
     A data or permission error rolls the whole save back, adds the failing step's name ("signals",
-    "risk_decisions", "order_reviews"; a failed commit counts as "signals") to failed_writes and returns None, so
-    no order goes out. A save that works removes the names of the steps it ran; a sell runs no order review, so
-    it can't clear "order_reviews".
+    "signal_features", "risk_decisions", "order_reviews"; a failed commit counts as "signals") to failed_writes and
+    returns None, so no order goes out. A save that works removes the names of the steps that wrote a row; a sell
+    runs no order review, so it can't clear "order_reviews", and a signal with no features can't clear
+    "signal_features".
 
     Parameters:
         conn (Connection): An open database connection; this function commits
@@ -55,22 +56,26 @@ def save_signal(conn, candidate: Candidate, review: OrderReview, context: RiskCo
         pyodbc.Error if the connection is lost (the cycle ends, D8); any other error from a bug. Both roll back
         first and leave failed_writes as it was
     """
-    def work(step) -> tuple:
-        signal_id = _insert(conn, candidate, review.decision.approved_quantity, review.decision.failed_checks, stamp)
+    def work(step) -> int:
+        signal_id = _insert(conn, candidate, review.decision.approved_quantity,
+                            review.decision.failed_checks, stamp, step)
         step("risk_decisions")
         request = RiskRequest(signal=candidate.signal, strategy_id=candidate.strategy_id, price=review.price)
         save_risk_decision(conn, signal_id, request, review.decision, context)
+        step.wrote()
         step("order_reviews")
-        reviewed = save_order_review(conn, signal_id, review)
-        return signal_id, {"signals", "risk_decisions"} | ({"order_reviews"} if reviewed else set())
+        if save_order_review(conn, signal_id, review):
+            step.wrote()
+        return signal_id
 
     return _transaction(conn, candidate, failed_writes, work)
 
 def save_unreviewed_sell(conn, candidate: Candidate, *, quantity: int, skip_reasons: tuple, stamp: SignalStamp,
                          failed_writes: set) -> int | None:
-    """Save a sell decided without a risk snapshot (D10): the signal only, no risk decision or order review
+    """Save a sell decided without a risk snapshot (D10): the signal and its features, no risk decision or order
+    review
 
-    Failures are handled as in save_signal, under the name "signals".
+    Failures are handled as in save_signal, under the names "signals" and "signal_features".
 
     Parameters:
         conn (Connection): An open database connection; this function commits
@@ -83,38 +88,47 @@ def save_unreviewed_sell(conn, candidate: Candidate, *, quantity: int, skip_reas
     Returns:
         The new signal_id, or None if the save failed
     """
-    def work(step) -> tuple:
-        return _insert(conn, candidate, quantity, skip_reasons, stamp), {"signals"}
+    def work(step) -> int:
+        return _insert(conn, candidate, quantity, skip_reasons, stamp, step)
 
     return _transaction(conn, candidate, failed_writes, work)
 
-def _insert(conn, candidate: Candidate, quantity: int, skip_reasons: tuple, stamp: SignalStamp) -> int:
-    """Insert the signal row; the caller commits"""
+def _insert(conn, candidate: Candidate, quantity: int, skip_reasons: tuple, stamp: SignalStamp, step) -> int:
+    """Insert the signal row and its features and return the signal_id; the caller commits"""
     signal = candidate.signal
-    return insert_signal(
+    signal_id = insert_signal(
         conn, side=signal.side, time_frame=signal.time_frame, holding_type=signal.holding_type, ticker=signal.ticker,
         strategy_id=candidate.strategy_id, quantity=quantity, stop_price=signal.stop_price,
         target_price=signal.target_price, reason=signal.reason, strategy_version=signal.strategy_version,
         generated_at=stamp.generated_at, source=stamp.source, git_commit=stamp.git_commit,
-        market_data_plan=stamp.market_data_plan, data_feed=stamp.data_feed, skip_reasons=skip_reasons)
+        market_data_plan=stamp.market_data_plan, data_feed=stamp.data_feed, skip_reasons=skip_reasons,
+        feature_version=candidate.features.version)
+    step.wrote()
+    step("signal_features")
+    if insert_signal_features(conn, signal_id, candidate.features.values):
+        step.wrote()
+    return signal_id
 
 class _Step:
-    """The save step running now, by its failed_writes name; calling it names the next step"""
+    """The save step running now, by its failed_writes name (calling it names the next one), and the steps that
+    wrote a row"""
 
     def __init__(self):
         self.name = "signals"
+        self.written = set()
 
     def __call__(self, name: str):
         self.name = name
 
-def _transaction(conn, candidate: Candidate, failed_writes: set, work) -> int | None:
-    """Run work(step) and commit, with save_signal's failure rules
+    def wrote(self):
+        """Record that the step running now wrote a row"""
+        self.written.add(self.name)
 
-    work names each write with step(name) before making it and returns (signal_id, names of the writes it made).
-    """
+def _transaction(conn, candidate: Candidate, failed_writes: set, work) -> int | None:
+    """Run work(step), which names each write it makes and returns the signal_id, and commit"""
     step, saved = _Step(), False
     try:
-        signal_id, written = work(step)
+        signal_id = work(step)
         step("signals")
         conn.commit()
         saved = True
@@ -129,5 +143,5 @@ def _transaction(conn, candidate: Candidate, failed_writes: set, work) -> int | 
     finally:
         if not saved:
             rollback_quietly(conn, "a signal save")
-    failed_writes.difference_update(written)
+    failed_writes.difference_update(step.written)
     return signal_id

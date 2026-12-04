@@ -1,10 +1,14 @@
 """
 test_engine_errors.py
-Unit tests for the error watch: one alert when a strategy starts failing on a ticker, one when it recovers
+Unit tests for the error watch and the data check watch: one alert when something starts failing on a ticker, one when
+it recovers
 """
 
 #Local Imports
-from engine.errors import ErrorWatch
+from engine.errors import DataCheckWatch, ErrorWatch
+
+CHECKED = {"AAPL", "MSFT"}
+"""The tickers whose data was checked"""
 
 def test_first_failures_give_one_message_naming_each_ticker_and_error():
     """Group a strategy's new failures into one message, tickers in order, each with its error"""
@@ -66,3 +70,77 @@ def test_new_failure_and_recovery_in_one_cycle_give_two_messages():
 
     assert messages == ["momentum failed on 1 ticker: MSFT (KeyError: 'close'). Its other tickers still run.",
                         "momentum recovered on 1 ticker: AAPL."]
+
+def test_broken_data_checks_give_one_message_naming_each_ticker():
+    """Group a time frame's newly failing data checks into one message, tickers in order"""
+    watch = DataCheckWatch()
+
+    messages = watch.update("15Min", CHECKED, {"MSFT": "TypeError: bad", "AAPL": "KeyError: 'close'"})
+
+    assert messages == ["15Min data checks failed on 2 tickers: AAPL (KeyError: 'close'), MSFT (TypeError: bad). Those "
+                        "tickers are skipped; the others still run."]
+
+def test_data_check_still_failing_sends_nothing():
+    """Alert a failing data check once, not every cycle"""
+    watch = DataCheckWatch()
+    watch.update("15Min", CHECKED, {"MSFT": "TypeError: bad"})
+
+    assert watch.update("15Min", CHECKED, {"MSFT": "TypeError: bad"}) == []
+
+def test_data_checks_recover_once_none_fails():
+    """Send one recovery when a time frame's last failing check works again"""
+    watch = DataCheckWatch()
+    watch.update("15Min", CHECKED, {"MSFT": "TypeError: bad"})
+
+    assert watch.update("15Min", CHECKED, {}) == ["15Min data checks work again."]
+
+def test_data_check_that_recovers_while_another_fails_sends_nothing():
+    """Close one ticker silently while another of its time frame still fails"""
+    watch = DataCheckWatch()
+    watch.update("15Min", CHECKED, {"AAPL": "TypeError: bad", "MSFT": "TypeError: bad"})
+
+    assert watch.update("15Min", CHECKED, {"MSFT": "TypeError: bad"}) == []
+
+def test_other_time_frames_data_checks_stay_failing():
+    """Keep 30Min's failure open when every 15Min check works"""
+    watch = DataCheckWatch()
+    watch.update("30Min", CHECKED, {"MSFT": "TypeError: bad"})
+
+    watch.update("15Min", CHECKED, {})
+
+    assert watch.update("30Min", CHECKED, {"MSFT": "TypeError: bad"}) == []
+
+def test_unused_time_frames_data_checks_are_closed():
+    """Forget the failures of a time frame no strategy uses any more, so they alert again if it returns"""
+    watch = DataCheckWatch()
+    watch.update("30Min", CHECKED, {"MSFT": "TypeError: bad"})
+
+    watch.keep_time_frames({"15Min"})
+
+    assert len(watch.update("30Min", CHECKED, {"MSFT": "TypeError: bad"})) == 1
+
+def test_data_check_no_longer_made_is_closed_silently():
+    """Send no recovery for a failing ticker that wasn't checked, and alert it again if it returns failing"""
+    watch = DataCheckWatch()
+    watch.update("15Min", CHECKED, {"MSFT": "TypeError: bad"})
+
+    left = watch.update("15Min", {"AAPL"}, {})
+    back = watch.update("15Min", CHECKED, {"MSFT": "TypeError: bad"})
+
+    assert (left, len(back)) == ([], 1)
+
+def test_data_checks_recover_when_the_other_failing_ticker_left():
+    """Send the recovery of a ticker that works again even when another failing one left the list"""
+    watch = DataCheckWatch()
+    watch.update("15Min", CHECKED, {"AAPL": "TypeError: bad", "MSFT": "TypeError: bad"})
+
+    assert watch.update("15Min", {"AAPL"}, {}) == ["15Min data checks work again."]
+
+def test_ticker_not_checked_on_one_time_frame_stays_failing_on_another():
+    """Keep MSFT's 30Min failure open when 15Min no longer checks MSFT"""
+    watch = DataCheckWatch()
+    watch.update("30Min", CHECKED, {"MSFT": "TypeError: bad"})
+
+    watch.update("15Min", {"AAPL"}, {})
+
+    assert watch.update("30Min", CHECKED, {"MSFT": "TypeError: bad"}) == []

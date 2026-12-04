@@ -15,6 +15,9 @@ from logger import db_log
 from storage.connections import to_db_time
 from storage.watchlist import get_or_create_ticker
 
+FEATURES_PER_INSERT = 500
+"""Three parameters a row, under SQL Server's 2100 a statement"""
+
 def _skip_reason_ids(conn, codes: tuple) -> list:
     """Return the skip_reason_id of each code, in the same order"""
     if not codes:
@@ -31,7 +34,8 @@ def _skip_reason_ids(conn, codes: tuple) -> list:
 def insert_signal(conn, *, side: str, time_frame: str, holding_type: str, ticker: str, strategy_id: int,
                   quantity: int, stop_price: float | None, target_price: float | None, reason: str,
                   strategy_version: str, generated_at: datetime, source: str, git_commit: str,
-                  market_data_plan: str, data_feed: str, skip_reasons: tuple) -> int:
+                  market_data_plan: str, data_feed: str, skip_reasons: tuple,
+                  feature_version: str | None = None) -> int:
     """Save one signal; it's taken when it has no skip reasons
 
     The ticker is found or created (first_seen = the New York date of generated_at). The model and label columns
@@ -55,6 +59,7 @@ def insert_signal(conn, *, side: str, time_frame: str, holding_type: str, ticker
         market_data_plan (str): MARKET_DATA_PLAN
         data_feed (str): The candle feed, e.g. "sip"
         skip_reasons (tuple): Skip codes, most important first; empty when taken
+        feature_version (str | None): The feature builder's FEATURE_VERSION; None when it never ran
 
     Returns:
         The new signal_id as an int
@@ -74,12 +79,12 @@ def insert_signal(conn, *, side: str, time_frame: str, holding_type: str, ticker
     cursor.execute(
         "INSERT INTO signals (side, time_frame, holding_type, quantity, stop_price, target_price, reason, "
         "generated_at, taken, [source], strategy_version, git_commit, market_data_plan, data_feed, strategy_id, "
-        "ticker_id, primary_skip_reason_id) "
+        "ticker_id, primary_skip_reason_id, feature_version) "
         "OUTPUT INSERTED.signal_id "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (side, time_frame, holding_type, quantity, stop_price, target_price, reason, to_db_time(generated_at),
          not skip_ids, source, strategy_version, git_commit, market_data_plan, data_feed, strategy_id,
-         ticker_id, skip_ids[0] if skip_ids else None),
+         ticker_id, skip_ids[0] if skip_ids else None, feature_version),
     )
     signal_id = cursor.fetchone()[0]
     for skip_reason_id in skip_ids:
@@ -87,3 +92,23 @@ def insert_signal(conn, *, side: str, time_frame: str, holding_type: str, ticker
                        (signal_id, skip_reason_id))
     db_log.debug(f"signals saved: {side} {ticker} as signal_id {signal_id}")
     return signal_id
+
+def insert_signal_features(conn, signal_id: int, features: dict) -> int:
+    """Save one signal_features row per feature, in one statement since the order waits for it; doesn't commit
+
+    Parameters:
+        conn (Connection): An open database connection
+        signal_id (int): The signal they were built for
+        features (dict): {name: finite float}, already checked by the feature builder
+
+    Returns:
+        How many rows were saved
+    """
+    cursor = conn.cursor()
+    rows = list(features.items())
+    for start in range(0, len(rows), FEATURES_PER_INSERT):
+        batch = rows[start:start + FEATURES_PER_INSERT]
+        marks = ", ".join(["(?, ?, ?)"] * len(batch))
+        values = [item for name, value in batch for item in (signal_id, name, value)]
+        cursor.execute(f"INSERT INTO signal_features (signal_id, [name], [value]) VALUES {marks}", values)
+    return len(rows)

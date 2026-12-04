@@ -14,15 +14,17 @@ import pyodbc
 import requests
 
 #Local Imports
+import ml
 from config.constants import DATA_HEALTH_SAVE, DATA_HEALTH_THRESHOLDS, MARKET_DATA_PLAN
-from data import check_candles, data_now, get_candles, should_save
+from data import check_candles, data_now, get_candles, lookback_only, should_save
 from engine.candidates import Candidate
-from engine.errors import ErrorWatch
+from engine.errors import DataCheckWatch, ErrorWatch
 from engine.keys import TimeFrameKey
 from errors import UNREADABLE_ERRORS
 from logger import ChangeLog, db_log, signals_log
 from storage.connections import is_connection_error, rollback_quietly
 from storage.health import insert_data_health
+from strategies import Signal
 
 FETCH_ERRORS = (APIError, requests.exceptions.RequestException, *UNREADABLE_ERRORS)
 """What a candle fetch can raise: Alpaca refusing or unreachable, or an answer (or calendar) it can't use"""
@@ -30,9 +32,10 @@ FETCH_ERRORS = (APIError, requests.exceptions.RequestException, *UNREADABLE_ERRO
 @dataclass
 class StrategyRun:
     """What one cycle's strategy run produced, for the rest of the cycle and its report; alerts holds every alert
-    it sent (each is sent through send as it's raised, so a step that ends early can't lose one)"""
+    it sent (each is sent through send as it's raised, so a step that ends early can't lose one); fetched is
+    {strategy: its tickers} for each strategy that ran"""
     candidates: list = field(default_factory=list)
-    fetched: set = field(default_factory=set)
+    fetched: dict = field(default_factory=dict)
     alerts: list = field(default_factory=list)
     tickers_checked: int = 0
     tickers_bad: int = 0
@@ -49,32 +52,8 @@ def _tickers(strategy_id: int, watchlist: list, positions: dict) -> set:
     """Return a strategy's tickers: the watchlist plus every ticker it holds, so it can always sell (D2)"""
     return set(watchlist) | {ticker for (owner, ticker), shares in positions.items() if owner == strategy_id}
 
-def _alert_broken_checks(watch: ChangeLog, time_frame: str, broken: dict, result: StrategyRun):
-    """Alert once for the tickers whose data check started failing this cycle (one message naming them), and once
-    when none fails any more; a ticker that works again while others still fail is closed silently"""
-    def check_key(ticker):
-        return TimeFrameKey("data_check", time_frame, ticker)
-
-    failing = {key.ticker for key in watch.failing
-               if isinstance(key, TimeFrameKey) and key.kind == "data_check" and key.time_frame == time_frame}
-    new = {ticker: problem for ticker, problem in broken.items() if ticker not in failing}
-    for ticker, problem in sorted(new.items()):
-        watch.failed(check_key(ticker), f"{time_frame} data check of {ticker} failed: {problem}")
-    if new:
-        listed = ", ".join(f"{ticker} ({problem})" for ticker, problem in sorted(new.items()))
-        count = f"{len(new)} ticker{'' if len(new) == 1 else 's'}"
-        result.alert(f"{time_frame} data checks failed on {count}: {listed}. Those tickers are skipped; the "
-                             "others still run.")
-    for ticker in failing - set(broken):
-        if broken:
-            watch.forget(check_key(ticker))
-        else:
-            watch.recovered(check_key(ticker), f"{time_frame} data check of {ticker} works again")
-    if failing and not broken:
-        result.alert(f"{time_frame} data checks work again.")
-
 def _check_data(conn, candles: dict, time_frame: str, now: datetime, calendar: dict, profile: dict,
-                result: StrategyRun, watch: ChangeLog, market_data_plan: str) -> set:
+                result: StrategyRun, watch: ChangeLog, check_watch: DataCheckWatch, market_data_plan: str) -> set:
     """Grade each ticker's candles, save the rows DATA_HEALTH_SAVE asks for in one commit, count them in result,
     and return the tickers with no candles (or whose check raised: they're counted bad and as an error)
 
@@ -101,7 +80,8 @@ def _check_data(conn, candles: dict, time_frame: str, now: datetime, calendar: d
             empty.add(ticker)
         if should_save(row["status"], DATA_HEALTH_SAVE):
             rows.append((ticker, row))
-    _alert_broken_checks(watch, time_frame, broken, result)
+    for message in check_watch.update(time_frame, set(candles), broken):
+        result.alert(message)
     if not rows:
         return empty
 
@@ -134,8 +114,8 @@ def _check_data(conn, candles: dict, time_frame: str, now: datetime, calendar: d
 
 def run_strategies(conn, data_client, due: list, *, watchlist: list, positions: dict, now: datetime,
                    calendar: dict, profile: dict, error_watch: ErrorWatch, fetch_watch: ChangeLog,
-                   alert=None, market_data_plan: str = MARKET_DATA_PLAN) -> StrategyRun:
-    """Run each due strategy on its tickers and return its signals as Candidates
+                   check_watch: DataCheckWatch, alert=None, market_data_plan: str = MARKET_DATA_PLAN) -> StrategyRun:
+    """Run each due strategy on its tickers and return its signals as Candidates, each with its features
 
     Parameters:
         conn (Connection): An open database connection; data_health rows are committed here
@@ -148,6 +128,7 @@ def run_strategies(conn, data_client, due: list, *, watchlist: list, positions: 
         profile (dict): The market data profile
         error_watch (ErrorWatch): Which strategy is failing on which ticker
         fetch_watch (ChangeLog): Which time frames' candle fetch is failing
+        check_watch (DataCheckWatch): Which tickers' data checks are failing
         alert (callable | None): Sends an alert as soon as it's raised; None only keeps it in the run's alerts
         market_data_plan (str): The plan's name, saved on each data_health row
 
@@ -165,8 +146,8 @@ def run_strategies(conn, data_client, due: list, *, watchlist: list, positions: 
         try:
             ran = _run_time_frame(conn, data_client, time_frame, group, names, watchlist=watchlist,
                                   positions=positions, now=now, calendar=calendar, profile=profile,
-                                  error_watch=error_watch, fetch_watch=fetch_watch, result=result,
-                                  market_data_plan=market_data_plan)
+                                  error_watch=error_watch, fetch_watch=fetch_watch, check_watch=check_watch,
+                                  result=result, market_data_plan=market_data_plan)
         except pyodbc.Error as error:
             if is_connection_error(error):
                 raise
@@ -187,14 +168,16 @@ def run_strategies(conn, data_client, due: list, *, watchlist: list, positions: 
 
 def _run_time_frame(conn, data_client, time_frame: str, group: list, names: str, *, watchlist: list,
                     positions: dict, now: datetime, calendar: dict, profile: dict, error_watch: ErrorWatch,
-                    fetch_watch: ChangeLog, result: StrategyRun, market_data_plan: str) -> bool:
+                    fetch_watch: ChangeLog, check_watch: DataCheckWatch, result: StrategyRun,
+                    market_data_plan: str) -> bool:
     """Fetch one time frame's candles, check them, and run its due strategies on them; adds to result and returns
     whether the strategies ran (False when the fetch failed)"""
     tickers_of = {strategy_id: _tickers(strategy_id, watchlist, positions) for _, strategy_id in group}
     tickers = sorted(set().union(*tickers_of.values()))
     lookback = max(strategy.LOOKBACK_WINDOW for strategy, _ in group)
     try:
-        candles = get_candles(data_client, tickers, time_frame, lookback, profile, now, calendar)
+        candles = get_candles(data_client, tickers, time_frame, lookback, profile, now, calendar,
+                              preferred=max(ml.feature_candles(strategy.ASSET_CLASS) for strategy, _ in group))
     except FETCH_ERRORS as error:
         result.errors += 1
         message = (f"Couldn't fetch {time_frame} candles for {names}: {type(error).__name__}: {error}. Those "
@@ -205,15 +188,19 @@ def _run_time_frame(conn, data_client, time_frame: str, group: list, names: str,
     fetch_watch.recovered(TimeFrameKey("fetch", time_frame),
                           f"{time_frame} candles are back; {names} {'runs' if len(group) == 1 else 'run'} again.",
                           result.alert)
-    empty = _check_data(conn, candles, time_frame, now, calendar, profile, result, fetch_watch, market_data_plan)
+    read = lookback_only(candles, time_frame, lookback, profile, now, calendar)
+    empty = _check_data(conn, read, time_frame, now, calendar, profile, result, fetch_watch, check_watch,
+                        market_data_plan)
     for strategy, strategy_id in group:
-        result.fetched.add(strategy.NAME)
+        result.fetched[strategy.NAME] = tickers_of[strategy_id]
         failed, clean = {}, set()
         for ticker in sorted(tickers_of[strategy_id] - empty):
             held = positions.get((strategy_id, ticker), 0)
             try:
-                own = candles[ticker].tail(strategy.LOOKBACK_WINDOW).reset_index(drop=True).copy()
+                own = read[ticker].tail(strategy.LOOKBACK_WINDOW).reset_index(drop=True).copy()
                 signal = strategy.generate_signal(ticker, own, held)
+                if signal is not None and not isinstance(signal, Signal):
+                    raise TypeError(f"generate_signal returned a {type(signal).__name__}. Expected a Signal or None")
             except Exception as error:
                 failed[ticker] = f"{type(error).__name__}: {error}"
                 signals_log.exception(f"{strategy.NAME} failed on {ticker}; its other tickers still run")
@@ -221,7 +208,10 @@ def _run_time_frame(conn, data_client, time_frame: str, group: list, names: str,
             clean.add(ticker)
             if signal is None or (signal.side == "sell" and held == 0):
                 continue
-            result.candidates.append(Candidate(strategy.NAME, strategy_id, signal))
+            features = ml.build_features(ml.FeatureInputs(signal=signal, candles=candles[ticker], now=now,
+                                                          calendar=calendar, asset_class=strategy.ASSET_CLASS))
+            result.errors += len(features.problems)
+            result.candidates.append(Candidate(strategy.NAME, strategy_id, signal, features))
         result.errors += len(failed)
         for message in error_watch.update(strategy.NAME, tickers_of[strategy_id], failed, clean):
             result.alert(message)

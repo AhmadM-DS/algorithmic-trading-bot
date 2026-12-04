@@ -13,9 +13,10 @@ import math
 from config.constants import MARKET_TIME_ZONE
 from data import trading_days_needed
 from errors import UNREADABLE_ERRORS
+from ml import feature_candles
 
 NEW_YORK = ZoneInfo(MARKET_TIME_ZONE)
-CALENDAR_DAYS_PER_TRADING_DAY = 7 / 5
+CALENDAR_DAYS_PER_TRADING_DAY = 365 / 250
 
 def utc_now() -> datetime:
     """Return the real time now in UTC"""
@@ -53,14 +54,14 @@ def daily_due(now: datetime, at: time, last_day: date | None) -> bool:
     return local.time() >= at and local.date() != last_day
 
 def calendar_range(today: date, strategies: list, margin_days: int, days_ahead: int, *, trading_days: int = 0) -> tuple:
-    """Return the dates to fetch the trading calendar for, back far enough for every strategy's lookback and for
-    trading_days
+    """Return the dates to fetch the trading calendar for, back far enough for every strategy's lookback, the
+    features' candles and trading_days
 
     A strategy whose time frame is unknown is left out here; load_strategies skips it with its reason.
 
     Parameters:
         today (date): The New York date
-        strategies (list): Strategy instances (TIME_FRAME, LOOKBACK_WINDOW)
+        strategies (list): Strategy instances (TIME_FRAME, LOOKBACK_WINDOW, ASSET_CLASS)
         margin_days (int): CALENDAR_MARGIN_DAYS, extra calendar days for holidays
         days_ahead (int): CALENDAR_DAYS_AHEAD; the week's and month's candles need dates past today
         trading_days (int): Trading days other parts need back from today (the audit's catch-up)
@@ -71,7 +72,8 @@ def calendar_range(today: date, strategies: list, margin_days: int, days_ahead: 
     needed = [trading_days]
     for strategy in strategies:
         try:
-            needed.append(trading_days_needed(strategy.TIME_FRAME, strategy.LOOKBACK_WINDOW))
+            candles = max(strategy.LOOKBACK_WINDOW, feature_candles(strategy.ASSET_CLASS))
+            needed.append(trading_days_needed(strategy.TIME_FRAME, candles))
         except UNREADABLE_ERRORS:
             continue
     back = math.ceil(max(needed) * CALENDAR_DAYS_PER_TRADING_DAY) + margin_days
