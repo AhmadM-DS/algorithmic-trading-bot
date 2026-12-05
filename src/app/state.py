@@ -18,6 +18,7 @@ from labels import label_shadow_buys
 from logger import ChangeLog, health_log, signals_log
 from notifications import report_failed, retry_failed, send
 from storage.connections import get_connection
+from watchlist import Watchlist
 
 @dataclass(frozen=True)
 class Services:
@@ -58,7 +59,7 @@ class BotState:
     runnable: dict | None = None
     calendar: dict | None = None
     calendar_day: date | None = None
-    watchlist: list | None = None
+    watchlist: Watchlist | None = None
     watchlist_day: date | None = None
     open_day: date | None = None
     done: dict = field(default_factory=dict)

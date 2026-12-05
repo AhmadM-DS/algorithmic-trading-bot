@@ -86,3 +86,12 @@ def test_change_is_sent_to_the_sink_once_when_it_starts_and_once_when_it_ends():
         changes.recovered("disk", "disk back", notify=sent.append)
 
     assert sent == ["disk failed", "disk back"]
+
+def test_update_sends_the_broken_message_then_the_back_one_on_change():
+    """Send "broken" when a key starts failing, nothing while it stays the same, and "back" once when it works"""
+    changes, sent = ChangeLog(LOG), []
+
+    for ok in (True, False, False, True, True):
+        changes.update("spy", ok, "spy missing", "spy back", sent.append)
+
+    assert sent == ["spy missing", "spy back"]

@@ -16,8 +16,9 @@ class SignalKey:
 
 @dataclass(frozen=True)
 class TimeFrameKey:
-    """One time frame's work failing: its candle fetch ("fetch"), its run ("run") or its data_health save
-    ("data_health") in the fetch watch, or one ticker's data check ("data_check") in the data check watch"""
+    """One time frame's work failing: its candle fetch ("fetch"), its run ("run"), its data_health save
+    ("data_health") or the market's candles missing from its fetch ("market") in the fetch watch, or one ticker's data
+    check ("data_check") in the data check watch"""
     kind: str
     time_frame: str
     ticker: str | None = None
@@ -34,3 +35,8 @@ class FeatureKey:
     name: str
     strategy: str
     ticker: str
+
+@dataclass(frozen=True)
+class SnapshotKey:
+    """One running strategy missing from the cycle's risk snapshot, in the snapshot watch"""
+    strategy: str

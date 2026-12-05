@@ -188,6 +188,19 @@ class ChangeLog:
             notify(message)
         return True
 
+    def update(self, key, ok: bool, broken: str, back: str, notify=None) -> bool:
+        """Record one check of key: failed with the broken message when not ok, recovered with the back message when
+        ok; return True when this call logged
+
+        Parameters:
+            key: What was checked
+            ok (bool): Whether it works now
+            broken (str): The message when it starts failing
+            back (str): The message when it works again
+            notify (callable | None): Sends the message on; it must never raise
+        """
+        return self.recovered(key, back, notify) if ok else self.failed(key, broken, notify)
+
     def clear(self):
         """Forget every failure, so each is logged again the next time"""
         self.failing.clear()

@@ -222,13 +222,24 @@ SELECT
     sr.code AS skip_reason,
     f.[entry_price],
     f.[gap],
+    f.[lag_seconds],
     f.[minutes_since_open],
+    f.[missing_candles_20],
+    f.[open_positions],
+    f.[popular],
     f.[relative_volume_20],
     f.[return_1],
     f.[return_20],
     f.[return_5],
     f.[reward_to_risk],
+    f.[screened],
+    f.[spy_day_return],
+    f.[spy_return_1],
+    f.[spy_return_20],
+    f.[spy_return_5],
     f.[stop_distance],
+    f.[strategy_open_positions],
+    f.[strategy_pnl_today],
     f.[target_distance],
     f.[time_of_day],
     f.[volatility_20],
@@ -246,13 +257,24 @@ LEFT JOIN
         signal_id,
         MAX(CASE WHEN [name] = 'entry_price' THEN [value] END) AS [entry_price],
         MAX(CASE WHEN [name] = 'gap' THEN [value] END) AS [gap],
+        MAX(CASE WHEN [name] = 'lag_seconds' THEN [value] END) AS [lag_seconds],
         MAX(CASE WHEN [name] = 'minutes_since_open' THEN [value] END) AS [minutes_since_open],
+        MAX(CASE WHEN [name] = 'missing_candles_20' THEN [value] END) AS [missing_candles_20],
+        MAX(CASE WHEN [name] = 'open_positions' THEN [value] END) AS [open_positions],
+        MAX(CASE WHEN [name] = 'popular' THEN [value] END) AS [popular],
         MAX(CASE WHEN [name] = 'relative_volume_20' THEN [value] END) AS [relative_volume_20],
         MAX(CASE WHEN [name] = 'return_1' THEN [value] END) AS [return_1],
         MAX(CASE WHEN [name] = 'return_20' THEN [value] END) AS [return_20],
         MAX(CASE WHEN [name] = 'return_5' THEN [value] END) AS [return_5],
         MAX(CASE WHEN [name] = 'reward_to_risk' THEN [value] END) AS [reward_to_risk],
+        MAX(CASE WHEN [name] = 'screened' THEN [value] END) AS [screened],
+        MAX(CASE WHEN [name] = 'spy_day_return' THEN [value] END) AS [spy_day_return],
+        MAX(CASE WHEN [name] = 'spy_return_1' THEN [value] END) AS [spy_return_1],
+        MAX(CASE WHEN [name] = 'spy_return_20' THEN [value] END) AS [spy_return_20],
+        MAX(CASE WHEN [name] = 'spy_return_5' THEN [value] END) AS [spy_return_5],
         MAX(CASE WHEN [name] = 'stop_distance' THEN [value] END) AS [stop_distance],
+        MAX(CASE WHEN [name] = 'strategy_open_positions' THEN [value] END) AS [strategy_open_positions],
+        MAX(CASE WHEN [name] = 'strategy_pnl_today' THEN [value] END) AS [strategy_pnl_today],
         MAX(CASE WHEN [name] = 'target_distance' THEN [value] END) AS [target_distance],
         MAX(CASE WHEN [name] = 'time_of_day' THEN [value] END) AS [time_of_day],
         MAX(CASE WHEN [name] = 'volatility_20' THEN [value] END) AS [volatility_20],
@@ -263,8 +285,9 @@ LEFT JOIN
 LEFT JOIN dbo.v_signal_labels l ON l.signal_id = s.signal_id;
 GO
 
--- ML-18: how often each feature of a version is missing. The names are listed here, so a feature that is never
--- saved still shows (rate 1.0). Sells have no stop / target features by design, so those rates include them.
+-- ML-18: how often each feature of a version is missing. The names are listed here, per version (a new version adds
+-- its whole list), so a feature that is never saved still shows (rate 1.0). Sells have no stop / target features by
+-- design, so those rates include them.
 CREATE OR ALTER VIEW dbo.v_feature_missing_rates
 AS
 WITH feature_names AS
@@ -283,7 +306,31 @@ WITH feature_names AS
         ('1.0.0', 'target_distance'),
         ('1.0.0', 'time_of_day'),
         ('1.0.0', 'volatility_20'),
-        ('1.0.0', 'weekday')
+        ('1.0.0', 'weekday'),
+        ('1.1.0', 'entry_price'),
+        ('1.1.0', 'gap'),
+        ('1.1.0', 'lag_seconds'),
+        ('1.1.0', 'minutes_since_open'),
+        ('1.1.0', 'missing_candles_20'),
+        ('1.1.0', 'open_positions'),
+        ('1.1.0', 'popular'),
+        ('1.1.0', 'relative_volume_20'),
+        ('1.1.0', 'return_1'),
+        ('1.1.0', 'return_20'),
+        ('1.1.0', 'return_5'),
+        ('1.1.0', 'reward_to_risk'),
+        ('1.1.0', 'screened'),
+        ('1.1.0', 'spy_day_return'),
+        ('1.1.0', 'spy_return_1'),
+        ('1.1.0', 'spy_return_20'),
+        ('1.1.0', 'spy_return_5'),
+        ('1.1.0', 'stop_distance'),
+        ('1.1.0', 'strategy_open_positions'),
+        ('1.1.0', 'strategy_pnl_today'),
+        ('1.1.0', 'target_distance'),
+        ('1.1.0', 'time_of_day'),
+        ('1.1.0', 'volatility_20'),
+        ('1.1.0', 'weekday')
     ) v (feature_version, [name])
 ),
 built AS

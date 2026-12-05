@@ -73,14 +73,14 @@ def test_build_watchlist_screener_first_and_saves_hits(bot_conn):
     add_ticker(bot_conn, "GME", 5)
     add_ticker(bot_conn, "AMC", 3)
     final = build_watchlist(bot_conn, ["KTTA", "GME"], date(2026, 11, 2), "biggest-gainers", 3, 3)
-    assert final == ["KTTA", "GME", "AMC"]
+    assert final.tickers == ("KTTA", "GME", "AMC")
     hits = bot_conn.execute("SELECT t.ticker, wh.selected FROM watchlist_history wh JOIN tickers t "
                             "ON t.ticker_id = wh.ticker_id WHERE wh.[date] = '2026-11-02' ORDER BY t.ticker").fetchall()
     assert [(h.ticker, h.selected) for h in hits] == [("GME", True), ("KTTA", True)]
 
 def test_build_watchlist_hit_over_cap_saved_as_not_selected(bot_conn):
     final = build_watchlist(bot_conn, ["A", "B", "C"], date(2026, 11, 2), "biggest-gainers", 3, 2)
-    assert final == ["A", "B"]
+    assert final.tickers == ("A", "B")
     selected = bot_conn.execute("SELECT t.ticker FROM watchlist_history wh JOIN tickers t ON t.ticker_id = wh.ticker_id "
                                 "WHERE wh.selected = 0").fetchall()
     assert [r.ticker for r in selected] == ["C"]
@@ -120,14 +120,15 @@ def test_restored_watchlist_matches_the_one_built_that_day(bot_conn):
 
     restored = restore_watchlist(bot_conn, today, 3, 3)
 
-    assert restored == built == ["KTTA", "AMC", "GME"]
+    assert restored == built
+    assert restored.tickers == ("KTTA", "AMC", "GME")
 
 def test_restored_watchlist_keeps_the_screener_order(bot_conn):
     """Keep today's hits in the order they were saved, not by name"""
     today = date(2026, 11, 2)
     build_watchlist(bot_conn, ["ZZZ", "AAA"], today, "biggest-gainers", 3, 5)
 
-    assert restore_watchlist(bot_conn, today, 3, 5) == ["ZZZ", "AAA"]
+    assert restore_watchlist(bot_conn, today, 3, 5).tickers == ("ZZZ", "AAA")
 
 def test_nothing_to_restore_when_nothing_was_saved_today(bot_conn):
     """Return None when today has no saved hits, so the caller screens again"""
@@ -140,4 +141,30 @@ def test_restored_watchlist_leaves_out_a_hit_that_was_not_selected(bot_conn):
     today = date(2026, 11, 2)
     build_watchlist(bot_conn, ["A", "B", "C"], today, "biggest-gainers", 3, 2)
 
-    assert restore_watchlist(bot_conn, today, 3, 2) == ["A", "B"]
+    assert restore_watchlist(bot_conn, today, 3, 2).tickers == ("A", "B")
+
+def test_built_watchlist_names_the_screener_hits_on_it(bot_conn):
+    """Name the hits that made the list as screened: not the popular fill, nor a hit over the cap"""
+    add_ticker(bot_conn, "GME", 5)
+
+    final = build_watchlist(bot_conn, ["A", "B", "C"], date(2026, 11, 2), "biggest-gainers", 3, 2)
+    with_fill = build_watchlist(bot_conn, ["D"], date(2026, 11, 3), "biggest-gainers", 3, 2)
+
+    assert (final.screened, with_fill.tickers, with_fill.screened) == ({"A", "B"}, ("D", "GME"), {"D"})
+
+def test_hit_alpaca_cannot_trade_is_not_screened(bot_conn):
+    """Leave a hit kept off the list (Alpaca can't trade it) out of the screened tickers"""
+    final = build_watchlist(bot_conn, ["ZZZQ", "KTTA"], date(2026, 11, 9), "biggest-gainers", 3, 20,
+                            tradable={"KTTA"})
+
+    assert final.screened == {"KTTA"}
+
+def test_restored_watchlist_names_the_same_screener_hits(bot_conn):
+    """Give back after a restart the hits the open screened, and not the popular fill"""
+    add_ticker(bot_conn, "GME", 5)
+    today = date(2026, 11, 2)
+    build_watchlist(bot_conn, ["A", "B", "C"], today, "biggest-gainers", 3, 3)
+
+    restored = restore_watchlist(bot_conn, today, 3, 4)
+
+    assert (restored.tickers, restored.screened) == (("A", "B", "C", "GME"), {"A", "B", "C"})

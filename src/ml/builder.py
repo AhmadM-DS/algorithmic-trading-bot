@@ -16,7 +16,8 @@ import pandas as pd
 
 #Local Imports
 from ml import features
-from ml.inputs import FeatureInputs
+from ml.inputs import MarketInputs
+from strategies import Signal
 
 NAME_LENGTH = 50
 """The size of signal_features.name"""
@@ -52,36 +53,42 @@ class FeatureSet:
         """Return whether every feature there is was tried, so one that isn't here no longer exists"""
         return self.version is not None and not {NO_FEATURE_LIST, NOT_A_DICT} & set(self.problems)
 
-def build_features(inputs: FeatureInputs) -> FeatureSet:
-    """Calculate every feature of the signal's asset class, then add the strategy's own features
+def build_features(signal: Signal, inputs: MarketInputs) -> FeatureSet:
+    """Calculate every feature of the asset class, then add the strategy's own features
 
     Never raises: a feature's error is its own outcome and the rest still run; a bug in the builder itself gives a
     FeatureSet with no values and no version.
 
     Parameters:
-        inputs (FeatureInputs): The signal and what was known when it fired
+        signal (Signal): The signal the features describe
+        inputs (MarketInputs): What was known when it fired
 
     Returns:
         The FeatureSet
     """
     try:
-        outcomes = {BUILDER: None, **_shared(inputs), **_strategy_own(inputs.signal.features)}
+        outcomes = {BUILDER: None, **_shared(signal, inputs), **_strategy_own(signal.features)}
     except Exception as error:
         return FeatureSet({BUILDER: error})
     return FeatureSet(outcomes, features.FEATURE_VERSION)
 
-def _shared(inputs: FeatureInputs) -> dict:
+def _shared(signal: Signal, inputs: MarketInputs) -> dict:
     """Return the outcome of every feature of the asset class"""
     if inputs.asset_class not in features.FEATURES:
         return {NO_FEATURE_LIST: ValueError(f"No features for asset class {inputs.asset_class!r}. Expected one of "
                                             f"{list(features.FEATURES)}")}
-    return {name: _attempt(_calculate, feature, inputs)
+    return {name: _attempt(_calculate, feature, signal, inputs)
             for name, feature in features.FEATURES[inputs.asset_class].items()}
 
-def _calculate(feature: features.Feature, inputs: FeatureInputs) -> float | None:
+def _calculate(feature: features.Feature, signal: Signal, inputs: MarketInputs) -> float | None:
     """Return one feature's value, from its own copy of only the newest candles it reads"""
-    own = inputs.candles.tail(feature.candles).reset_index(drop=True).copy()
-    return _clean(feature.function(replace(inputs, candles=own)))
+    own = replace(inputs, candles=_newest(inputs.candles, feature.candles),
+                  market_candles=_newest(inputs.market_candles, feature.candles))
+    return _clean(feature.function(signal, own) if feature.reads_signal else feature.function(own))
+
+def _newest(candles: pd.DataFrame | None, count: int) -> pd.DataFrame | None:
+    """Return a copy of only the newest count candles; None for None"""
+    return None if candles is None else candles.tail(count).reset_index(drop=True).copy()
 
 def _strategy_own(strategy_features) -> dict:
     """Return the outcome of each feature the strategy sent, under STRATEGY_PREFIX, and of its bad names together"""
