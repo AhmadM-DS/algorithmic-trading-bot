@@ -20,12 +20,12 @@ from engine.due import is_due
 from engine.entry import EntryWatch
 from engine.errors import DataCheckWatch, ErrorWatch
 from engine.features import FeatureWatch
-from engine.keys import SignalKey, TimeFrameKey
+from engine.keys import SignalKey, SnapshotKey, TimeFrameKey
 from engine.ordering import BUY_ORDERS
 from engine.orders import make_act, sell_without_snapshot
 from engine.review import ReviewRun, review_candidates, sells_in_order
 from engine.saving import ORDER_WRITE, SignalStamp
-from engine.strategies import StrategyRun, run_strategies
+from engine.strategies import StrategyRun, report_gaps, run_strategies
 from execution import settle_stuck_orders
 from exits import ExitWatch, ShareBook, run_exits
 from logger import ChangeLog, api_log, db_log, health_log, trades_log
@@ -36,6 +36,7 @@ from risk import RiskContext, RiskStateUnavailable, build_context, record_risk_e
 from storage.connections import get_connection, is_connection_error, rollback_quietly
 from storage.risk import get_open_positions
 from storage.strategies import get_active_strategies
+from watchlist import Watchlist
 
 @dataclass(frozen=True)
 class CycleInputs:
@@ -44,7 +45,7 @@ class CycleInputs:
     data_client: object
     broker: object
     calendar: dict
-    watchlist: list
+    watchlist: Watchlist
     runnable: dict
     now: datetime
     git_commit: str
@@ -160,6 +161,9 @@ def _forget_retired(state: CycleState, active: dict):
         if isinstance(key, TimeFrameKey) and key.time_frame not in time_frames:
             state.fetch_watch.forget(key)
     state.check_watch.keep_time_frames(time_frames)
+    for key in list(state.snapshot_watch.failing):
+        if isinstance(key, SnapshotKey) and key.strategy not in active:
+            state.snapshot_watch.forget(key)
     state.feature_watch.forget_others(set(active))
 
 @dataclass
@@ -293,7 +297,8 @@ class _Cycle:
             positions[key] = positions.get(key, 0) + row["shares_held"]
         inputs = self.inputs
         return run_strategies(self.conn, inputs.data_client, self.plan.due, watchlist=inputs.watchlist,
-                              positions=positions, now=inputs.now, calendar=inputs.calendar, profile=inputs.profile,
+                              positions=positions, context=self.context, now=inputs.now,
+                              calendar=inputs.calendar, profile=inputs.profile,
                               error_watch=self.state.error_watch, fetch_watch=self.state.fetch_watch,
                               check_watch=self.state.check_watch, alert=self.alert,
                               market_data_plan=self.inputs.market_data_plan)
@@ -304,9 +309,11 @@ class _Cycle:
             self.alert(message)
 
     def _report_features(self, run: StrategyRun):
-        """Alert the features that started or stopped failing, last so a slow alert never delays a sell"""
+        """Alert the features (and the market candles they need) that started or stopped failing, last so a slow
+        alert never delays a sell"""
         for message in self.state.feature_watch.update(run.candidates, run.fetched):
             self.alert(message)
+        report_gaps(run, self.state.fetch_watch, self.state.snapshot_watch, self.alert)
 
     def _signals(self, run: StrategyRun) -> bool:
         """Handle this cycle's signals: reviewed against the snapshot, or through D10's path without one; returns

@@ -19,6 +19,7 @@ from engine_samples import (CALENDAR, LIVE_PROFILE, Buyer, Faulty, FakeDataClien
 from fill_samples import CommitCounter, FailingConnection
 from logger import ChangeLog, api_log
 from risk_samples import add_strategy
+from watchlist import Watchlist
 
 NOW = ny("2026-11-25 10:20").to_pydatetime()
 """Mid-session: the 9:30, 9:45 and 10:00 candles are closed, 10:15 is still forming"""
@@ -27,7 +28,8 @@ def run(conn, client, due, watchlist=("AAPL",), positions=None, error_watch=None
         check_watch=None):
     """Run the step at NOW with fresh watches unless given; commits are counted, never made"""
     counter = conn if isinstance(conn, CommitCounter) else CommitCounter(conn)
-    return run_strategies(counter, client, due, watchlist=list(watchlist), positions=positions or {}, now=NOW,
+    return run_strategies(counter, client, due, watchlist=Watchlist(tuple(watchlist)),
+                          positions=positions or {}, context=None, now=NOW,
                           calendar=CALENDAR, profile=LIVE_PROFILE, error_watch=error_watch or ErrorWatch(),
                           fetch_watch=fetch_watch or ChangeLog(api_log),
                           check_watch=check_watch or DataCheckWatch(), alert=alert)

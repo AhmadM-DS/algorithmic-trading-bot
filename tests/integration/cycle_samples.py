@@ -19,6 +19,7 @@ from exit_samples import bracket_position
 from fill_samples import FailingConnection
 from ml import PassAll
 from risk_samples import FakeBroker, add_strategy
+from watchlist import Watchlist
 
 NOW = ny("2026-11-25 10:15:30").to_pydatetime()
 """30 seconds after the 10:00-10:15 candle closed, so a 15Min strategy is due even with no memory"""
@@ -63,10 +64,11 @@ class Notes:
 
 def inputs(conn, runnable, *, now=NOW, broker=None, notes=None, retries=None, connect=None, data_client=None,
            watchlist=("AAPL",), profile=LIVE_PROFILE, buy_order="strategy_priority",
-           strategy_priority=(), market_data_plan="live", entry_model=None) -> CycleInputs:
+           strategy_priority=(), market_data_plan="live", entry_model=None, screened=()) -> CycleInputs:
     """One tick's inputs at NOW with AAPL on the watchlist (and pass_all in the entry slot unless entry_model is given)"""
     return CycleInputs(trading_client=object(), data_client=data_client or FakeDataClient("AAPL"),
-                       broker=broker or FakeBroker(), calendar=CALENDAR, watchlist=list(watchlist),
+                       broker=broker or FakeBroker(), calendar=CALENDAR,
+                       watchlist=Watchlist(tuple(watchlist), frozenset(screened)),
                        runnable=runnable, now=now, git_commit="a" * 40,
                        profile=profile, trading_mode="PAPER", notify=(notes or Notes()).send,
                        connect=connect or (lambda: conn),

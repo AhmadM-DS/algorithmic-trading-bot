@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 
 #Local Imports
-from ml import FEATURE_NAMES, FeatureInputs, build_features, feature_candles
+from ml import FEATURE_NAMES, BotInputs, MarketInputs, build_features, feature_candles
 from strategies import Signal
 
 CANDLES_READ = feature_candles("stock")
@@ -50,11 +50,16 @@ def two_days(previous_closes, today_opens, previous_day="2026-11-30") -> pd.Data
                                             f"{(30 + 15 * (len(today_opens) - 1)) % 60:02d}")
     return pd.concat([before, today], ignore_index=True)
 
-def values(signal=BUY, frame=None, now=NOW, calendar=CALENDAR) -> dict:
+LIVE = BotInputs(open_positions=3, strategy_mode="live", strategy_open_positions=1,
+                 strategy_daily_pnl={"day": -50.0}, strategy_budget=1000.0)
+"""A live strategy holding 1 of the bot's 3 positions, down 50 on a 1000 budget today"""
+
+def values(signal=BUY, frame=None, now=NOW, calendar=CALENDAR, spy=None, bot=None, source="popular") -> dict:
     """Build the features and return the saved values, checking that nothing was a problem"""
     frame = candles([10.0, 10.1]) if frame is None else frame
-    built = build_features(FeatureInputs(signal=signal, candles=frame, now=now, calendar=calendar,
-                                         asset_class="stock"))
+    built = build_features(signal, MarketInputs(ticker="AAPL", time_frame="15Min", holding_type=signal.holding_type,
+                                                candles=frame, market_candles=spy, bot=bot, watchlist_source=source,
+                                                now=now, calendar=calendar, asset_class="stock"))
     assert built.problems == {}
     return built.values
 
@@ -213,10 +218,128 @@ def test_every_feature_has_a_value_on_exactly_its_declared_candles():
     """Show each declared candle count is enough: a full set comes out of exactly CANDLES_READ candles"""
     frame = two_days([10.0] * (CANDLES_READ - 2), [10.5, 11.0])
 
-    assert (len(frame), set(values(frame=frame))) == (CANDLES_READ, set(FEATURE_NAMES))
+    assert (len(frame), set(values(frame=frame, spy=frame, bot=LIVE))) == (CANDLES_READ, set(FEATURE_NAMES))
 
 def test_longer_history_gives_the_same_features():
     """Get the same features whichever strategy's longer lookback was fetched (no training-serving skew)"""
     frame = two_days([10.0 + i / 10 for i in range(60)], [17.0, 16.5])
 
-    assert values(frame=frame) == values(frame=frame.tail(CANDLES_READ).reset_index(drop=True))
+    tail = frame.tail(CANDLES_READ).reset_index(drop=True)
+
+    assert values(frame=frame, spy=frame, bot=LIVE) == values(frame=tail, spy=tail, bot=LIVE)
+
+def full_session(day: str = "2026-11-30") -> pd.DataFrame:
+    """One whole 15Min session (26 candles, 9:30 to 15:45 New York), closes rising by 0.1"""
+    return candles([10.0 + i / 10 for i in range(26)], last_start=f"{day} 20:45")
+
+def test_lag_seconds_is_the_time_since_the_newest_candle_ended():
+    """Save 1200: the 14:45 candle ended at 15:00 UTC and it's 15:20"""
+    assert values(now=NOW + timedelta(minutes=20))["lag_seconds"] == 1200.0
+
+def test_missing_candles_counts_only_the_gaps_inside_the_newest_21_candles():
+    """Save 2 for the 11:15 and 12:30 candles missing among the newest 21; the 9:45 one is older and not counted"""
+    frame = full_session().drop(index=[1, 7, 12]).reset_index(drop=True)
+
+    saved = values(frame=frame, now=datetime(2026, 11, 30, 21, 0, tzinfo=timezone.utc))
+
+    assert saved["missing_candles_20"] == 2.0
+
+def test_missing_candles_is_left_out_with_fewer_than_21_candles():
+    """Leave it out when the newest 21 candles aren't there, so its span is always the same"""
+    assert "missing_candles_20" not in values(frame=full_session().tail(20).reset_index(drop=True),
+                                              now=datetime(2026, 11, 30, 21, 0, tzinfo=timezone.utc))
+
+def test_spy_returns_compare_spys_last_close_with_earlier_ones():
+    """Save SPY's 121/110 - 1 = 0.1 over 1 candle and 121/100 - 1 = 0.21 over 5, beside the ticker's own"""
+    spy = candles([80.0] * 15 + [100.0, 90.0, 95.0, 105.0, 110.0, 121.0])
+
+    saved = values(spy=spy)
+
+    assert [saved["spy_return_1"], saved["spy_return_5"]] == pytest.approx([0.1, 0.21])
+    assert saved["return_1"] == pytest.approx(0.01)
+
+@pytest.mark.parametrize("spy", [None, candles([10.0]).head(0)])
+def test_spy_features_are_left_out_without_spy_candles(spy):
+    """Leave every SPY feature out when the fetch brought no SPY candles"""
+    assert not {name for name in values(spy=spy) if name.startswith("spy_")}
+
+def test_spy_features_are_left_out_when_spy_is_older_than_the_ticker():
+    """Leave them out when SPY's newest candle is older than the ticker's, so a stale SPY never passes as now"""
+    assert not {name for name in values(spy=candles([10.0, 10.1], last_start="2026-12-01 14:30"))
+                if name.startswith("spy_")}
+
+def test_spy_newer_than_a_thin_ticker_is_used():
+    """Use SPY when the ticker missed its newest candle: SPY is still what was known"""
+    saved = values(frame=candles([10.0, 10.1], last_start="2026-12-01 14:30"), spy=candles([10.0, 11.0]))
+
+    assert saved["spy_return_1"] == pytest.approx(0.1)
+
+def test_spy_day_return_compares_the_last_close_with_todays_first_open():
+    """Save 11.0 / 10.0 - 1 = 0.1 from today's first open, not the previous session's"""
+    spy = two_days([9.0, 9.5], [10.0, 10.5, 11.0])
+
+    assert values(frame=spy, spy=spy, now=NOW + timedelta(minutes=15))["spy_day_return"] == pytest.approx(0.1)
+
+def test_spy_day_return_is_left_out_before_todays_first_candle_closes():
+    """Leave it out while SPY's newest candle is still the previous session's"""
+    spy = candles([10.0, 10.1], last_start="2026-11-30 20:45")
+
+    assert "spy_day_return" not in values(frame=spy, spy=spy)
+
+def test_bot_features_come_from_a_live_strategys_numbers():
+    """Save 3 open positions, 1 of them this strategy's, and -50 / 1000 = -0.05 of its budget lost today"""
+    saved = values(bot=LIVE)
+
+    assert [saved["open_positions"], saved["strategy_open_positions"], saved["strategy_pnl_today"]] == (
+        pytest.approx([3.0, 1.0, -0.05]))
+
+@pytest.mark.parametrize("bot", [replace(LIVE, strategy_mode="shadow"), replace(LIVE, strategy_mode="off"),
+                                 replace(LIVE, strategy_budget=0.0)])
+def test_strategy_features_are_left_out_unless_it_trades_live_with_a_budget(bot):
+    """Leave out a shadow, off or unbudgeted strategy's own numbers (a 0 would read as flat), and keep the bot's"""
+    saved = values(bot=bot)
+
+    assert saved["open_positions"] == 3.0
+    assert {"strategy_open_positions", "strategy_pnl_today"}.isdisjoint(saved)
+
+def test_bot_features_are_left_out_without_a_risk_snapshot():
+    """Leave out every bot feature when the cycle had no risk snapshot"""
+    assert {"open_positions", "strategy_open_positions", "strategy_pnl_today"}.isdisjoint(values(bot=None))
+
+@pytest.mark.parametrize("source, flags", [("screened", (1.0, 0.0)), ("popular", (0.0, 1.0)), ("held", (0.0, 0.0))])
+def test_watchlist_features_say_how_the_ticker_got_on_the_list(source, flags):
+    """Save screener hits, the popular fill, and tickers there only for a position as 1 / 0 pairs"""
+    saved = values(source=source)
+
+    assert (saved["screened"], saved["popular"]) == flags
+
+def five_minute_values(today_candles: int) -> dict:
+    """The features of a 5Min buy whose SPY has traded today_candles 5Min candles since the 9:30 open, rising by 0.1"""
+    last = pd.Timestamp("2026-12-01 14:30", tz="UTC") + timedelta(minutes=5 * (today_candles - 1))
+    spy = candles([10.0 + i / 10 for i in range(today_candles)], last_start=f"{last:%Y-%m-%d %H:%M}", step="5min")
+    signal = replace(BUY, time_frame="5Min")
+    now = (spy["timestamp"].iloc[-1] + timedelta(minutes=5)).to_pydatetime()
+    built = build_features(signal, MarketInputs(ticker="AAPL", time_frame="5Min", holding_type="day", candles=spy,
+                                                market_candles=spy, bot=None, watchlist_source="popular", now=now,
+                                                calendar=CALENDAR, asset_class="stock"))
+    return built.values
+
+def test_spy_day_return_on_5min_reaches_the_open_early_in_the_day():
+    """Save 12.5 / 10.0 - 1 = 0.25 at 11:40, while the newest 26 candles still start at the 9:30 open"""
+    assert five_minute_values(26)["spy_day_return"] == pytest.approx(0.25)
+
+def test_spy_day_return_is_left_out_once_its_candles_no_longer_reach_the_open():
+    """Leave it out on 5Min after 11:40 instead of saving a 26-candle return as the day's"""
+    assert "spy_day_return" not in five_minute_values(40)
+
+def test_strategy_pnl_today_is_the_signals_own_holding_type():
+    """Save a swing signal's swing P/L, 20 / 1000 = 0.02, not the day P/L beside it"""
+    bot = replace(LIVE, strategy_daily_pnl={"day": -50.0, "swing": 20.0})
+
+    swing = values(replace(BUY, holding_type="swing"), bot=bot)
+
+    assert swing["strategy_pnl_today"] == pytest.approx(0.02)
+
+def test_strategy_pnl_today_is_zero_when_nothing_of_that_holding_type_closed():
+    """Save 0 when the strategy closed nothing of the signal's holding type today"""
+    assert values(replace(BUY, holding_type="swing"), bot=LIVE)["strategy_pnl_today"] == 0.0

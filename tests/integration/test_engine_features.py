@@ -5,22 +5,31 @@ a sell or the other tickers
 """
 
 #Third Party Libraries
+#Standard Library
+from dataclasses import replace
+
+#Third Party Libraries
+import pandas as pd
 import pyodbc
 import pytest
+import requests
 
 #Local Imports
+import engine.cycle
 import ml
-from cycle_samples import (CycleConnection, Notes, criticals, held_by_seller, inputs, priced, saved_signals,
+from cycle_samples import (CycleConnection, Notes, Swinger, criticals, held_by_seller, inputs, priced, saved_signals,
                            seen_before)
 from engine import run_cycle
 from engine.errors import DataCheckWatch, ErrorWatch
-from engine.keys import FeatureKey
+from engine.keys import FeatureKey, SnapshotKey, TimeFrameKey
 from engine.strategies import run_strategies
 from engine_samples import (CALENDAR, LIVE_PROFILE, Buyer, FakeDataClient, Recorder, Seller, ShortBuyer, TradingBroker,
-                            ny)
+                            alpaca_bars, ny)
 from fill_samples import CommitCounter
 from logger import ChangeLog, api_log
+from risk import OpenPosition, PendingBuy, RiskContext, StrategyState
 from risk_samples import add_strategy
+from watchlist import Watchlist
 
 NOW = ny("2026-11-25 10:20").to_pydatetime()
 """Mid-session: the 9:30, 9:45 and 10:00 candles are closed, 10:15 is still forming"""
@@ -57,12 +66,40 @@ class SalesWhenAlerted(Notes):
             self.sold.append(self.broker.sells())
         return True
 
-def run(conn, strategy, tickers=("AAPL",)):
-    """Run one due strategy on its tickers at NOW"""
-    strategy_id = add_strategy(conn, name=strategy.NAME)
-    return run_strategies(CommitCounter(conn), FakeDataClient(*tickers), [(strategy, strategy_id)],
-                          watchlist=list(tickers), positions={}, now=NOW, calendar=CALENDAR, profile=LIVE_PROFILE,
-                          error_watch=ErrorWatch(), fetch_watch=ChangeLog(api_log), check_watch=DataCheckWatch())
+def run(conn, strategy, tickers=("AAPL",), *, client=None, strategy_id=None, fetch_watch=None, alert=None,
+        context=None, positions=None):
+    """Run one due strategy on its watchlist tickers at NOW, with SPY in the fetch unless a client is given; no risk
+    snapshot unless given"""
+    strategy_id = strategy_id or add_strategy(conn, name=strategy.NAME)
+    return run_strategies(CommitCounter(conn), client or FakeDataClient(*tickers), [(strategy, strategy_id)],
+                          watchlist=Watchlist(tuple(tickers)), positions=positions or {}, context=context,
+                          now=NOW, calendar=CALENDAR, profile=LIVE_PROFILE, error_watch=ErrorWatch(),
+                          fetch_watch=fetch_watch or ChangeLog(api_log), check_watch=DataCheckWatch(), alert=alert)
+
+def snapshot(*states, positions=(), pending=()) -> RiskContext:
+    """A risk snapshot at NOW holding these strategies, open positions and unfilled buys"""
+    return RiskContext(as_of=NOW, equity=1000.0, buying_power=1000.0, strategies=states, open_positions=positions,
+                       recent_exits=(), broker_positions=(), pending_buys=pending)
+
+def position(position_id, strategy_id, ticker) -> OpenPosition:
+    """10 shares of ticker bought at 3.0 for a day trade"""
+    return OpenPosition(position_id, strategy_id, ticker, "day", 10, 3.0)
+
+class OddHolding(Buyer):
+    """Test-only strategy: Buyer whose AAPL signal carries a holding type that can't be looked up"""
+    NAME = "odd_holding"
+
+    def generate_signal(self, ticker, candles, position):
+        signal = super().generate_signal(ticker, candles, position)
+        return replace(signal, holding_type=["day"]) if ticker == "AAPL" else signal
+
+BOT_FEATURES = {"open_positions", "strategy_open_positions", "strategy_pnl_today"}
+
+def saved_values(conn, side="buy") -> dict:
+    """{feature: value} of the newest saved signal on this side"""
+    rows = conn.execute("SELECT f.[name], f.[value] FROM signal_features f WHERE f.signal_id = "
+                        "(SELECT MAX(s.signal_id) FROM signals s WHERE s.side = ?)", (side,)).fetchall()
+    return {row.name: row.value for row in rows}
 
 def saved_features(conn) -> list:
     """(side, feature_version, entry_price feature) per saved signal"""
@@ -268,3 +305,202 @@ def test_bug_reporting_features_is_a_failed_step_and_the_signal_stays_saved(bot_
 
     assert (alerts_about(notes, "Cycle step features failed"), errors, len(saved_signals(bot_conn)),
             state.last_candle["buyer"]) == (1, [1, 1], 2, ny("2026-11-25 10:15"))
+
+def test_spy_is_fetched_with_the_tickers_and_reaches_the_features(bot_conn):
+    """Ask for SPY in the same request and hand its candles to the features: 3.0 / 2.0 - 1 = 0.5"""
+    client = FakeDataClient("AAPL")
+
+    [candidate] = run(bot_conn, Buyer(), client=client).candidates
+
+    assert "SPY" in client.requests[0].symbol_or_symbols
+    assert candidate.features.values["spy_return_1"] == 0.5
+
+def test_spy_is_not_handed_to_a_strategy_or_checked_unless_on_its_list(bot_conn):
+    """Keep SPY's (stale) candles away from a strategy that doesn't list it and out of data_health"""
+    client = FakeDataClient("AAPL", market=False)
+    client.bars = pd.concat([alpaca_bars("AAPL"), alpaca_bars("SPY", ny_times=("09:30",))])
+    recorder = Recorder()
+
+    result = run(bot_conn, recorder, client=client)
+
+    checked = bot_conn.execute("SELECT t.ticker FROM data_health d "
+                               "JOIN tickers t ON t.ticker_id = d.ticker_id").fetchall()
+    assert (set(recorder.seen), [row.ticker for row in checked], result.alerts) == ({"AAPL"}, [], [])
+
+def without_spy(*tickers, error=None, fail=()) -> FakeDataClient:
+    """priced(), but no SPY candles come with the fetch"""
+    client = priced(*tickers)
+    client.bars = FakeDataClient(*tickers, market=False).bars
+    client.error, client.fail = error, set(fail)
+    return client
+
+class SalesWhenSpyAlerted(Notes):
+    """Keeps what a broker had sold when each SPY alert was sent"""
+
+    def __init__(self, broker):
+        super().__init__()
+        self.broker, self.sold = broker, []
+
+    def send(self, kind, message, asset=None):
+        if "SPY" in message:
+            self.sold.append(self.broker.sells())
+        return super().send(kind, message, asset)
+
+def test_spy_alert_waits_for_the_sells(bot_conn):
+    """Send the missing-SPY alert only after the signal sell went out, since a slow Discord must not delay it"""
+    sample = held_by_seller(bot_conn)
+    broker = TradingBroker(sample["orders"], positions={"AAPL": 10})
+    notes = SalesWhenSpyAlerted(broker)
+
+    run_cycle(inputs(CycleConnection(bot_conn), {"seller": Seller()}, data_client=without_spy("AAPL"), broker=broker,
+                     notes=notes), seen_before())
+
+    assert notes.sold == [[("AAPL", 10)]]
+
+def test_missing_spy_alerts_once_and_once_more_when_it_is_back(bot_conn):
+    """Alert when a fetch brings no SPY candles, not again while it lasts, and once when they're back"""
+    add_strategy(bot_conn, name="buyer", mode="shadow")
+    state, notes = seen_before(), Notes()
+    for client in (without_spy("AAPL"), without_spy("AAPL"), priced("AAPL")):
+        state.last_candle["buyer"] = ny("2026-11-25 10:00")
+        run_cycle(inputs(CycleConnection(bot_conn), {"buyer": Buyer()}, data_client=client, notes=notes), state)
+
+    assert [alerts_about(notes, text) for text in ("No SPY candles came with the 15Min fetch",
+                                                    "SPY 15Min candles are back")] == [1, 1]
+
+def test_failed_fetch_keeps_the_spy_alert_open(bot_conn):
+    """Neither close nor repeat the SPY alert on a tick whose fetch failed: nothing was learned about SPY"""
+    add_strategy(bot_conn, name="buyer", mode="shadow")
+    state, notes = seen_before(), Notes()
+    state.fetch_watch.failing.add(TimeFrameKey("market", "15Min"))
+
+    run_cycle(inputs(CycleConnection(bot_conn), {"buyer": Buyer()}, notes=notes,
+                     data_client=without_spy("AAPL", error=requests.exceptions.ConnectionError("down"),
+                                             fail=("15Min",))), state)
+
+    assert (TimeFrameKey("market", "15Min") in state.fetch_watch.failing, alerts_about(notes, "SPY")) == (True, 0)
+
+def test_spy_alert_of_a_retired_time_frame_is_closed_silently(bot_conn):
+    """Close, with no alert, the SPY alert of a time frame no strategy runs on any more"""
+    add_strategy(bot_conn, name="recorder", mode="shadow")
+    state, notes = seen_before(), Notes()
+    state.fetch_watch.failing.add(TimeFrameKey("market", "30Min"))
+
+    run_cycle(inputs(CycleConnection(bot_conn), {"recorder": Recorder()}, notes=notes), state)
+
+    assert (TimeFrameKey("market", "30Min") in state.fetch_watch.failing, alerts_about(notes, "SPY")) == (False, 0)
+
+def test_live_buy_saves_the_bot_and_watchlist_features(bot_conn):
+    """Save the bot's 1 open position (the seller's), none of the buyer's, no P/L yet, and AAPL as a screener hit"""
+    sample = held_by_seller(bot_conn)
+    add_strategy(bot_conn, name="buyer", mode="live")
+    broker = TradingBroker(sample["orders"], positions={"AAPL": 10})
+
+    run_cycle(inputs(CycleConnection(bot_conn), {"buyer": Buyer()}, data_client=priced("AAPL"), broker=broker,
+                     screened=("AAPL",)), seen_before())
+
+    saved = saved_values(bot_conn)
+    assert {name: saved[name] for name in BOT_FEATURES | {"screened", "popular"}} == {
+        "open_positions": 1.0, "strategy_open_positions": 0.0, "strategy_pnl_today": 0.0, "screened": 1.0,
+        "popular": 0.0}
+
+def test_shadow_buy_saves_the_bots_positions_but_not_its_own(bot_conn):
+    """Leave out a shadow strategy's own numbers and keep the bot's; a popular ticker is saved as popular"""
+    add_strategy(bot_conn, name="buyer", mode="shadow")
+
+    run_cycle(inputs(CycleConnection(bot_conn), {"buyer": Buyer()}, data_client=priced("AAPL")), seen_before())
+
+    saved = saved_values(bot_conn)
+    assert ({name for name in saved if name in BOT_FEATURES}, saved["popular"]) == ({"open_positions"}, 1.0)
+
+def test_sell_without_a_snapshot_saves_no_bot_features(bot_conn):
+    """Leave every bot feature out when the risk snapshot failed, and keep the rest"""
+    sample = held_by_seller(bot_conn)
+    broker = TradingBroker(sample["orders"], positions={"AAPL": 10}, account_error=True)
+
+    run_cycle(inputs(CycleConnection(bot_conn), {"seller": Seller()}, data_client=priced("AAPL"), broker=broker),
+              seen_before())
+
+    saved = saved_values(bot_conn, "sell")
+    assert BOT_FEATURES.isdisjoint(saved) and "spy_return_1" in saved
+
+def test_bot_features_come_from_the_strategys_own_numbers(bot_conn):
+    """Save every open position and unfilled buy (4), the swinger's own (3) and its swing P/L today over its effective
+    budget, -40 / 500 = -0.08, not its day P/L or its admin budget"""
+    strategy_id = add_strategy(bot_conn, name="swinger")
+    state = StrategyState(strategy_id, "live", effective_budget=500.0, name="swinger", budget=1000.0,
+                          daily_pnl={"day": 25.0, "swing": -40.0})
+    context = snapshot(state, positions=(position(1, strategy_id, "AAPL"), position(2, strategy_id, "MSFT"),
+                                         position(3, strategy_id + 1, "AAPL")),
+                       pending=(PendingBuy(strategy_id, "NVDA", 5, 3.0),))
+
+    [candidate] = run(bot_conn, Swinger(), strategy_id=strategy_id, context=context).candidates
+
+    assert [candidate.features.values[name] for name in ("open_positions", "strategy_open_positions",
+                                                         "strategy_pnl_today")] == [4.0, 3.0, -0.08]
+
+def test_held_ticker_saves_neither_screened_nor_popular(bot_conn):
+    """Save a ticker the strategy runs on only because it holds it as 0 and 0, not as missing"""
+    strategy_id = add_strategy(bot_conn, name="seller")
+
+    [candidate] = run(bot_conn, Seller(), strategy_id=strategy_id, client=FakeDataClient("AAPL", "MSFT"),
+                      positions={(strategy_id, "MSFT"): 10}).candidates
+
+    assert (candidate.signal.ticker, candidate.features.values["screened"], candidate.features.values["popular"]) == (
+        "MSFT", 0.0, 0.0)
+
+def test_strategy_missing_from_the_snapshot_keeps_its_signal_without_bot_features(bot_conn):
+    """Keep the signal and its other features, and count the missing strategy as one error"""
+    strategy_id = add_strategy(bot_conn, name="buyer")
+
+    result = run(bot_conn, Buyer(), strategy_id=strategy_id, context=snapshot())
+
+    [candidate] = result.candidates
+    assert (BOT_FEATURES & set(candidate.features.values), "spy_return_1" in candidate.features.values,
+            result.errors) == (set(), True, 1)
+
+def test_strategy_missing_from_the_snapshot_alerts_once_after_the_sells_and_on_recovery(bot_conn, monkeypatch):
+    """Alert a running strategy the snapshot doesn't have once, not again while it lasts, and once when it's back"""
+    add_strategy(bot_conn, name="recorder", mode="shadow")
+    build = engine.cycle.build_context
+    missing = []
+    monkeypatch.setattr(engine.cycle, "build_context",
+                        lambda *args, **kwargs: replace(build(*args, **kwargs), strategies=())
+                        if missing.pop() else build(*args, **kwargs))
+    state, notes = seen_before(), Notes()
+    for gone in (True, True, False):
+        missing.append(gone)
+        state.last_candle["recorder"] = ny("2026-11-25 10:00")
+        run_cycle(inputs(CycleConnection(bot_conn), {"recorder": Recorder()}, notes=notes), state)
+
+    assert [alerts_about(notes, text) for text in ("recorder isn't in the risk snapshot",
+                                                    "recorder is in the risk snapshot again")] == [1, 1]
+
+def test_holding_type_that_cannot_be_looked_up_keeps_the_signal_and_the_other_tickers(bot_conn):
+    """Keep a signal whose P/L can't be looked up by its holding type, with only that feature as a problem, and every
+    other ticker"""
+    strategy_id = add_strategy(bot_conn, name="odd_holding")
+    context = snapshot(StrategyState(strategy_id, "live", effective_budget=500.0, name="odd_holding"))
+
+    result = run(bot_conn, OddHolding(), ("AAPL", "MSFT"), strategy_id=strategy_id, context=context)
+
+    problems = {c.signal.ticker: set(c.features.problems) for c in result.candidates}
+    assert (problems, result.errors) == ({"AAPL": {"strategy_pnl_today"}, "MSFT": set()}, 1)
+
+def test_snapshot_alert_of_a_retired_strategy_is_closed_silently(bot_conn):
+    """Close, with no alert, the missing-from-the-snapshot alert of a strategy no longer running"""
+    add_strategy(bot_conn, name="recorder", mode="shadow")
+    state, notes = seen_before(), Notes()
+    state.snapshot_watch.failing.add(SnapshotKey("gone"))
+
+    run_cycle(inputs(CycleConnection(bot_conn), {"recorder": Recorder()}, notes=notes), state)
+
+    assert (SnapshotKey("gone") in state.snapshot_watch.failing, notes.sent) == (False, [])
+
+def test_time_frame_with_no_tickers_neither_fetches_spy_nor_judges_it(bot_conn):
+    """Ask for no SPY candles, and leave the SPY alert alone, when none of the time frame's strategies has a ticker"""
+    client = FakeDataClient("AAPL")
+
+    result = run(bot_conn, Recorder(), tickers=(), client=client)
+
+    assert (["SPY" in request.symbol_or_symbols for request in client.requests], result.market) == ([False], {})

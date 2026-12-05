@@ -25,7 +25,7 @@ from logger import db_log, health_log, routine_log
 from storage.connections import to_db_time
 from storage.events import insert_bot_event
 from strategies import load_strategies, skip_alert
-from watchlist import build_watchlist, restore_watchlist, sync_tradable
+from watchlist import Watchlist, build_watchlist, restore_watchlist, sync_tradable
 
 JOB_FAILED = "job_failed"
 JOB_RECOVERED = "job_recovered"
@@ -84,9 +84,9 @@ def record_event(services: Services, event_type: str, details: str) -> bool:
         return False
     return True
 
-def _today_watchlist(state: BotState, now: datetime) -> list:
+def _today_watchlist(state: BotState, now: datetime) -> Watchlist:
     """Return today's watchlist, or an empty one when it isn't built yet today (never an earlier day's)"""
-    return list(state.watchlist) if state.watchlist_day == ny_date(now) else []
+    return state.watchlist if state.watchlist_day == ny_date(now) else Watchlist()
 
 def _load_strategies(state: BotState, services: Services, now: datetime) -> bool:
     """Load the strategies once (CFG-6 startup): register new ones, skip and alert the ones that can't run"""
@@ -161,7 +161,7 @@ def _watchlist(state: BotState, services: Services, now: datetime) -> bool:
         final = with_connection(services, build)
         heading = f"Watchlist for {today}"
     state.watchlist, state.watchlist_day = final, today
-    services.notify("routine", f"{heading}: {len(final)} tickers: {', '.join(final) or 'none'}")
+    services.notify("routine", f"{heading}: {len(final.tickers)} tickers: {', '.join(final.tickers) or 'none'}")
     return True
 
 def _open_status(state: BotState, services: Services, now: datetime) -> bool:
@@ -173,7 +173,7 @@ def _open_status(state: BotState, services: Services, now: datetime) -> bool:
     names = sorted(state.runnable or {})
     services.notify("routine", f"Market open: closes {close.astimezone(NEW_YORK):%H:%M} ET. {len(names)} "
                                f"strategies can run ({', '.join(names) or 'none'}); watchlist "
-                               f"{len(_today_watchlist(state, now))} tickers.")
+                               f"{len(_today_watchlist(state, now).tickers)} tickers.")
     state.done["open_status"] = today
     return True
 

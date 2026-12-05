@@ -200,7 +200,7 @@ def test_new_screener_hit_alpaca_cant_trade_stays_off_the_watchlist(bot_conn):
     final = build_watchlist(bot_conn, ["ZZZQ", "KTTA"], date(2026, 11, 9), "biggest-gainers", 3, 20,
                             tradable={"KTTA"})
 
-    assert "ZZZQ" not in final and "KTTA" in final
+    assert "ZZZQ" not in final.tickers and "KTTA" in final.tickers
 
 def test_new_untradable_screener_hit_is_marked_off_right_away(bot_conn):
     """Save a never-seen hit Alpaca can't trade with is_active = 0 the same day, not at tomorrow's sync"""

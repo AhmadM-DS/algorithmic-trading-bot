@@ -33,12 +33,13 @@ def alpaca_bars(symbol, ny_times=("09:30", "09:45", "10:00", "10:15"), day="2026
     return frame.set_index(["symbol", "timestamp"])
 
 class FakeDataClient:
-    """Returns the bars it was built with for every request, or raises error for the time frames in fail;
-    answers latest-trade requests with prices traded at traded_at, or raises price_error; records each bars
-    request"""
+    """Returns the bars it was built with for every request (SPY's too, like the market, unless market=False), or
+    raises error for the time frames in fail; answers latest-trade requests with prices traded at traded_at, or
+    raises price_error; records each bars request"""
 
-    def __init__(self, *tickers, error=None, fail=(), prices=None, traded_at=None, price_error=None):
-        self.bars = pd.concat([alpaca_bars(ticker) for ticker in tickers]) if tickers else pd.DataFrame()
+    def __init__(self, *tickers, error=None, fail=(), prices=None, traded_at=None, price_error=None, market=True):
+        symbols = [*tickers, *(["SPY"] if market and tickers and "SPY" not in tickers else [])]
+        self.bars = pd.concat([alpaca_bars(ticker) for ticker in symbols]) if symbols else pd.DataFrame()
         self.error, self.fail = error, set(fail)
         self.prices, self.traded_at, self.price_error = prices or {}, traded_at, price_error
         self.requests = []

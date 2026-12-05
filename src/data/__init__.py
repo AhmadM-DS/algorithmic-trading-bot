@@ -8,6 +8,6 @@ from data.candles import COLUMNS, get_candles, get_candles_between, lookback_onl
 from data.market_calendar import (NEW_YORK, get_calendar, is_market_open, last_trading_day, session_times,
                                   trading_days_between)
 from data.prices import PriceUnavailable, get_latest_trades
-from data.quality import check_candles, should_save
+from data.quality import check_candles, count_missing, lag_seconds, should_save
 from data.time_frames import (TIME_FRAMES, candle_end, data_now, is_allowed, is_closed, kind, latest_close,
                               to_minutes)

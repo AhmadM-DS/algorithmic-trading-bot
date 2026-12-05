@@ -3,12 +3,27 @@ builder.py
 Build the daily watchlist: screener hits first, then popular tickers up to the cap
 """
 
+#Standard Library
+from dataclasses import dataclass
+
 #Local Imports
 from logger import routine_log
 from storage.events import insert_bot_event
 from storage.watchlist import (get_day_hits, get_inactive_tickers, get_popular_tickers, get_ticker_states,
                                insert_watchlist_hit, set_ticker_active)
 from watchlist.tradable import TICKER_NOT_TRADABLE
+
+@dataclass(frozen=True)
+class Watchlist:
+    """One day's watchlist: its tickers, screener hits first, and which of them the screener found (the rest are the
+    popular fill)"""
+    tickers: tuple = ()
+    screened: frozenset = frozenset()
+
+    @classmethod
+    def of(cls, tickers: list, hits: list) -> "Watchlist":
+        """Return the watchlist of these tickers, screened where they're among the hits"""
+        return cls(tuple(tickers), frozenset(hits) & frozenset(tickers))
 
 def combine(screened: list, popular: list, inactive: set, max_tickers: int) -> list:
     """Return the final watchlist from screener hits and popular tickers
@@ -43,7 +58,7 @@ def _switch_off_untradable(conn, tickers: list):
             insert_bot_event(conn, TICKER_NOT_TRADABLE, f"{ticker}: screener hit not in Alpaca's tradable list")
 
 def build_watchlist(conn, screened: list, today, source: str, min_trades: int, max_tickers: int,
-                    tradable: set | None = None) -> list:
+                    tradable: set | None = None) -> Watchlist:
     """Make today's watchlist and save every screener hit
 
     Only screener hits are saved to watchlist_history, never popular fills: popularity is
@@ -63,7 +78,7 @@ def build_watchlist(conn, screened: list, today, source: str, min_trades: int, m
         tradable (set | None): Alpaca's tradable symbols; None skips that filter
 
     Returns:
-        Today's watchlist, screener hits first
+        Today's Watchlist, screener hits first
     """
     inactive = get_inactive_tickers(conn)
     if tradable is not None:
@@ -75,9 +90,9 @@ def build_watchlist(conn, screened: list, today, source: str, min_trades: int, m
         _switch_off_untradable(conn, [ticker for ticker in screened if ticker not in tradable])
     routine_log.info(f"Watchlist {today}: {len(final)} tickers ({len(screened)} screened, "
                      f"{saved} hits saved, {len(screened) - saved} duplicates): {final}")
-    return final
+    return Watchlist.of(final, screened)
 
-def restore_watchlist(conn, today, min_trades: int, max_tickers: int) -> list | None:
+def restore_watchlist(conn, today, min_trades: int, max_tickers: int) -> Watchlist | None:
     """Rebuild today's watchlist after a restart from what the open saved, instead of screening again
 
     Today's selected hits in the order they were saved, then the popular fill from days before today, so the list
@@ -90,7 +105,7 @@ def restore_watchlist(conn, today, min_trades: int, max_tickers: int) -> list | 
         max_tickers (int): MAX_TICKERS from constants.py
 
     Returns:
-        Today's watchlist, or None when nothing was saved today (the caller screens)
+        Today's Watchlist, or None when nothing was saved today (the caller screens)
     """
     hits = get_day_hits(conn, today)
     if not hits:
@@ -99,4 +114,4 @@ def restore_watchlist(conn, today, min_trades: int, max_tickers: int) -> list | 
     popular = get_popular_tickers(conn, max_tickers, min_trades, before=today)
     final = combine(selected, popular, get_inactive_tickers(conn), max_tickers)
     routine_log.info(f"Watchlist {today} restored: {len(final)} tickers: {final}")
-    return final
+    return Watchlist.of(final, selected)

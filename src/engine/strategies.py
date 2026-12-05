@@ -19,23 +19,30 @@ from config.constants import DATA_HEALTH_SAVE, DATA_HEALTH_THRESHOLDS, MARKET_DA
 from data import check_candles, data_now, get_candles, lookback_only, should_save
 from engine.candidates import Candidate
 from engine.errors import DataCheckWatch, ErrorWatch
-from engine.keys import TimeFrameKey
+from engine.keys import SnapshotKey, TimeFrameKey
 from errors import UNREADABLE_ERRORS
 from logger import ChangeLog, db_log, signals_log
+from risk import RiskContext
 from storage.connections import is_connection_error, rollback_quietly
 from storage.health import insert_data_health
 from strategies import Signal
+from watchlist import Watchlist
 
 FETCH_ERRORS = (APIError, requests.exceptions.RequestException, *UNREADABLE_ERRORS)
 """What a candle fetch can raise: Alpaca refusing or unreachable, or an answer (or calendar) it can't use"""
+
 
 @dataclass
 class StrategyRun:
     """What one cycle's strategy run produced, for the rest of the cycle and its report; alerts holds every alert
     it sent (each is sent through send as it's raised, so a step that ends early can't lose one); fetched is
-    {strategy: its tickers} for each strategy that ran"""
+    {strategy: its tickers} for each strategy that ran; market is {time frame: whether its fetch brought the market's
+    candles}, for each time frame whose fetch worked; in_snapshot is {strategy: whether the risk snapshot has it}, for
+    each strategy that ran with a snapshot (both alerted after the sells, by report_gaps)"""
     candidates: list = field(default_factory=list)
     fetched: dict = field(default_factory=dict)
+    market: dict = field(default_factory=dict)
+    in_snapshot: dict = field(default_factory=dict)
     alerts: list = field(default_factory=list)
     tickers_checked: int = 0
     tickers_bad: int = 0
@@ -48,9 +55,65 @@ class StrategyRun:
         if self.send is not None:
             self.send(message)
 
-def _tickers(strategy_id: int, watchlist: list, positions: dict) -> set:
+def _tickers(strategy_id: int, watchlist: Watchlist, positions: dict) -> set:
     """Return a strategy's tickers: the watchlist plus every ticker it holds, so it can always sell (D2)"""
-    return set(watchlist) | {ticker for (owner, ticker), shares in positions.items() if owner == strategy_id}
+    return set(watchlist.tickers) | {ticker for (owner, ticker), shares in positions.items() if owner == strategy_id}
+
+def _market_candles(candles: dict, wanted: list, time_frame: str, result: StrategyRun) -> pd.DataFrame | None:
+    """Return the market's candles from this fetch, or None, and note in result whether they came; nothing is noted
+    when the fetch didn't ask for them"""
+    if ml.MARKET_TICKER not in wanted:
+        return None
+    market = candles.get(ml.MARKET_TICKER)
+    came = market is not None and not market.empty
+    result.market[time_frame] = came
+    return market if came else None
+
+def report_gaps(run: StrategyRun, fetch_watch: ChangeLog, snapshot_watch: ChangeLog, alert):
+    """Alert once when a time frame's fetch brings no market candles, or a running strategy isn't in the risk
+    snapshot, and once when that ends; called after the sells, so a slow alert never delays one. What this run didn't
+    learn (a failed fetch, no snapshot) stays as it was.
+
+    Parameters:
+        run (StrategyRun): This cycle's strategy run
+        fetch_watch (ChangeLog): The fetch watch
+        snapshot_watch (ChangeLog): The snapshot watch
+        alert (callable): Sends an alert
+    """
+    for strategy, found in sorted(run.in_snapshot.items()):
+        snapshot_watch.update(SnapshotKey(strategy), found,
+                              f"{strategy} isn't in the risk snapshot: its signals are saved without the bot features "
+                              "until it is.",
+                              f"{strategy} is in the risk snapshot again; its bot features are saved again.", alert)
+    for time_frame, came in sorted(run.market.items()):
+        fetch_watch.update(TimeFrameKey("market", time_frame), came,
+                           f"No {ml.MARKET_TICKER} candles came with the {time_frame} fetch: {time_frame} signals are "
+                           "saved without the market features until they're back.",
+                           f"{ml.MARKET_TICKER} {time_frame} candles are back; the market features are saved again.",
+                           alert)
+
+def _bot_inputs(context: RiskContext | None, strategy_id: int, name: str, result: StrategyRun) -> ml.BotInputs | None:
+    """Return one strategy's bot numbers from the risk snapshot, noting in result whether the snapshot has it (one
+    error when it doesn't); None without a snapshot (the cycle alerts that) or when it isn't in it"""
+    if context is None:
+        return None
+    try:
+        state = context.strategy(strategy_id)
+    except ValueError:
+        result.in_snapshot[name] = False
+        result.errors += 1
+        return None
+    result.in_snapshot[name] = True
+    return ml.BotInputs(open_positions=context.position_count(), strategy_mode=state.mode,
+                        strategy_open_positions=context.position_count(strategy_id),
+                        strategy_daily_pnl=dict(state.daily_pnl), strategy_budget=state.effective_budget)
+
+def _source(ticker: str, watchlist: Watchlist) -> str:
+    """Return how the ticker got on the strategy's list, in ml's words: a screener hit, the popular fill, or only a
+    position"""
+    if ticker in watchlist.screened:
+        return "screened"
+    return "popular" if ticker in watchlist.tickers else "held"
 
 def _check_data(conn, candles: dict, time_frame: str, now: datetime, calendar: dict, profile: dict,
                 result: StrategyRun, watch: ChangeLog, check_watch: DataCheckWatch, market_data_plan: str) -> set:
@@ -112,22 +175,24 @@ def _check_data(conn, candles: dict, time_frame: str, now: datetime, calendar: d
     return empty
 
 
-def run_strategies(conn, data_client, due: list, *, watchlist: list, positions: dict, now: datetime,
-                   calendar: dict, profile: dict, error_watch: ErrorWatch, fetch_watch: ChangeLog,
-                   check_watch: DataCheckWatch, alert=None, market_data_plan: str = MARKET_DATA_PLAN) -> StrategyRun:
+def run_strategies(conn, data_client, due: list, *, watchlist: Watchlist, positions: dict,
+                   context: RiskContext | None, now: datetime, calendar: dict, profile: dict, error_watch: ErrorWatch,
+                   fetch_watch: ChangeLog, check_watch: DataCheckWatch, alert=None,
+                   market_data_plan: str = MARKET_DATA_PLAN) -> StrategyRun:
     """Run each due strategy on its tickers and return its signals as Candidates, each with its features
 
     Parameters:
         conn (Connection): An open database connection; data_health rows are committed here
         data_client (StockHistoricalDataClient): Alpaca data client from alpaca_client.py
         due (list): (Strategy, strategy_id) for each strategy due this tick
-        watchlist (list): Today's watchlist tickers
+        watchlist (Watchlist): Today's watchlist, with its screener hits
         positions (dict): {(strategy_id, ticker): shares held}
+        context (RiskContext | None): This cycle's risk snapshot, for the bot features; None when it failed
         now (datetime): The cycle's time, timezone-aware
         calendar (dict): Trading days from market_calendar.get_calendar
         profile (dict): The market data profile
         error_watch (ErrorWatch): Which strategy is failing on which ticker
-        fetch_watch (ChangeLog): Which time frames' candle fetch is failing
+        fetch_watch (ChangeLog): Which time frames' candle fetch (or market candles) is failing
         check_watch (DataCheckWatch): Which tickers' data checks are failing
         alert (callable | None): Sends an alert as soon as it's raised; None only keeps it in the run's alerts
         market_data_plan (str): The plan's name, saved on each data_health row
@@ -145,7 +210,8 @@ def run_strategies(conn, data_client, due: list, *, watchlist: list, positions: 
         key = TimeFrameKey("run", time_frame)
         try:
             ran = _run_time_frame(conn, data_client, time_frame, group, names, watchlist=watchlist,
-                                  positions=positions, now=now, calendar=calendar, profile=profile,
+                                  positions=positions, context=context, now=now,
+                                  calendar=calendar, profile=profile,
                                   error_watch=error_watch, fetch_watch=fetch_watch, check_watch=check_watch,
                                   result=result, market_data_plan=market_data_plan)
         except pyodbc.Error as error:
@@ -166,18 +232,20 @@ def run_strategies(conn, data_client, due: list, *, watchlist: list, positions: 
             signals_log.error(f"The {time_frame} strategies failed", exc_info=problem)
     return result
 
-def _run_time_frame(conn, data_client, time_frame: str, group: list, names: str, *, watchlist: list,
-                    positions: dict, now: datetime, calendar: dict, profile: dict, error_watch: ErrorWatch,
+def _run_time_frame(conn, data_client, time_frame: str, group: list, names: str, *, watchlist: Watchlist,
+                    positions: dict, context: RiskContext | None, now: datetime,
+                    calendar: dict, profile: dict, error_watch: ErrorWatch,
                     fetch_watch: ChangeLog, check_watch: DataCheckWatch, result: StrategyRun,
                     market_data_plan: str) -> bool:
-    """Fetch one time frame's candles, check them, and run its due strategies on them; adds to result and returns
-    whether the strategies ran (False when the fetch failed)"""
+    """Fetch one time frame's candles (and the market's, for the features), check them, and run its due strategies
+    on them; adds to result and returns whether the strategies ran (False when the fetch failed)"""
     tickers_of = {strategy_id: _tickers(strategy_id, watchlist, positions) for _, strategy_id in group}
     tickers = sorted(set().union(*tickers_of.values()))
     lookback = max(strategy.LOOKBACK_WINDOW for strategy, _ in group)
+    preferred = max(ml.feature_candles(strategy.ASSET_CLASS) for strategy, _ in group)
+    wanted = sorted({*tickers, ml.MARKET_TICKER}) if tickers else []
     try:
-        candles = get_candles(data_client, tickers, time_frame, lookback, profile, now, calendar,
-                              preferred=max(ml.feature_candles(strategy.ASSET_CLASS) for strategy, _ in group))
+        candles = get_candles(data_client, wanted, time_frame, lookback, profile, now, calendar, preferred=preferred)
     except FETCH_ERRORS as error:
         result.errors += 1
         message = (f"Couldn't fetch {time_frame} candles for {names}: {type(error).__name__}: {error}. Those "
@@ -188,11 +256,14 @@ def _run_time_frame(conn, data_client, time_frame: str, group: list, names: str,
     fetch_watch.recovered(TimeFrameKey("fetch", time_frame),
                           f"{time_frame} candles are back; {names} {'runs' if len(group) == 1 else 'run'} again.",
                           result.alert)
-    read = lookback_only(candles, time_frame, lookback, profile, now, calendar)
+    market = _market_candles(candles, wanted, time_frame, result)
+    read = lookback_only({ticker: candles[ticker] for ticker in tickers if ticker in candles}, time_frame, lookback,
+                         profile, now, calendar)
     empty = _check_data(conn, read, time_frame, now, calendar, profile, result, fetch_watch, check_watch,
                         market_data_plan)
     for strategy, strategy_id in group:
         result.fetched[strategy.NAME] = tickers_of[strategy_id]
+        bot = _bot_inputs(context, strategy_id, strategy.NAME, result)
         failed, clean = {}, set()
         for ticker in sorted(tickers_of[strategy_id] - empty):
             held = positions.get((strategy_id, ticker), 0)
@@ -208,8 +279,11 @@ def _run_time_frame(conn, data_client, time_frame: str, group: list, names: str,
             clean.add(ticker)
             if signal is None or (signal.side == "sell" and held == 0):
                 continue
-            features = ml.build_features(ml.FeatureInputs(signal=signal, candles=candles[ticker], now=now,
-                                                          calendar=calendar, asset_class=strategy.ASSET_CLASS))
+            inputs = ml.MarketInputs(ticker=ticker, time_frame=time_frame, holding_type=signal.holding_type,
+                                     candles=candles[ticker], market_candles=market, bot=bot,
+                                     watchlist_source=_source(ticker, watchlist), now=now, calendar=calendar,
+                                     asset_class=strategy.ASSET_CLASS)
+            features = ml.build_features(signal, inputs)
             result.errors += len(features.problems)
             result.candidates.append(Candidate(strategy.NAME, strategy_id, signal, features))
         result.errors += len(failed)

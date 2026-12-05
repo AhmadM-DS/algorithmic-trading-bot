@@ -7,6 +7,10 @@ Integration tests for migration 010: claude_reader_role reads only approved colu
 import pyodbc
 import pytest
 
+#Local Imports
+from label_samples import add_signal
+from risk_samples import add_strategy
+
 HIDDEN_COLUMNS = [("strategies", "budget"),
                   ("signals", "label_pnl"),
                   ("risk_decisions", "equity"),
@@ -185,3 +189,24 @@ def test_granted_views_read_no_hidden_data(admin_conn):
     leaks = {(view, table, column) for (view,) in views for table, column in _table_columns_read_by(admin_conn, view)
              if table in BLOCKED_TABLES or (table, column) in HIDDEN_COLUMNS}
     assert leaks == set()
+
+def feature_names(conn, signal_id: int, user: str | None) -> list:
+    """The feature names of one signal as user sees them (None: the admin), back as the bot afterwards"""
+    conn.execute("REVERT;")
+    if user is not None:
+        conn.execute(f"EXECUTE AS USER = '{user}';")
+    rows = conn.execute("SELECT [name] FROM signal_features WHERE signal_id = ? ORDER BY [name]", signal_id).fetchall()
+    if user is not None:
+        conn.execute("REVERT;")
+    conn.execute("EXECUTE AS USER = 'test_bot';")
+    return [row.name for row in rows]
+
+def test_reader_never_sees_a_strategys_pnl_feature(bot_conn):
+    """Hide strategy_pnl_today rows (a strategy's P/L over its budget) from the reader only: the bot and the admin
+    see every feature, the reader every other one"""
+    signal_id = add_signal(bot_conn, add_strategy(bot_conn), features={"strategy_pnl_today": -0.05, "entry_price": 1.0})
+
+    seen = {user: feature_names(bot_conn, signal_id, user) for user in ("test_bot", None, "test_claude_reader")}
+
+    assert seen == {"test_bot": ["entry_price", "strategy_pnl_today"], None: ["entry_price", "strategy_pnl_today"],
+                    "test_claude_reader": ["entry_price"]}

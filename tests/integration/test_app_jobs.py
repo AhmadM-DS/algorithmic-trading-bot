@@ -22,7 +22,7 @@ from engine_samples import CALENDAR, ny
 from execution import BrokerUnavailable, unsettled_orders
 from risk_samples import add_strategy, ticker_id
 from storage.connections import to_db_time
-from watchlist import build_watchlist
+from watchlist import Watchlist, build_watchlist
 
 DOWN = pyodbc.OperationalError("08001", "TCP Provider: No connection could be made")
 
@@ -151,8 +151,29 @@ def test_watchlist_is_built_at_the_open_and_announced_once(bot_conn):
     tick(state, run, at("09:30"))
     tick(state, run, at("09:31"))
 
-    assert (len(screens), state.watchlist_day, cycle.inputs[-1].watchlist) == (1, WEDNESDAY, ["MSFT"])
+    assert (len(screens), state.watchlist_day, cycle.inputs[-1].watchlist.tickers) == (1, WEDNESDAY, ("MSFT",))
     assert sum("Watchlist" in message for message in routines(notes)) == 1
+
+def test_cycle_is_told_which_watchlist_tickers_the_screener_found(bot_conn):
+    """Pass the cycle today's screener hits, so a feature can tell them from the popular fill"""
+    cycle = CycleRecorder()
+    run, state = services(bot_conn, cycle=cycle, screen=lambda: ["MSFT"]), bot_state()
+
+    tick(state, run, at("09:30"))
+    tick(state, run, at("09:31"))
+
+    assert cycle.inputs[-1].watchlist == Watchlist(("MSFT",), frozenset({"MSFT"}))
+
+def test_restart_keeps_todays_screener_hits(bot_conn):
+    """Give the cycle after a restart the hits the open screened, from what it saved"""
+    build_watchlist(bot_conn, ["MSFT", "AAPL"], WEDNESDAY, "biggest-gainers", 3, 20)
+    cycle = CycleRecorder()
+    run, state = services(bot_conn, cycle=cycle, screen=lambda: ["TSLA"]), bot_state()
+
+    tick(state, run, at("11:00"))
+    tick(state, run, at("11:01"))
+
+    assert cycle.inputs[-1].watchlist.screened == {"MSFT", "AAPL"}
 
 def test_restart_reuses_the_watchlist_saved_today(bot_conn):
     """Rebuild today's watchlist from the database after a restart instead of screening again"""
@@ -163,7 +184,7 @@ def test_restart_reuses_the_watchlist_saved_today(bot_conn):
 
     tick(state, run, at("11:00"))
 
-    assert (screens, state.watchlist) == ([], ["MSFT", "AAPL"])
+    assert (screens, state.watchlist.tickers) == ([], ("MSFT", "AAPL"))
     assert any(message.startswith("Watchlist restored") for message in routines(notes))
 
 def test_failed_watchlist_lets_the_cycle_run_on_held_tickers_and_is_retried(bot_conn):
@@ -180,7 +201,7 @@ def test_failed_watchlist_lets_the_cycle_run_on_held_tickers_and_is_retried(bot_
     for minute in ("09:30", "09:31", "09:32"):
         tick(state, run, at(minute))
 
-    assert [inputs.watchlist for inputs in cycle.inputs] == [[], [], ["MSFT"]]
+    assert [inputs.watchlist.tickers for inputs in cycle.inputs] == [(), (), ("MSFT",)]
     assert [message.split(":")[0] for message in criticals(notes)] == ["Couldn't build the watchlist",
                                                                       "The watchlist is built"]
 
@@ -192,10 +213,10 @@ def test_yesterdays_watchlist_is_not_used_today(bot_conn):
         raise RuntimeError("FMP down")
 
     state = bot_state()
-    state.watchlist, state.watchlist_day = ["OLD"], WEDNESDAY - timedelta(days=1)
+    state.watchlist, state.watchlist_day = Watchlist(("OLD",), frozenset({"OLD"})), WEDNESDAY - timedelta(days=1)
     tick(state, services(bot_conn, cycle=cycle, screen=screen), at("10:00"))
 
-    assert cycle.inputs[0].watchlist == []
+    assert cycle.inputs[0].watchlist == Watchlist()
 
 def test_cycle_runs_only_while_the_market_is_open(bot_conn):
     """Run the cycle in regular hours only: not before the open, not at or after the close, not on a weekend"""

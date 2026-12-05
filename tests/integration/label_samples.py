@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 #Local Imports
+from ml import FEATURE_VERSION
 from risk_samples import add_strategy, ticker_id
 from storage.fills import close_position, insert_position
 from storage.risk import insert_risk_decision
@@ -19,7 +20,7 @@ GENERATED_AT = datetime(2026, 12, 1, 15, 15, 7, tzinfo=timezone.utc)
 def add_signal(conn, strategy_id: int, *, side: str = "buy", skip_reasons: tuple = (), ticker: str = "AAPL",
                holding_type: str = "day", generated_at: datetime = GENERATED_AT, stop_price: float | None = 98.0,
                target_price: float | None = 104.0, features: dict | None = None,
-               feature_version: str | None = "1.0.0") -> int:
+               feature_version: str | None = FEATURE_VERSION) -> int:
     """Save a signal (a taken buy unless told otherwise) with its features and return its signal_id"""
     if side == "sell":
         stop_price = target_price = None
