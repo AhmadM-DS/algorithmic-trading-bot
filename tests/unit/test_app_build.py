@@ -66,8 +66,36 @@ def test_crash_outside_the_loop_is_alerted_with_its_error(caplog):
     """Send one critical alert naming the process and the error, and log the traceback"""
     sent = []
 
-    report_crash("bot", RuntimeError("bad key"), notify=sent.append)
+    report_crash("bot", RuntimeError("bad key"), notify=sent.append, connect=database_down, entered=lambda: True)
 
     assert sent == ["Noctis bot stopped on an error outside the loop: RuntimeError: bad key. It isn't running; "
                     "check the log and start it again."]
     assert "bad key" in caplog.text
+
+def database_down():
+    """A connect that always fails, as when the database is the reason for the crash"""
+    raise ConnectionError("database down")
+
+def test_crash_alert_goes_out_when_its_row_cant_be_saved(caplog):
+    """Still alert, and never raise, when the bot_crashed row can't be saved"""
+    sent = []
+
+    report_crash("bot", RuntimeError("bad key"), notify=sent.append, connect=database_down, entered=lambda: True)
+
+    assert len(sent) == 1
+    failures = [record for record in caplog.records if "Couldn't save bot_events bot_crashed" in record.message]
+    assert len(failures) == 1 and failures[0].exc_info is not None
+
+def connect_not_allowed():
+    """A connect the test says must never be called"""
+    raise AssertionError("connected before the environment was entered")
+
+def test_crash_before_the_environment_is_entered_alerts_and_saves_nothing(caplog):
+    """Alert, but never connect to a database the identity checks haven't approved yet"""
+    sent = []
+
+    report_crash("bot", RuntimeError("bad key"), notify=sent.append, connect=connect_not_allowed,
+                 entered=lambda: False)
+
+    assert len(sent) == 1
+    assert "bot crash not saved in bot_events: the environment wasn't entered yet" in caplog.text

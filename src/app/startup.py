@@ -14,21 +14,23 @@ import time
 #Local Imports
 from app.clock import utc_now
 from app.environment import Environment
+from app.environment import entered as environment_entered
 from app.jobs import record_event, tick, with_connection
 from app.loop import Loop, StopFlag, install_stop_handlers
 from app.settings_check import AppSettings, check_app_settings, configured
 from app.state import BotState, Services
 from config.constants import DISCORD_ROUTES
-from logger import health_log
+from logger import health_log, redact
+from monitoring import EmptyReader, RestartReason, read_restart_reason, restart_reason
 from monitoring import start as start_health_reader
 from notifications import configure as configure_notifications
 from notifications import send, send_critical
 from storage.connections import get_connection, to_db_time
-from storage.events import insert_bot_event
+from storage.events import BOT_CRASHED, BOT_STARTED, BOT_STOPPED, SETTINGS_PROBLEM, insert_bot_event
 
-BOT_STARTED = "bot_started"
-BOT_STOPPED = "bot_stopped"
-SETTINGS_PROBLEM = "settings_problem"
+RESTART_REASON = "restart_reason"
+NEEDS_A_LOOK = ("crash", "unknown")
+CRASH_DETAILS_CHARS = 500
 NOTIFICATIONS_PROBLEM = "notifications_problem"
 STARTUP_STEP_FAILED = "startup_step_failed"
 REPO_DIR = Path(__file__).resolve().parent.parent.parent
@@ -88,8 +90,10 @@ def start_process(process: str, env: Environment, *, token: str | None, git_comm
     """Start one process the same way for the bot and the fill stream
 
     Checks the app-wide settings (bad ones fall back), configures notifications for the environment's Discord
-    channels, alerts the settings problems in one message, saves each problem and a bot_started row in bot_events,
-    and starts the health reader. A failure here is logged and alerted; it never stops the process.
+    channels, alerts the settings and routing problems in one message, works out why the process restarted (MON-11),
+    saves each problem, the restart reason and a bot_started row (with its commit) in bot_events under the process,
+    sends the startup line to routine (MON-9; a crash or unknown restart to health too), and starts the health
+    reader. A failure here is logged and alerted; it never stops the process.
 
     Parameters:
         process (str): One of PROCESSES ("bot", "fill_stream")
@@ -106,7 +110,7 @@ def start_process(process: str, env: Environment, *, token: str | None, git_comm
         routes (dict): DISCORD_ROUTES
 
     Returns:
-        (AppSettings, health reader or None)
+        (AppSettings, the health reader; an EmptyReader when it couldn't start)
     """
     settings, problems = check_app_settings(configured() if raw is None else raw)
     problems = list(extra_problems) + problems
@@ -117,41 +121,68 @@ def start_process(process: str, env: Environment, *, token: str | None, git_comm
         routing = [f"notifications.configure failed: {type(error).__name__}: {error}"]
     for problem in problems:
         health_log.warning(f"Startup setting problem: {problem}")
-    if problems:
-        notify("critical", "Startup found setting problems; the bot runs on with safe values:\n- " +
-               "\n- ".join(problems))
-    _record_start(process, env.label, git_commit, problems, routing, connect, notify)
-    notify("routine", f"Noctis {process} started on {env.label} (commit {git_commit[:12]}).")
+    listed = problems + [f"Discord routing: {problem}" for problem in routing]
+    if listed:
+        notify("critical", "Startup found problems; bad settings use safe values and bad Discord routes are "
+                           "skipped:\n- " + "\n- ".join(listed))
+    reason = _record_start(process, env.label, git_commit, problems, routing, connect, notify)
+    notify("routine", f"Noctis {process} started: {env.trading_mode.upper()} · {env.name} · data plan "
+                      f"{settings.market_data_plan} · commit {git_commit[:12]} · restart: {reason.text}.")
+    if reason.kind in NEEDS_A_LOOK:
+        notify("health", f"Noctis {process} restart: {reason.text}.")
     try:
         reader = start_monitor(process)
     except Exception as error:
         health_log.error(f"The {process} health reader couldn't start: {type(error).__name__}: {error}",
                          exc_info=error)
-        reader = None
+        notify("health", f"The {process} health reader couldn't start ({type(error).__name__}: {error}); heartbeats "
+                         "are saved without readings until it restarts.")
+        reader = EmptyReader(process)
     return settings, reader
 
-def report_crash(process: str, error: Exception, notify=send_critical):
-    """Alert an error that escaped a process's main(), before it re-raises (the caller re-raises)
+def report_crash(process: str, error: Exception, notify=send_critical, connect=get_connection,
+                 entered=environment_entered):
+    """Alert an error that escaped a process's main(), then save a bot_crashed row (best effort) so the next start
+    can say why it restarted; the caller re-raises
+
+    Nothing is saved before the environment was entered: the identity checks hadn't approved its database yet.
 
     Parameters:
         process (str): One of PROCESSES
         error (Exception): What was raised
         notify (callable): Sends one critical message
+        connect (callable): Opens a database connection
+        entered (callable): Returns True once enter_environment approved this process's environment
     """
     health_log.critical(f"{process} stopped on an error outside the loop", exc_info=error)
     notify(f"Noctis {process} stopped on an error outside the loop: {type(error).__name__}: {error}. It isn't "
            "running; check the log and start it again.")
+    if not entered():
+        health_log.warning(f"The {process} crash not saved in bot_events: the environment wasn't entered yet")
+        return
+    details = redact(f"{type(error).__name__}: {error}")[:CRASH_DETAILS_CHARS]
+    record_event(Reporter(connect=connect), BOT_CRASHED, details, process=process)
 
-def _record_start(process, label, git_commit, problems, routing, connect, notify):
-    """Save the startup's problems and its bot_started row in one commit; alert (never raise) if that fails"""
+def _record_start(process, label, git_commit, problems, routing, connect, notify) -> RestartReason:
+    """Work out why the process is starting, then save the startup's problems, the restart reason and its
+    bot_started row in one commit, each under the process; alert (never raise) if that fails. The start keeps its
+    commit only when git gave a real one
+
+    Returns:
+        The RestartReason (unknown when the database can't be reached)
+    """
+    reason = restart_reason(None, git_commit, None)
     try:
         conn = connect()
         try:
+            reason = read_restart_reason(conn, process, git_commit)
             for problem in problems:
-                insert_bot_event(conn, SETTINGS_PROBLEM, problem)
+                insert_bot_event(conn, SETTINGS_PROBLEM, problem, process=process)
             for problem in routing:
-                insert_bot_event(conn, NOTIFICATIONS_PROBLEM, problem)
-            insert_bot_event(conn, BOT_STARTED, f"{process} started on {label} (commit {git_commit[:12]})")
+                insert_bot_event(conn, NOTIFICATIONS_PROBLEM, problem, process=process)
+            insert_bot_event(conn, RESTART_REASON, reason.text, process=process)
+            insert_bot_event(conn, BOT_STARTED, f"started on {label}", process=process,
+                             git_commit=git_commit if COMMIT_PATTERN.fullmatch(git_commit) else None)
             conn.commit()
         finally:
             conn.close()
@@ -159,6 +190,7 @@ def _record_start(process, label, git_commit, problems, routing, connect, notify
         health_log.error(f"Couldn't record the {process} startup in bot_events", exc_info=error)
         notify("critical", f"Couldn't record the {process} startup in bot_events: {type(error).__name__}: {error}. "
                            "It keeps going; the next steps try the database again.")
+    return reason
 
 def _startup_step(services: Services, key: str, broken: str, next_step: str, action):
     """Run one startup step once; a failure is logged, alerted and saved in bot_events, and startup goes on"""
@@ -200,7 +232,7 @@ def stop_process(services: Services | Reporter, process: str, reason: str | None
         process (str): One of PROCESSES
         reason (str | None): What asked for the stop, e.g. "SIGINT"
     """
-    record_event(services, BOT_STOPPED, f"{process} stopped ({reason})")
+    record_event(services, BOT_STOPPED, reason, process=process)
     services.notify("routine", f"Noctis {process} stopped ({reason}).")
     health_log.info(f"{process} stopped ({reason})")
 

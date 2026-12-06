@@ -6,6 +6,7 @@ Check the app-wide settings once at startup: a bad one falls back to a safe valu
 #Standard Library
 from dataclasses import dataclass, field
 from datetime import datetime, time
+import math
 
 #Local Imports
 from config import constants
@@ -16,7 +17,10 @@ from ml import ENTRY_MODELS, PassAll
 
 FALLBACKS = {"BUY_ORDER": BUY_ORDERS[0], "STRATEGY_PRIORITY": (), "MARKET_DATA_PLAN": "delayed", "CYCLE_SECONDS": 60,
              "PREMARKET_JOB_TIME": "09:00", "NOTIFY_FAILED_REPORT_TIME": "16:30", "OVERRUN_ALERT_COUNT": 3,
-             "CALENDAR_MARGIN_DAYS": 10, "ENTRY_MODEL": PassAll.NAME}
+             "CALENDAR_MARGIN_DAYS": 10, "ENTRY_MODEL": PassAll.NAME, "HEALTH_ROLLUP_TIME": "02:00",
+             "HEALTH_RAW_DAYS": 14, "DB_FULL_ALERT_PCT": 80, "DB_FULL_CLEAR_PCT": 75,
+             "HEALTH_QUERY_SECONDS": 10, "WATCHDOG_START": "09:00", "WATCHDOG_END": "16:30",
+             "WATCHDOG_STALE_MINUTES": 5}
 TIME_FORMAT = "%H:%M"
 
 @dataclass(frozen=True)
@@ -32,6 +36,19 @@ class AppSettings:
     overrun_alert_count: int
     calendar_margin_days: int
     entry_model: object = field(default_factory=PassAll)
+    health_rollup_time: time = time(2, 0)
+    health_raw_days: int = 14
+    db_full_alert_pct: float = 80
+    db_full_clear_pct: float = 75
+    health_query_seconds: int = 10
+
+@dataclass(frozen=True)
+class WatchdogSettings:
+    """The laptop watchdog's settings after its check: its New York window on weekdays and how old a heartbeat may
+    get"""
+    start: time
+    end: time
+    stale_minutes: int
 
 def configured() -> dict:
     """Return the checked settings as constants.py has them
@@ -45,6 +62,10 @@ def configured() -> dict:
 def _is_int(value) -> bool:
     """Return True for an int that isn't a bool"""
     return isinstance(value, int) and not isinstance(value, bool)
+
+def _is_number(value) -> bool:
+    """Return True for a finite int or float that isn't a bool"""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 def _parse_time(value) -> time | None:
     """Return value as a time when it's text like "09:00", else None"""
@@ -116,11 +137,48 @@ def check_app_settings(raw: dict, profiles: dict = MARKET_DATA_PROFILES, entry_m
     name = check.pick("ENTRY_MODEL", lambda value: isinstance(value, str) and value in entry_models,
                       f"one of {list(entry_models)}")
     entry_model = _build_entry_model(name, entry_models, check.problems)
+    rollup = check.pick("HEALTH_ROLLUP_TIME", lambda value: _parse_time(value) is not None, "a time as HH:MM")
+    raw_days = check.pick("HEALTH_RAW_DAYS", lambda value: _is_int(value) and value >= 1,
+                          "a whole number of 1 or more")
+    full_pct = check.pick("DB_FULL_ALERT_PCT", lambda value: _is_number(value) and 0 < value <= 100,
+                          "a number above 0 and at most 100")
+    clear_pct = check.pick("DB_FULL_CLEAR_PCT", lambda value: _is_number(value) and 0 < value <= 100,
+                           "a number above 0 and at most 100")
+    if clear_pct >= full_pct:
+        full_pct, clear_pct = FALLBACKS["DB_FULL_ALERT_PCT"], FALLBACKS["DB_FULL_CLEAR_PCT"]
+        check.problems.append(f"DB_FULL_CLEAR_PCT {raw.get('DB_FULL_CLEAR_PCT')} isn't below DB_FULL_ALERT_PCT "
+                              f"{raw.get('DB_FULL_ALERT_PCT')}; using {full_pct} and {clear_pct}")
+    query_seconds = check.pick("HEALTH_QUERY_SECONDS", lambda value: _is_int(value) and value >= 1,
+                               "a whole number of 1 or more")
     settings = AppSettings(buy_order=buy_order, strategy_priority=priority, market_data_plan=plan,
                            profile=profiles[plan], cycle_seconds=cycle_seconds,
                            premarket_job_time=_parse_time(premarket), failed_report_time=_parse_time(report),
-                           overrun_alert_count=overruns, calendar_margin_days=margin, entry_model=entry_model)
+                           overrun_alert_count=overruns, calendar_margin_days=margin, entry_model=entry_model,
+                           health_rollup_time=_parse_time(rollup), health_raw_days=raw_days,
+                           db_full_alert_pct=full_pct, db_full_clear_pct=clear_pct,
+                           health_query_seconds=query_seconds)
     return settings, check.problems
+
+def check_watchdog_settings(raw: dict) -> tuple:
+    """Check the watchdog's settings and return the ones to run with, plus every problem found (each bad or missing
+    one falls back, like check_app_settings)
+
+    Parameters:
+        raw (dict): {setting name: value}, from configured()
+
+    Returns:
+        (WatchdogSettings, problems)
+    """
+    check = _Checker(raw)
+    start = _parse_time(check.pick("WATCHDOG_START", lambda value: _parse_time(value) is not None, "a time as HH:MM"))
+    end = _parse_time(check.pick("WATCHDOG_END", lambda value: _parse_time(value) is not None, "a time as HH:MM"))
+    stale = check.pick("WATCHDOG_STALE_MINUTES", lambda value: _is_int(value) and value >= 1,
+                       "a whole number of 1 or more")
+    if start >= end:
+        check.problems.append(f"WATCHDOG_START {start:%H:%M} isn't before WATCHDOG_END {end:%H:%M}; using "
+                              f"{FALLBACKS['WATCHDOG_START']!r} - {FALLBACKS['WATCHDOG_END']!r}")
+        start, end = _parse_time(FALLBACKS["WATCHDOG_START"]), _parse_time(FALLBACKS["WATCHDOG_END"])
+    return WatchdogSettings(start=start, end=end, stale_minutes=stale), check.problems
 
 def _build_entry_model(name: str, entry_models: dict, problems: list):
     """Return the entry model built from entry_models, or pass_all with the problem noted when it can't be built"""

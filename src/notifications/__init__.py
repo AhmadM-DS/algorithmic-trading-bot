@@ -19,12 +19,12 @@ from notifications.sender import Notifier
 
 _notifier = Notifier()
 
-def configure(environment: str, token: str | None, routes: dict, *, process: str, log_dir: Path = LOG_DIR,
-              http_post=requests.post, sleep=time.sleep) -> list:
+def configure(environment: str, token: str | None, routes: dict, *, process: str, save_failed: bool = True,
+              log_dir: Path = LOG_DIR, http_post=requests.post, sleep=time.sleep) -> list:
     """Set up routing for this process; called once at startup, never on import
 
-    Bad entries are left out and the rest still work. Each problem is logged and one critical alert lists them;
-    the caller records them in bot_events. Parts that can't be posted are saved to
+    Bad entries are left out and the rest still work. Each problem is logged and returned; the caller alerts them
+    (with its other startup problems) and records them in bot_events. Parts that can't be posted are saved to
     <log_dir>/notifications_failed_<process>.log for retry_failed.
 
     Parameters:
@@ -32,6 +32,8 @@ def configure(environment: str, token: str | None, routes: dict, *, process: str
         token (str | None): The Discord bot token; None or empty sends critical through the webhook and logs the rest
         routes (dict): DISCORD_ROUTES
         process (str): One of PROCESSES ("bot", "fill_stream"); an unknown one saves no failed messages
+        save_failed (bool): False for a process that saves no failed messages by design (the watchdog alerts again
+            at its next check); process isn't checked then
         log_dir (Path): Folder for the failed-message file
         http_post: requests.post or a fake
         sleep: time.sleep or a fake
@@ -45,17 +47,15 @@ def configure(environment: str, token: str | None, routes: dict, *, process: str
         problems.append(f"No routes for environment {environment!r}. Expected one of {sorted(clean)}; critical goes "
                         f"through the webhook and the rest is only logged")
     failed_log = None
-    if process in PROCESSES:
+    if save_failed and process in PROCESSES:
         failed_log = FailedLog(Path(log_dir) / f"notifications_failed_{process}.log")
-    else:
+    elif save_failed:
         problems.append(f"Unknown process {process!r}. Expected one of {list(PROCESSES)}; failed messages aren't "
                         f"saved for resending")
     _notifier = Notifier(environment=environment, token=token, routes=clean, http_post=http_post, sleep=sleep,
                          failed_log=failed_log)
     for problem in problems:
         health_log.warning(f"Discord routing: {problem}")
-    if problems:
-        _notifier.send("critical", "Discord routing has problems; these entries are skipped:\n" + "\n".join(problems))
     return problems
 
 def send(kind: str, message: str, asset: str | None = None) -> bool:

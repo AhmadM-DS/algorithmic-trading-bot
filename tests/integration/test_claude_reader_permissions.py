@@ -64,7 +64,7 @@ ALLOWED_COLUMNS = [("strategies", "strategy_id, strategy, time_frame, default_ho
                    ("data_health", "data_health_id, checked_at, time_frame, missing_candles, stale_last_timestamp, "
                                    "zero_volume, duplicates, empty_values, lag_seconds, market_data_plan, [status], "
                                    "ticker_id"),
-                   ("bot_events", "bot_event_id, event_type, occurred_at, strategy_id"),
+                   ("bot_events", "bot_event_id, event_type, occurred_at, strategy_id, process, git_commit"),
                    ("broker_events", "broker_event_id, alpaca_order_id, client_order_id, execution_id, event_type, "
                                      "ticker, event_at, received_at, raw_json"),
                    ("account_activities", "account_activity_id, alpaca_activity_id, alpaca_order_id, activity_type, "

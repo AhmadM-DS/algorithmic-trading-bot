@@ -1,6 +1,7 @@
 """
 stream.py
-The fill stream process: listens to Alpaca's trade updates in one thread and catches up every minute in another
+The fill stream process: listens to Alpaca's trade updates in one thread and catches up every minute in another,
+with the process's upkeep (heartbeat, Discord resends) after each catch-up
 """
 
 #Standard Library
@@ -14,7 +15,7 @@ import pyodbc
 from alpaca.trading.stream import TradingStream
 
 #Local Imports
-from config.constants import CATCH_UP_SECONDS
+from config.constants import CATCH_UP_SECONDS, SHUTDOWN_POLL_SECONDS
 from execution.broker import BrokerUnavailable
 from fills.catch_up import catch_up
 from fills.events import from_stream
@@ -22,12 +23,18 @@ from fills.handler import Alert, process_update
 from logger import trades_log
 from notifications import send
 from storage.connections import CONNECT_ERRORS, get_connection
-from storage.events import insert_bot_event
+from storage.events import BOT_CRASHED, insert_bot_event
 from storage.fills import save_broker_event
 
 def _utc_now() -> datetime:
     """Return the current UTC time without a time zone, as the database stores it"""
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+LISTENER_STOPPED = "the trade-updates listener stopped"
+
+def _aware_now() -> datetime:
+    """Return the current time in UTC, timezone-aware"""
+    return datetime.now(timezone.utc)
 
 class FillStream:
     """Records every trade update from Alpaca, and every minute catches up on what it missed
@@ -37,7 +44,7 @@ class FillStream:
     """
 
     def __init__(self, broker, api_key: str = None, secret_key: str = None, paper: bool = True,
-                 connect=get_connection, notify=send):
+                 connect=get_connection, notify=send, *, process: str):
         """Set up the stream and the catch-up
 
         Parameters:
@@ -47,8 +54,10 @@ class FillStream:
             paper (bool): True for the paper account's stream
             connect (callable): Opens a database connection
             notify (callable): Sends (kind, message, asset) like notifications.send; Discord by default
+            process (str): The process's name, saved on its crash row ("fill_stream")
         """
         self.broker = broker
+        self.process = process
         self.connect = connect
         self.notify = notify
         self.alerted = set()
@@ -147,23 +156,63 @@ class FillStream:
         finally:
             conn.close()
 
-    def run(self, catch_up_seconds: int = CATCH_UP_SECONDS):
-        """Start listening, then catch up every catch_up_seconds until the stream thread stops
+    def run(self, *, upkeep, stop, catch_up_seconds: int = CATCH_UP_SECONDS, now=_aware_now,
+            sleep=time.sleep) -> str:
+        """Start listening, then catch up every catch_up_seconds until asked to stop or the stream thread stops
 
-        The stream starts first and the catch-up right after, so nothing slips between them.
+        The stream starts first and the catch-up right after, so nothing slips between them. After each catch-up the
+        upkeep runs (the heartbeat and Discord resends, built in app); if it raises anyway, the failure is alerted
+        once and the catch-up goes on.
 
         Parameters:
+            upkeep (callable): upkeep(now) after each catch-up
+            stop (StopFlag): Checked every SHUTDOWN_POLL_SECONDS
             catch_up_seconds (int): Seconds between catch-ups
+            now (callable): The clock, timezone-aware
+            sleep (callable): time.sleep or a fake
+
+        Returns:
+            The stop's reason (e.g. "SIGINT") when asked to stop
 
         Raises:
-            SystemExit(1) if the stream thread stops, so systemd restarts the process
+            SystemExit(1) if the stream thread stops (after saving a bot_crashed row), so systemd restarts the process
         """
         listener = threading.Thread(target=self.stream.run, name="trade-updates", daemon=True)
         listener.start()
         trades_log.info("Fill stream started")
-        while listener.is_alive():
+        while listener.is_alive() and not stop.requested:
             self.catch_up_once()
-            time.sleep(catch_up_seconds)
+            self._upkeep(upkeep, now)
+            waited = 0
+            while waited < catch_up_seconds and not stop.requested:
+                pause = min(SHUTDOWN_POLL_SECONDS, catch_up_seconds - waited)
+                sleep(pause)
+                waited += pause
+        if stop.requested:
+            return stop.reason
         trades_log.critical("The trade-updates stream stopped; exiting so the process restarts")
         self.send_alerts([Alert("critical", "The fill stream's listener stopped; the process is exiting to restart.")])
+        self._save_listener_stop()
         raise SystemExit(1)
+
+    def _upkeep(self, upkeep, now):
+        """Run the upkeep; a failure is logged and alerted once per message, never raised"""
+        try:
+            upkeep(now())
+        except Exception as error:
+            trades_log.error(f"Fill stream upkeep failed: {type(error).__name__}: {error}", exc_info=error)
+            self.send_alerts([Alert("critical", f"The fill stream's upkeep failed ({type(error).__name__}: {error}); "
+                                                "the catch-up goes on.")])
+
+    def _save_listener_stop(self):
+        """Save a bot_crashed row for the stopped listener (best effort: a failure is only logged)"""
+        try:
+            conn = self.connect()
+            try:
+                insert_bot_event(conn, BOT_CRASHED, LISTENER_STOPPED, process=self.process)
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception as error:
+            trades_log.error(f"Couldn't save the listener stop in bot_events: {type(error).__name__}: {error}",
+                             exc_info=error)

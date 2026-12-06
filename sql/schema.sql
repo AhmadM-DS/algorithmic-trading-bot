@@ -373,13 +373,18 @@ CREATE TABLE bot_events
     occurred_at  DATETIME2     NOT NULL CONSTRAINT df_bot_events_occurred_at DEFAULT SYSUTCDATETIME(),
     details      NVARCHAR(MAX) NULL,
     strategy_id  INT           NULL,
+    process      NVARCHAR(20)  NULL,
+    git_commit   NVARCHAR(40)  NULL,
     CONSTRAINT pk_bot_events PRIMARY KEY (bot_event_id),
-    CONSTRAINT fk_bot_events_strategy_id FOREIGN KEY (strategy_id) REFERENCES strategies (strategy_id)
+    CONSTRAINT fk_bot_events_strategy_id FOREIGN KEY (strategy_id) REFERENCES strategies (strategy_id),
+    CONSTRAINT ck_bot_events_process CHECK (process IN ('bot', 'fill_stream', 'watchdog')),
+    CONSTRAINT ck_bot_events_git_commit CHECK (LEN(git_commit) = 40 AND git_commit NOT LIKE '%[^0-9a-f]%')
 );
 GO
 
 CREATE INDEX ix_bot_events_occurred_at ON bot_events (occurred_at);
 CREATE INDEX ix_bot_events_strategy_id ON bot_events (strategy_id);
+CREATE INDEX ix_bot_events_process_event_type ON bot_events (process, event_type);
 GO
 
 CREATE TABLE subscriptions

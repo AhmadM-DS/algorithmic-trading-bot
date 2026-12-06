@@ -7,14 +7,16 @@ Unit tests for the startup settings check: every bad app-wide setting falls back
 from datetime import time
 
 #Local Imports
-from app.settings_check import FALLBACKS, check_app_settings, configured, unknown_priority_names
+from app.settings_check import (FALLBACKS, check_app_settings, check_watchdog_settings, configured,
+                                unknown_priority_names)
 from config import constants
 from config.constants import MARKET_DATA_PROFILES
 from ml import ENTRY_MODELS, PassAll
 
 GOOD = {"BUY_ORDER": "strategy_priority", "STRATEGY_PRIORITY": ["momentum", "ict"], "MARKET_DATA_PLAN": "live",
         "CYCLE_SECONDS": 30, "PREMARKET_JOB_TIME": "08:45", "NOTIFY_FAILED_REPORT_TIME": "16:30",
-        "OVERRUN_ALERT_COUNT": 2, "CALENDAR_MARGIN_DAYS": 5, "ENTRY_MODEL": "pass_all"}
+        "OVERRUN_ALERT_COUNT": 2, "CALENDAR_MARGIN_DAYS": 5, "ENTRY_MODEL": "pass_all", "HEALTH_ROLLUP_TIME": "02:30",
+        "HEALTH_RAW_DAYS": 7, "DB_FULL_ALERT_PCT": 90, "DB_FULL_CLEAR_PCT": 85, "HEALTH_QUERY_SECONDS": 20}
 
 def with_value(name, value) -> dict:
     """GOOD with one setting changed"""
@@ -85,6 +87,47 @@ def test_overrun_count_and_calendar_margin_fall_back_when_out_of_range():
 
     assert (settings.overrun_alert_count, settings.calendar_margin_days) == (3, 10)
     assert [problem.split(" ")[0] for problem in problems] == ["OVERRUN_ALERT_COUNT", "CALENDAR_MARGIN_DAYS"]
+
+def test_health_settings_are_kept_when_good():
+    """Keep the rollup time, raw-row days and database-full percentage as set"""
+
+    settings, problems = check_app_settings(GOOD)
+
+    assert (settings.health_rollup_time, settings.health_raw_days, settings.db_full_alert_pct,
+            settings.db_full_clear_pct, settings.health_query_seconds, problems) == (time(2, 30), 7, 90, 85, 20, [])
+
+def test_health_settings_fall_back_when_bad():
+    """Use the defaults for a rollup time that won't parse, raw-row days below 1 and a percentage outside 1-100"""
+
+    results = [check_app_settings({**GOOD, "DB_FULL_CLEAR_PCT": 70, "HEALTH_ROLLUP_TIME": rollup,
+                                   "HEALTH_RAW_DAYS": days, "DB_FULL_ALERT_PCT": pct})
+               for rollup, days, pct in (("2am", 0, 0), (230, -1, 101), ("02:30", True, "80"), ("02:30", 7, True))]
+
+    assert [(settings.health_rollup_time, settings.health_raw_days, settings.db_full_alert_pct)
+            for settings, _ in results] == [(time(2, 0), 14, 80), (time(2, 0), 14, 80), (time(2, 30), 14, 80),
+                                            (time(2, 30), 7, 80)]
+    assert [[problem.split(" ")[0] for problem in problems] for _, problems in results] == [
+        ["HEALTH_ROLLUP_TIME", "HEALTH_RAW_DAYS", "DB_FULL_ALERT_PCT"],
+        ["HEALTH_ROLLUP_TIME", "HEALTH_RAW_DAYS", "DB_FULL_ALERT_PCT"], ["HEALTH_RAW_DAYS", "DB_FULL_ALERT_PCT"],
+        ["DB_FULL_ALERT_PCT"]]
+
+def test_database_clear_level_and_query_seconds_fall_back_when_bad():
+    """Use the defaults for a clear level outside 0-100 or not a number, and query seconds below 1 or not whole"""
+
+    results = [check_app_settings({**GOOD, "DB_FULL_CLEAR_PCT": clear, "HEALTH_QUERY_SECONDS": seconds})
+               for clear, seconds in ((0, 0), ("75", 1.5), (True, True))]
+
+    assert [(settings.db_full_clear_pct, settings.health_query_seconds) for settings, _ in results] == [(75, 10)] * 3
+    assert [[problem.split(" ")[0] for problem in problems] for _, problems in results] == [
+        ["DB_FULL_CLEAR_PCT", "HEALTH_QUERY_SECONDS"]] * 3
+
+def test_database_clear_level_not_below_the_alert_level_falls_back_on_both():
+    """Use the default alert and clear levels when the clear level isn't below the alert level"""
+
+    settings, problems = check_app_settings({**GOOD, "DB_FULL_ALERT_PCT": 80, "DB_FULL_CLEAR_PCT": 80})
+
+    assert (settings.db_full_alert_pct, settings.db_full_clear_pct) == (80, 75)
+    assert problems == ["DB_FULL_CLEAR_PCT 80 isn't below DB_FULL_ALERT_PCT 80; using 80 and 75"]
 
 def test_calendar_margin_of_zero_is_allowed():
     """Accept a calendar margin of 0 days"""
@@ -194,3 +237,37 @@ def test_model_that_cant_be_built_falls_back_to_pass_all():
 
     assert (settings.entry_model.NAME, type(settings.entry_model)) == ("pass_all", PassAll)
     assert len(problems) == 1 and "broken" in problems[0] and "FileNotFoundError" in problems[0]
+
+WATCHDOG = {"WATCHDOG_START": "09:15", "WATCHDOG_END": "16:15", "WATCHDOG_STALE_MINUTES": 10}
+
+def test_watchdog_settings_are_kept_when_good():
+    """Keep the watchdog's window and staleness as set"""
+
+    settings, problems = check_watchdog_settings(WATCHDOG)
+
+    assert (settings.start, settings.end, settings.stale_minutes, problems) == (time(9, 15), time(16, 15), 10, [])
+
+def test_bad_watchdog_settings_fall_back():
+    """Use the defaults for times that won't parse and a staleness below 1 minute"""
+
+    settings, problems = check_watchdog_settings({"WATCHDOG_START": "9am", "WATCHDOG_END": 1630,
+                                                  "WATCHDOG_STALE_MINUTES": 0})
+
+    assert (settings.start, settings.end, settings.stale_minutes) == (time(9, 0), time(16, 30), 5)
+    assert [problem.split(" ")[0] for problem in problems] == ["WATCHDOG_START", "WATCHDOG_END",
+                                                               "WATCHDOG_STALE_MINUTES"]
+
+def test_watchdog_window_that_ends_before_it_starts_falls_back():
+    """Use the default window when the start isn't before the end"""
+
+    settings, problems = check_watchdog_settings({**WATCHDOG, "WATCHDOG_START": "17:00"})
+
+    assert (settings.start, settings.end) == (time(9, 0), time(16, 30))
+    assert problems == ["WATCHDOG_START 17:00 isn't before WATCHDOG_END 16:15; using '09:00' - '16:30'"]
+
+def test_configured_watchdog_settings_pass_the_check():
+    """Pass the check with the watchdog settings as constants.py has them"""
+
+    _, problems = check_watchdog_settings(configured())
+
+    assert problems == []

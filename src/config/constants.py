@@ -39,6 +39,14 @@ NOTIFY_FAILED_REPORT_TIME = "16:30"
 MARKET_TIME_ZONE = "America/New_York"
 PROCESSES = ("bot", "fill_stream")
 HEALTH_DISK_PATH = os.path.abspath(os.sep)
+HEALTH_ROLLUP_TIME = "02:00"
+HEALTH_RAW_DAYS = 14
+DB_FULL_ALERT_PCT = 80
+DB_FULL_CLEAR_PCT = 75
+HEALTH_QUERY_SECONDS = 10
+WATCHDOG_START = "09:00"
+WATCHDOG_END = "16:30"
+WATCHDOG_STALE_MINUTES = 5
 # Channel IDs (Discord → right-click a channel → Copy Channel ID) as quoted strings; None until the channel exists.
 # None sends critical through DISCORD_CRITICAL_HOOK and only logs the rest. "*" catches every kind not listed.
 DISCORD_ROUTES = {

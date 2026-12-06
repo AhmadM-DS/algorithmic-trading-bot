@@ -53,6 +53,8 @@ class Environment:
         """How startup rows and messages name it, e.g. "dev (paper)" """
         return f"{self.name} ({self.trading_mode})"
 
+_current: Environment | None = None
+
 def pick_environment(argv: list, environ=os.environ) -> str:
     """Return the environment name: the --env flag, else NOCTIS_ENV, else dev; never from a settings file
 
@@ -193,11 +195,19 @@ def enter_environment(process: str, argv: list, *, environ=os.environ, load=load
         exit (callable): sys.exit or a fake
 
     Returns:
-        The loaded Environment
+        The loaded Environment, also kept as this process's entered environment
     """
+    global _current
     name = pick_environment(argv, environ)
     try:
-        return load(name)
+        env = load(name)
     except IdentityError as error:
         _store_for_the_alert(name, configure)
         refuse(process, error, notify=notify, exit=exit)
+        return None
+    _current = env
+    return env
+
+def entered() -> bool:
+    """Return True once this process's environment passed its identity checks (enter_environment returned it)"""
+    return _current is not None

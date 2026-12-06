@@ -16,6 +16,7 @@ from execution import settle_stuck_orders, unsettled_orders
 from fills import catch_up
 from labels import label_shadow_buys
 from logger import ChangeLog, health_log, signals_log
+from monitoring import CycleReport, EmptyReader, HealthReader
 from notifications import report_failed, retry_failed, send
 from storage.connections import get_connection
 from watchlist import Watchlist
@@ -53,6 +54,8 @@ class BotState:
     end-of-day audit last ran cleanly (None since startup, so it runs on the first tick with a calendar);
     audit_retry_at is when to try again after a try that didn't finish (None when the last one did); labels_ran_at
     and labels_retry_at are the same for the shadow labeler, and label_watch the causes shadow buys fail to label with.
+    health_reader reads the heartbeat's values; cycle_report is the cycle that ran since the last heartbeat (None when
+    none did); write_watch the failing saves already alerted (DB-20).
     """
     settings: AppSettings
     cycle_state: CycleState = field(default_factory=CycleState)
@@ -64,7 +67,9 @@ class BotState:
     open_day: date | None = None
     done: dict = field(default_factory=dict)
     watch: ChangeLog = field(default_factory=lambda: ChangeLog(health_log))
-    health_reader: object = None
+    health_reader: HealthReader | EmptyReader | None = None
+    cycle_report: CycleReport | None = None
+    write_watch: ChangeLog = field(default_factory=lambda: ChangeLog(health_log))
     audit_watch: AuditWatch = field(default_factory=AuditWatch)
     audit_ran_at: datetime | None = None
     audit_retry_at: datetime | None = None
