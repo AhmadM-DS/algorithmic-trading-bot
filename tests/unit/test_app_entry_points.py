@@ -16,7 +16,7 @@ import pytest
 import fill_stream
 import logger
 import main
-from app import Booted, Environment
+from app import Booted, Environment, StreamUpkeep
 
 DEV = Environment(name="dev", trading_mode="paper", settings_file=".env.dev")
 PROD_LIVE = Environment(name="prod", trading_mode="live", settings_file=".env")
@@ -49,13 +49,24 @@ class Recorder:
 class Stream:
     """Stands in for FillStream: keeps how it was built and whether it ran"""
 
-    def __init__(self, broker, api_key, secret_key, paper):
-        self.built = (broker.client, api_key, secret_key, paper)
+    def __init__(self, broker, api_key, secret_key, paper, *, process):
+        self.built = (broker.client, api_key, secret_key, paper, process)
         self.ran = False
 
-    def run(self):
+    def run(self, *, upkeep, stop):
         self.ran = True
+        self.upkeep, self.stop = upkeep, stop
         Stream.last = self
+        return "SIGINT"
+
+def run_stream(boot=None, build_trading=None, stops=None):
+    """Run fill_stream._run with boot, the client builder, the stream, the stop handlers and the stop record faked"""
+    flags = []
+    fill_stream._run(["--env", "dev"], start=boot or Boot(), build_trading=build_trading or Recorder("trading client"),
+                     stream=Stream, install=flags.append,
+                     record_stop=lambda reporter, process, reason: (stops if stops is not None else []).append(
+                         (process, reason)))
+    return flags
 
 def run_main(boot):
     """Run main._run with boot, the client builders, run_bot and the stop handlers faked; return the fakes"""
@@ -119,19 +130,37 @@ def test_fill_stream_runs_for_the_booted_account():
     """Boot with no stop flag, then build the broker and the stream with the booted keys and account"""
     boot, build_trading = Boot(), Recorder("trading client")
 
-    fill_stream._run(["--env", "dev"], start=boot, build_trading=build_trading, stream=Stream)
+    run_stream(boot, build_trading)
 
     assert boot.calls == [("fill_stream", ["--env", "dev"], {})]
     assert build_trading.calls == [((), {"api_key": "fake-key", "secret_key": "fake-secret", "paper": True})]
-    assert (Stream.last.built, Stream.last.ran) == (("trading client", "fake-key", "fake-secret", True), True)
+    assert (Stream.last.built, Stream.last.ran) == (("trading client", "fake-key", "fake-secret", True, "fill_stream"),
+                                                    True)
+
+def test_fill_stream_runs_its_upkeep_with_the_booted_reader_and_its_client():
+    """Hand the stream an upkeep with the booted health reader and settings and the stream's own trading client"""
+    run_stream()
+
+    upkeep = Stream.last.upkeep
+    assert isinstance(upkeep, StreamUpkeep)
+    assert (upkeep.health_reader, upkeep.clients, upkeep.settings) == ("reader", ("trading client",), "settings")
 
 def test_live_fill_stream_uses_the_live_account():
     """Build the live broker and stream (paper=False) for a live run"""
     build_trading = Recorder("trading client")
 
-    fill_stream._run([], start=Boot(env=PROD_LIVE), build_trading=build_trading, stream=Stream)
+    run_stream(Boot(env=PROD_LIVE), build_trading)
 
     assert build_trading.calls[0][1]["paper"] is False and Stream.last.built[3] is False
+
+def test_fill_stream_stops_cleanly_on_a_stop_signal_and_records_why():
+    """Install the stop handlers on the flag the stream checks, and record the clean stop with its reason"""
+    stops = []
+
+    flags = run_stream(stops=stops)
+
+    assert flags == [Stream.last.stop]
+    assert stops == [("fill_stream", "SIGINT")]
 
 @pytest.mark.parametrize("entry", [main, fill_stream])
 def test_each_process_masks_tracebacks_nothing_caught(monkeypatch, entry):

@@ -99,6 +99,18 @@ class HealthReader:
             db_max_mb=max_mb,
         )
 
+class EmptyReader:
+    """Stands in for a HealthReader that couldn't start: every reading is empty, so heartbeats still prove the
+    process runs"""
+
+    def __init__(self, process: str):
+        self.process = process
+
+    def read(self, conn, clients) -> HealthReading:
+        """Return a HealthReading with every value empty (api_calls 0)"""
+        return HealthReading(process=self.process, cpu_pct=None, memory_pct=None, disk_pct=None, api_calls=0,
+                             rate_limit_remaining=None, db_used_mb=None, db_max_mb=None)
+
 def start(process: str, disk_path: str = HEALTH_DISK_PATH, system=psutil, database_size=read_database_size,
           api_usage=read_api_usage) -> HealthReader:
     """Return a health reader for one process, with CPU primed; called once at startup, never on import

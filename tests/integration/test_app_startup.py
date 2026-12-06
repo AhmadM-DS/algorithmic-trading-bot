@@ -13,12 +13,16 @@ import pyodbc
 #Local Imports
 from app.environment import Environment
 from app.loop import StopFlag
-from app.startup import Reporter, run_bot, run_startup, start_process, stop_process
-from app_samples import Connector, CycleRecorder, at, bot_state, criticals, events, routines, services
+from app.startup import CRASH_DETAILS_CHARS, Reporter, report_crash, run_bot, run_startup, start_process, stop_process
+from app_samples import Connector, CycleRecorder, at, bot_state, criticals, events, lifecycle, routines, services
 from config.constants import DISCORD_ROUTES
 from cycle_samples import Notes
 from fills import catch_up
 from fills.handler import Alert
+import logger
+from monitoring import HealthReading
+from storage.events import insert_bot_event
+from storage.health import insert_health_status
 
 DOWN = pyodbc.OperationalError("08001", "TCP Provider: No connection could be made")
 PROD_PAPER = Environment(name="prod", trading_mode="paper", settings_file=".env")
@@ -48,9 +52,11 @@ def test_start_records_the_process_environment_and_commit(bot_conn):
 
     settings, reader = start(bot_conn, configure=configure, notes=notes)
 
-    assert events(bot_conn, "bot_started") == ["bot started on prod (paper) (commit cccccccccccc)"]
+    assert lifecycle(bot_conn, "bot_started") == [("bot", "c" * 40, "started on prod (paper)")]
     assert (configure.calls, reader, criticals(notes)) == ([("paper", "token", True, "bot")], "reader for bot", [])
-    assert routines(notes) == ["Noctis bot started on prod (paper) (commit cccccccccccc)."]
+    assert routines(notes) == ["Noctis bot started: PAPER · prod · data plan delayed · commit cccccccccccc · "
+                               "restart: first start."]
+    assert lifecycle(bot_conn, "restart_reason") == [("bot", None, "first start")]
     assert settings.cycle_seconds > 0
 
 def test_settings_problems_are_recorded_and_alerted_once(bot_conn):
@@ -58,23 +64,28 @@ def test_settings_problems_are_recorded_and_alerted_once(bot_conn):
     notes = Notes()
     raw = {"BUY_ORDER": "bogus", "STRATEGY_PRIORITY": [], "MARKET_DATA_PLAN": "delayed", "CYCLE_SECONDS": 0,
            "PREMARKET_JOB_TIME": "09:00", "NOTIFY_FAILED_REPORT_TIME": "16:30", "OVERRUN_ALERT_COUNT": 3,
-           "CALENDAR_MARGIN_DAYS": 10, "ENTRY_MODEL": "pass_all"}
+           "CALENDAR_MARGIN_DAYS": 10, "ENTRY_MODEL": "pass_all", "HEALTH_ROLLUP_TIME": "02:00",
+           "HEALTH_RAW_DAYS": 14, "DB_FULL_ALERT_PCT": 80, "DB_FULL_CLEAR_PCT": 75,
+           "HEALTH_QUERY_SECONDS": 10}
 
     settings, _ = start(bot_conn, raw=raw, notes=notes, extra_problems=["Strategy class Broken couldn't be built"])
 
     assert (settings.buy_order, settings.cycle_seconds) == ("strategy_priority", 60)
-    assert len(events(bot_conn, "settings_problem")) == 3
+    assert [process for process, _, _ in lifecycle(bot_conn, "settings_problem")] == ["bot"] * 3
     [alert] = criticals(notes)
     assert alert.count("\n- ") == 3 and "BUY_ORDER 'bogus'" in alert and "Broken" in alert
 
-def test_routing_problems_are_recorded(bot_conn):
-    """Save each Discord routing problem in bot_events (configure already alerted them)"""
+def test_routing_problems_are_recorded_and_alerted_with_the_setting_problems(bot_conn):
+    """Save each Discord routing problem in bot_events and list it in the one startup alert, after the settings"""
     notes = Notes()
 
-    start(bot_conn, configure=Configure(["paper: unknown kind 'x'"]), notes=notes)
+    start(bot_conn, configure=Configure(["paper: unknown kind 'x'"]), notes=notes,
+          extra_problems=["Strategy class Broken couldn't be built"])
 
-    assert events(bot_conn, "notifications_problem") == ["paper: unknown kind 'x'"]
-    assert criticals(notes) == []
+    assert lifecycle(bot_conn, "notifications_problem") == [("bot", None, "paper: unknown kind 'x'")]
+    assert criticals(notes) == ["Startup found problems; bad settings use safe values and bad Discord routes are "
+                                "skipped:\n- Strategy class Broken couldn't be built\n- Discord routing: paper: unknown "
+                                "kind 'x'"]
 
 def test_start_with_the_database_down_alerts_and_carries_on(bot_conn):
     """Alert that the startup couldn't be recorded and still return the settings and the reader"""
@@ -85,15 +96,21 @@ def test_start_with_the_database_down_alerts_and_carries_on(bot_conn):
     assert (settings is not None, reader) == (True, "reader for bot")
     assert len(criticals(notes)) == 1 and "bot_events" in criticals(notes)[0]
 
-def test_health_reader_that_fails_to_start_is_logged_not_raised(bot_conn, caplog):
-    """Return no reader, and log why, when the health reader can't start"""
+def test_health_reader_that_fails_to_start_gives_empty_readings_and_is_alerted(bot_conn, caplog):
+    """Return a reader whose readings are all empty, so heartbeats still prove the process runs; log and alert why"""
+    notes = Notes()
+
     def broken(process):
         raise ValueError("no disk")
 
-    _, reader = start(bot_conn, start_monitor=broken)
+    _, reader = start(bot_conn, start_monitor=broken, notes=notes)
 
-    assert reader is None
+    assert reader.read(bot_conn, ()) == HealthReading(process="bot", cpu_pct=None, memory_pct=None, disk_pct=None,
+                                                      api_calls=0, rate_limit_remaining=None, db_used_mb=None,
+                                                      db_max_mb=None)
     assert "no disk" in caplog.text
+    assert healths(notes) == ["The bot health reader couldn't start (ValueError: no disk); heartbeats are saved "
+                              "without readings until it restarts."]
 
 def test_startup_settles_orders_then_catches_up_fills(bot_conn):
     """Settle stuck orders before the fill catch-up, both with the broker, and send the catch-up's alerts"""
@@ -142,7 +159,7 @@ def test_bot_runs_startup_then_ticks_until_stopped_and_records_the_stop(bot_conn
     state = run_bot(run, settings, stop=stop, now=lambda: clock[0], sleep=sleep, install=lambda flag: None)
 
     assert (order, len(cycle.inputs), sorted(state.runnable)) == (["settle", "settle"], 1, ["buyer"])
-    assert events(bot_conn, "bot_stopped") == ["bot stopped (SIGTERM)"]
+    assert lifecycle(bot_conn, "bot_stopped") == [("bot", None, "SIGTERM")]
     assert routines(notes)[-1] == "Noctis bot stopped (SIGTERM)."
 
 def test_stop_during_startup_skips_the_loop(bot_conn):
@@ -153,7 +170,7 @@ def test_stop_during_startup_skips_the_loop(bot_conn):
     run_bot(run, bot_state().settings, stop=stop, now=lambda: at("10:00"), sleep=lambda seconds: None,
             install=lambda flag: None)
 
-    assert (cycle.inputs, events(bot_conn, "bot_stopped")) == ([], ["bot stopped (SIGINT)"])
+    assert (cycle.inputs, events(bot_conn, "bot_stopped")) == ([], ["SIGINT"])
 
 class ManualFillBroker:
     """Stands in for AlpacaBroker in the real catch-up: one filled buy Alpaca has that the database doesn't"""
@@ -196,10 +213,13 @@ def test_configure_that_raises_is_recorded_and_the_start_goes_on(bot_conn):
     def broken(environment, token, routes, *, process):
         raise RuntimeError("bad routes")
 
-    _, reader = start(bot_conn, configure=broken)
+    notes = Notes()
+
+    _, reader = start(bot_conn, configure=broken, notes=notes)
 
     assert events(bot_conn, "notifications_problem") == ["notifications.configure failed: RuntimeError: bad routes"]
     assert reader == "reader for bot"
+    assert "Discord routing: notifications.configure failed: RuntimeError: bad routes" in criticals(notes)[0]
 
 def test_fill_stream_starts_under_its_own_process_name(bot_conn):
     """Configure notifications for the fill stream and record its start under its own name"""
@@ -209,7 +229,7 @@ def test_fill_stream_starts_under_its_own_process_name(bot_conn):
                   notify=notes.send, configure=configure, start_monitor=lambda process: None)
 
     assert configure.calls == [("paper", None, True, "fill_stream")]
-    assert events(bot_conn, "bot_started") == ["fill_stream started on prod (paper) (commit dddddddddddd)"]
+    assert lifecycle(bot_conn, "bot_started") == [("fill_stream", "d" * 40, "started on prod (paper)")]
 
 def test_bot_ticks_on_the_cycle_seconds_it_was_started_with(bot_conn):
     """Tick on 30-second boundaries when CYCLE_SECONDS is 30, and send the loop's alerts through notify"""
@@ -240,7 +260,15 @@ def test_dev_start_posts_to_the_dev_discord_environment(bot_conn):
                   configure=configure, start_monitor=lambda process: None)
 
     assert configure.calls == [("dev", "token", True, "bot")]
-    assert events(bot_conn, "bot_started") == ["bot started on dev (paper) (commit eeeeeeeeeeee)"]
+    assert lifecycle(bot_conn, "bot_started") == [("bot", "e" * 40, "started on dev (paper)")]
+
+def test_start_with_an_unknown_commit_saves_no_commit(bot_conn):
+    """Save the start with no commit when git couldn't say which one runs"""
+
+    start_process("bot", DEV, token="token", git_commit="unknown", connect=Connector(bot_conn), notify=Notes().send,
+                  configure=Configure(), start_monitor=lambda process: None)
+
+    assert lifecycle(bot_conn, "bot_started") == [("bot", None, "started on dev (paper)")]
 
 def test_stop_before_the_services_exist_is_recorded(bot_conn):
     """Save bot_stopped and say so when the bot stops while it waits for its Alpaca keys"""
@@ -248,5 +276,67 @@ def test_stop_before_the_services_exist_is_recorded(bot_conn):
 
     stop_process(Reporter(connect=Connector(bot_conn), notify=notes.send), "bot", "SIGINT")
 
-    assert events(bot_conn, "bot_stopped") == ["bot stopped (SIGINT)"]
+    assert lifecycle(bot_conn, "bot_stopped") == [("bot", None, "SIGINT")]
     assert routines(notes) == ["Noctis bot stopped (SIGINT)."]
+
+def healths(notes: Notes) -> list:
+    """Every health message sent"""
+    return [message for kind, message in notes.sent if kind == "health"]
+
+def test_crash_before_the_restart_is_saved_and_sent_to_health(bot_conn):
+    """Save the restart reason and send a crash to health as well as routine"""
+    insert_bot_event(bot_conn, "bot_started", "started on prod (paper)", process="bot", git_commit="c" * 40)
+    insert_bot_event(bot_conn, "bot_crashed", "RuntimeError: boom", process="bot")
+    notes = Notes()
+
+    start(bot_conn, notes=notes)
+
+    assert lifecycle(bot_conn, "restart_reason") == [("bot", None, "crash: RuntimeError: boom")]
+    assert healths(notes) == ["Noctis bot restart: crash: RuntimeError: boom."]
+    assert routines(notes)[0].endswith("restart: crash: RuntimeError: boom.")
+
+def test_clean_stop_before_the_restart_isnt_sent_to_health(bot_conn):
+    """Send a clean stop only in the routine message"""
+    insert_bot_event(bot_conn, "bot_started", "started on prod (paper)", process="bot", git_commit="c" * 40)
+    insert_bot_event(bot_conn, "bot_stopped", "SIGINT", process="bot")
+    notes = Notes()
+
+    start(bot_conn, notes=notes)
+
+    assert healths(notes) == []
+    assert routines(notes)[0].endswith("restart: clean stop (SIGINT).")
+
+def test_restart_with_no_stop_record_names_the_last_heartbeat(bot_conn):
+    """Send an unknown restart to health with the process's last heartbeat in New York time"""
+    insert_bot_event(bot_conn, "bot_started", "started on prod (paper)", process="bot", git_commit="c" * 40)
+    insert_health_status(bot_conn, {"process": "bot", "recorded_at": at("10:31").replace(second=0),
+                                    "cpu_pct": None, "memory_pct": None, "disk_pct": None, "cycle_seconds": None,
+                                    "tickers_checked": None, "tickers_bad": None, "api_calls": 0,
+                                    "rate_limit_remaining": None, "errors": 0, "db_used_mb": None,
+                                    "db_max_mb": None})
+    notes = Notes()
+
+    start(bot_conn, notes=notes)
+
+    assert healths(notes) == ["Noctis bot restart: unknown: no stop record (killed, power loss or sleep), last "
+                              "heartbeat Wed Nov 25 10:31 ET."]
+
+def test_crash_is_saved_in_bot_events(bot_conn):
+    """Save a bot_crashed row with the process and the error, so the next start can say why it restarted"""
+
+    report_crash("bot", RuntimeError("bad key"), notify=lambda message: None, connect=Connector(bot_conn),
+                 entered=lambda: True)
+
+    assert lifecycle(bot_conn, "bot_crashed") == [("bot", None, "RuntimeError: bad key")]
+
+def test_crash_details_are_masked_before_they_are_cut(bot_conn):
+    """Mask a secret in the error before cutting the details to CRASH_DETAILS_CHARS, so no part of it is saved"""
+    secret = "s3cret-token-abcdef"
+    logger.mask(secret)
+    prefix = "RuntimeError: "
+    error = RuntimeError("x" * (CRASH_DETAILS_CHARS - len(prefix) - 5) + secret)
+
+    report_crash("bot", error, notify=lambda message: None, connect=Connector(bot_conn), entered=lambda: True)
+
+    saved = events(bot_conn, "bot_crashed")[0]
+    assert len(saved) <= CRASH_DETAILS_CHARS and secret[:5] not in saved

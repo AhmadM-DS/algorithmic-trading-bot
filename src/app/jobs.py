@@ -22,6 +22,7 @@ from engine import CycleInputs
 from execution import BrokerUnavailable
 from labels import label_alerts
 from logger import db_log, health_log, routine_log
+from monitoring import beat, rollup
 from storage.connections import to_db_time
 from storage.events import insert_bot_event
 from strategies import load_strategies, skip_alert
@@ -29,6 +30,7 @@ from watchlist import Watchlist, build_watchlist, restore_watchlist, sync_tradab
 
 JOB_FAILED = "job_failed"
 JOB_RECOVERED = "job_recovered"
+DATABASE_FULL = "database_full"
 
 class OrdersStillStuck(Exception):
     """Settling left bot orders stuck, so the audit waits: their fills would be recorded as manual"""
@@ -62,25 +64,28 @@ def with_connection(services: Services, action):
         except Exception as error:
             db_log.warning(f"Couldn't close a job's connection: {type(error).__name__}: {error}")
 
-def record_event(services: Services, event_type: str, details: str) -> bool:
-    """Save one bot_events row on its own connection; a failure (the database may be the problem) is only logged
+def record_event(services, event_type: str, details: str | None, *, process: str | None = None) -> bool:
+    """Save one bot_events row on its own connection; a failure (the database may be the problem) is only logged,
+    with its traceback
 
     Parameters:
-        services (Services): Where the connection comes from
+        services (Services | Reporter): Where the connection comes from
         event_type (str): What happened, e.g. "job_failed"
-        details (str): A readable description
+        details (str | None): A readable description
+        process (str | None): The process the row is about, None for none
 
     Returns:
         True if the row was saved
     """
     def save(conn):
-        insert_bot_event(conn, event_type, details)
+        insert_bot_event(conn, event_type, details, process=process)
         conn.commit()
 
     try:
         with_connection(services, save)
     except Exception as error:
-        db_log.warning(f"Couldn't save bot_events {event_type} ({details}): {type(error).__name__}: {error}")
+        db_log.warning(f"Couldn't save bot_events {event_type} ({details}): {type(error).__name__}: {error}",
+                       exc_info=error)
         return False
     return True
 
@@ -177,8 +182,18 @@ def _open_status(state: BotState, services: Services, now: datetime) -> bool:
     state.done["open_status"] = today
     return True
 
+def _alert_failed_writes(state: BotState, services: Services):
+    """Alert each save that started failing since the last cycle, and each that works again (DB-20, 6.5 D4)"""
+    alert = lambda message: services.notify("critical", message)
+    failing = set(state.cycle_state.failed_writes)
+    for name in sorted(failing):
+        state.write_watch.failed(name, f"Buys blocked: `{name}` saves are failing; exits still run.", alert)
+    for name in sorted(state.write_watch.failing - failing):
+        state.write_watch.recovered(name, f"`{name}` saves work again; they no longer block buys.", alert)
+
 def _cycle(state: BotState, services: Services, now: datetime) -> bool:
-    """Run one trading cycle while the market is open, with the startup-checked settings"""
+    """Run one trading cycle while the market is open, with the startup-checked settings; then alert the saves that
+    started or stopped failing, even when the cycle raised"""
     if not is_market_open(state.calendar, now):
         return False
     settings = state.settings
@@ -189,7 +204,10 @@ def _cycle(state: BotState, services: Services, now: datetime) -> bool:
                          connect=services.connect, retry=services.retry, buy_order=settings.buy_order,
                          strategy_priority=settings.strategy_priority, market_data_plan=settings.market_data_plan,
                          entry_model=settings.entry_model)
-    services.cycle(inputs, state.cycle_state)
+    try:
+        state.cycle_report = services.cycle(inputs, state.cycle_state)
+    finally:
+        _alert_failed_writes(state, services)
     return True
 
 def _close_status(state: BotState, services: Services, now: datetime) -> bool:
@@ -294,6 +312,54 @@ def _resend(state: BotState, services: Services, now: datetime) -> bool:
     services.retry()
     return True
 
+def _alert_database_full(state: BotState, services: Services, reading):
+    """Alert health once when the database reaches DB_FULL_ALERT_PCT of its limit and once when it's back under
+    DB_FULL_CLEAR_PCT, so a size hovering at the alert level doesn't flip; an unreadable size or limit changes
+    nothing (DB-20, 6.5 D4)"""
+    used_mb, max_mb = reading.db_used_mb, reading.db_max_mb
+    if used_mb is None or not max_mb:
+        return
+    settings = state.settings
+    percent = used_mb / max_mb * 100
+    level = settings.db_full_clear_pct if DATABASE_FULL in state.watch else settings.db_full_alert_pct
+    alert = lambda message: services.notify("health", message)
+    state.watch.update(DATABASE_FULL, percent < level,
+                       f"Database {percent:.0f}% full ({used_mb} of {max_mb} MB); the alert is at "
+                       f"{settings.db_full_alert_pct:g}%.",
+                       f"Database back under {settings.db_full_clear_pct:g}% full ({used_mb} of {max_mb} MB).", alert)
+
+def _heartbeat(state: BotState, services: Services, now: datetime) -> bool:
+    """Save this tick's heartbeat: the health readings and the cycle that ran since the last saved one (kept until a
+    heartbeat saves; 6.5 D2). Its queries wait at most HEALTH_QUERY_SECONDS"""
+    def save(conn):
+        conn.timeout = state.settings.health_query_seconds
+        reading = beat(conn, state.health_reader, (services.trading_client, services.data_client),
+                       state.cycle_report, now)
+        conn.commit()
+        return reading
+
+    reading = with_connection(services, save)
+    state.cycle_report = None
+    _alert_database_full(state, services, reading)
+    return True
+
+def _rollup(state: BotState, services: Services, now: datetime) -> bool:
+    """Archive the hours of heartbeats that ended over an hour ago and delete archived raw rows older than
+    HEALTH_RAW_DAYS, once a day from HEALTH_ROLLUP_TIME, in one transaction (6.5 D3)"""
+    settings = state.settings
+    if not daily_due(now, settings.health_rollup_time, state.done.get("rollup")):
+        return False
+
+    def archive(conn):
+        result = rollup(conn, now, settings.health_raw_days)
+        conn.commit()
+        return result
+
+    rolled, deleted = with_connection(services, archive)
+    health_log.info(f"Health archive: {rolled} hourly row(s) added, {deleted} raw row(s) deleted")
+    state.done["rollup"] = ny_date(now)
+    return True
+
 STRATEGIES = Job("strategies", _load_strategies, "Couldn't load the strategies",
                  "Exits still run; no strategy runs until they load (tried again each tick).",
                  "Strategies loaded: they run again.")
@@ -323,6 +389,10 @@ RESEND = Job("resend", _resend, "Couldn't resend the failed Discord messages", "
              "Failed Discord messages are resent again.")
 FAILED_REPORT = Job("failed_report", _failed_report, "Couldn't report the failed Discord messages",
                     "Tried again each tick.", "The failed-message report went out.")
+ROLLUP = Job("rollup", _rollup, "Couldn't archive the heartbeats", "Tried again each tick.",
+             "The heartbeats were archived.")
+HEARTBEAT = Job("heartbeat", _heartbeat, "Couldn't save the heartbeat", "Tried again each tick.",
+                "Heartbeats are saved again.")
 
 def run_job(state: BotState, services: Services, job: Job, now: datetime) -> bool:
     """Run one job; a failure is logged with its traceback, alerted and saved in bot_events once until it works
@@ -352,8 +422,8 @@ def run_job(state: BotState, services: Services, job: Job, now: datetime) -> boo
 def tick(state: BotState, services: Services, now: datetime):
     """Run one tick: strategies, calendar and tradable sync first; with a calendar, the cycle (before the watchlist,
     so a slow screener never delays exits), watchlist, open status, close status, the end-of-day audit, the shadow
-    labeler and the audit reminders; then the failed-message report, and a resend of failed messages when the cycle
-    didn't run (it resends its own)
+    labeler and the audit reminders; then the failed-message report, a resend of failed messages when the cycle
+    didn't run (it resends its own), the nightly heartbeat archive, and the heartbeat (every tick, after the cycle)
 
     Parameters:
         state (BotState): What the bot remembers; updated in place
@@ -372,4 +442,6 @@ def tick(state: BotState, services: Services, now: datetime):
     run_job(state, services, FAILED_REPORT, now)
     if not cycled:
         run_job(state, services, RESEND, now)
+    run_job(state, services, ROLLUP, now)
+    run_job(state, services, HEARTBEAT, now)
     routine_log.debug(f"Tick at {now:%H:%M:%S} UTC done")

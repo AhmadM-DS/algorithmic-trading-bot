@@ -13,6 +13,7 @@ import pytest
 #Local Imports
 import credentials
 from app import environment
+from app import environment
 from app.environment import (Environment, IdentityError, enter_environment, load_environment, pick_environment,
                              refuse)
 from logger import redact
@@ -252,14 +253,25 @@ def test_enter_environment_refuses_an_identity_problem():
     assert codes == [78]
     assert sent[0].startswith("Noctis fill_stream refused to start: Unknown environment 'staging'")
 
-def test_enter_environment_returns_the_loaded_environment(tmp_path):
-    """Return the environment the flag picked, loaded"""
+def test_enter_environment_returns_the_loaded_environment(tmp_path, monkeypatch):
+    """Return the environment the flag picked, loaded, and remember that this process entered it"""
+    monkeypatch.setattr(environment, "_current", None)
     write_settings(tmp_path, ".env.dev", DEV_SETTINGS)
+    before = environment.entered()
 
     env = enter_environment("bot", [], environ={},
                             load=lambda name: load_environment(name, root=tmp_path, environ={}, configure=Configure()))
 
-    assert env.name == "dev"
+    assert (env.name, before, environment.entered()) == ("dev", False, True)
+
+def test_refused_environment_is_never_entered(monkeypatch):
+    """Leave the process not entered when its environment is refused"""
+    monkeypatch.setattr(environment, "_current", None)
+
+    enter_environment("fill_stream", ["--env", "staging"], environ={}, notify=lambda message: None,
+                      exit=lambda code: None)
+
+    assert environment.entered() is False
 
 def test_settings_left_out_of_the_file_are_not_taken_from_the_shell(tmp_path):
     """Refuse a TRADING_MODE the settings file doesn't set, even when the shell has one (identity comes from the

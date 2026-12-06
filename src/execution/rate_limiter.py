@@ -74,6 +74,7 @@ class RateLimitedSession(requests.Session):
         self.limiter = limiter
         self.last_alert = None
         self.last_remaining = None
+        self.last_remaining_at = None
 
     def request(self, *args, **kwargs):
         kwargs.setdefault("timeout", ALPACA_TIMEOUT_SECONDS)
@@ -94,8 +95,8 @@ class RateLimitedSession(requests.Session):
                             f"kept the last count {self.last_remaining}")
             return response
 
-        self.last_remaining = remaining
         now = self.limiter.clock()
+        self.last_remaining, self.last_remaining_at = remaining, now
         if (remaining < RATE_LIMIT_ALERT_THRESHOLD
                 and (self.last_alert is None or now - self.last_alert > RATE_LIMIT_ALERT_COOLDOWN_SECONDS)):
             send_critical(f"Alpaca rate limit low: {remaining} calls left.")
@@ -106,8 +107,12 @@ class RateLimitedSession(requests.Session):
         """Return this session's call counts and Alpaca's last remaining count
 
         Returns:
-            An ApiUsage; last_remaining is None until Alpaca has sent a readable count
+            An ApiUsage; last_remaining is None until Alpaca has sent a readable count, and again once that count is
+            more than one window old (Alpaca resets it each window)
         """
+        remaining = self.last_remaining
+        if remaining is not None and self.limiter.clock() - self.last_remaining_at > self.limiter.window_seconds:
+            remaining = None
         return ApiUsage(calls_in_window=self.limiter.calls_in_window(),
-                        last_remaining=self.last_remaining,
+                        last_remaining=remaining,
                         total_calls=self.limiter.total_calls)

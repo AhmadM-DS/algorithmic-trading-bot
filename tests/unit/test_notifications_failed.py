@@ -384,6 +384,18 @@ def test_configure_reports_an_unknown_process(monkeypatch, tmp_path):
     assert len(problems) == 1
     assert list(tmp_path.iterdir()) == []
 
+def test_configure_without_saving_failed_messages_reports_nothing(monkeypatch, tmp_path):
+    """Save no failed messages and report no problem for a process that resends by checking again (the watchdog)"""
+    monkeypatch.setattr(notifications, "_notifier", notifications._notifier)
+    discord = FakeDiscord(down=True)
+
+    problems = notifications.configure("paper", "bot-token", ROUTES, process="watchdog", save_failed=False,
+                                       log_dir=tmp_path, http_post=discord, sleep=lambda s: None)
+    notifications.send("routine", "one")
+
+    assert problems == []
+    assert list(tmp_path.iterdir()) == []
+
 def test_unsent_holds_waiting_and_dropped_parts(log_path):
     """Return every part that never went out, waiting or dropped, but not the resent ones"""
     failed = FailedLog(log_path)

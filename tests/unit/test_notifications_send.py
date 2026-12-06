@@ -291,18 +291,18 @@ def test_configure_routes_later_sends(monkeypatch, tmp_path):
     assert problems == []
     assert discord.channels() == [HEALTH]
 
-def test_configure_reports_and_alerts_bad_entries(monkeypatch, tmp_path):
-    """Return each skipped entry and send one critical alert listing them, routing the rest"""
+def test_configure_returns_bad_entries_without_alerting_them(monkeypatch, tmp_path):
+    """Return each skipped entry for the caller to alert and record, and route the rest"""
     monkeypatch.setattr(notifications, "_notifier", notifications._notifier)
     discord = FakeDiscord()
     routes = {"paper": {"critical": CRITICAL, "health": "#health", "routine": ROUTINE}}
 
     problems = notifications.configure("paper", "bot-token", routes, process="bot", log_dir=tmp_path,
                                        http_post=discord, sleep=lambda s: None)
+    notifications.send("routine", "still routed")
 
-    assert len(problems) == 1
-    assert discord.channels() == [CRITICAL]
-    assert "health" in discord.calls[0]["content"]
+    assert len(problems) == 1 and "health" in problems[0]
+    assert discord.channels() == [ROUTINE]
 
 def test_configure_reports_an_environment_without_routes(monkeypatch, tmp_path, use_secrets):
     """Report an environment the table has no routes for, and still send critical through the webhook"""
@@ -312,6 +312,7 @@ def test_configure_reports_an_environment_without_routes(monkeypatch, tmp_path, 
 
     problems = notifications.configure("staging", "bot-token", ROUTES, process="bot", log_dir=tmp_path,
                                        http_post=discord, sleep=lambda s: None)
+    notifications.send("critical", "Act now")
 
     assert len(problems) == 1
     assert discord.channels() == ["webhook"]

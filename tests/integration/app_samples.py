@@ -12,6 +12,7 @@ from app.state import BotState, Services
 from cycle_samples import CycleConnection, Notes
 from engine_samples import CALENDAR, Buyer, ny
 from labels import LabelRun
+from monitoring import HealthReading
 
 WEDNESDAY = date(2026, 11, 25)
 
@@ -48,13 +49,35 @@ class CalendarSource:
         return dict(self.calendar)
 
 class CycleRecorder:
-    """Stands in for run_cycle: keeps each tick's inputs"""
+    """Stands in for run_cycle: keeps each tick's inputs and returns report (None by default), or each in failed_writes
+    order: a set of names to put in the cycle state's failed_writes on that cycle"""
 
-    def __init__(self):
+    def __init__(self, report=None, failed_writes=()):
         self.inputs = []
+        self.report = report
+        self.failed_writes = list(failed_writes)
 
     def __call__(self, inputs, state):
         self.inputs.append(inputs)
+        if self.failed_writes:
+            state.failed_writes.clear()
+            state.failed_writes.update(self.failed_writes.pop(0))
+        return self.report
+
+class HealthReaderFake:
+    """Stands in for monitoring's HealthReader: returns reading (every value filled by default) with the queued
+    database sizes (used_mb, max_mb) in turn, and keeps the clients of each read"""
+
+    def __init__(self, sizes=(), process="bot"):
+        self.sizes = list(sizes)
+        self.process = process
+        self.clients = []
+
+    def read(self, conn, clients):
+        self.clients.append(list(clients))
+        used_mb, max_mb = self.sizes.pop(0) if self.sizes else (120, 2048)
+        return HealthReading(process=self.process, cpu_pct=12.5, memory_pct=40.0, disk_pct=70.0, api_calls=31,
+                             rate_limit_remaining=168, db_used_mb=used_mb, db_max_mb=max_mb)
 
 AUDIT_PARAMETERS = ("conn", "broker", "now", "calendar", "watch")
 REMINDER_PARAMETERS = ("conn", "now", "calendar", "watch")
@@ -115,16 +138,22 @@ def services(conn, *, notes=None, broker=None, calendar=None, cycle=None, screen
                     (lambda: 0), audit=audit or audit_recorder(), reminders=reminders or reminder_recorder(),
                     unsettled=unsettled or (lambda conn, now, **kwargs: []), label=label or label_recorder())
 
-def bot_state(**changes) -> BotState:
-    """A fresh BotState with constants.py's settings, some changed"""
+def bot_state(health_reader=None, **changes) -> BotState:
+    """A fresh BotState with constants.py's settings, some changed, and a fake health reader"""
     settings, _ = check_app_settings({**configured(), **changes})
-    return BotState(settings=settings)
+    return BotState(settings=settings, health_reader=health_reader or HealthReaderFake())
 
 def events(conn, event_type: str) -> list:
     """The details of every bot_events row of one type, oldest first"""
     rows = conn.execute("SELECT details FROM bot_events WHERE event_type = ? ORDER BY bot_event_id",
                         (event_type,)).fetchall()
     return [row.details for row in rows]
+
+def lifecycle(conn, event_type: str) -> list:
+    """(process, git_commit, details) of every bot_events row of one type, oldest first"""
+    rows = conn.execute("SELECT process, git_commit, details FROM bot_events WHERE event_type = ? "
+                        "ORDER BY bot_event_id", (event_type,)).fetchall()
+    return [(row.process, row.git_commit, row.details) for row in rows]
 
 def criticals(notes: Notes) -> list:
     """Every critical message sent"""

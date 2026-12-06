@@ -152,6 +152,44 @@ def test_session_keeps_last_remaining_when_header_missing(limiter, responses):
 
     assert session.usage().last_remaining == 150
 
+def test_session_remaining_is_none_once_older_than_window(limiter, responses, clock):
+    """Report no remaining count once Alpaca's last count is more than one window old, since it resets each window"""
+    queue, alerts = responses
+    queue.append({"X-RateLimit-Remaining": "150"})
+    session = make_session(limiter)
+    session.request("GET", "https://paper-api.alpaca.markets/v2/clock")
+    clock.now += 61
+
+    usage = session.usage()
+
+    assert usage.last_remaining is None
+
+def test_session_keeps_remaining_exactly_window_old(limiter, responses, clock):
+    """Still report a count exactly one window old, the same edge calls_in_window uses"""
+    queue, alerts = responses
+    queue.append({"X-RateLimit-Remaining": "150"})
+    session = make_session(limiter)
+    session.request("GET", "https://paper-api.alpaca.markets/v2/clock")
+    clock.now += 60
+
+    usage = session.usage()
+
+    assert usage.last_remaining == 150
+
+def test_session_remaining_ages_from_when_alpaca_sent_it(limiter, responses, clock):
+    """Age a kept count from the answer that carried it, not from later calls that had no header"""
+    queue, alerts = responses
+    queue.extend([{"X-RateLimit-Remaining": "150"}, {}])
+    session = make_session(limiter)
+    session.request("GET", "https://paper-api.alpaca.markets/v2/clock")
+    clock.now += 50
+    session.request("GET", "https://paper-api.alpaca.markets/v2/clock")
+    clock.now += 11
+
+    usage = session.usage()
+
+    assert usage.last_remaining is None
+
 @pytest.mark.parametrize("header", ["abc", "", "12.5"])
 def test_session_ignores_malformed_remaining_header(limiter, responses, header):
     """Return Alpaca's answer and keep the last count when the remaining header isn't a whole number"""
