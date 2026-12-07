@@ -16,7 +16,7 @@ from engine import CycleInputs, CycleState
 from engine_samples import CALENDAR, LIVE_PROFILE, Buyer, FakeDataClient, Seller, TradingBroker, ny
 from execution.broker import BrokerUnavailable
 from exit_samples import bracket_position
-from fill_samples import FailingConnection
+from fill_samples import FailingConnection, FailingCursor
 from ml import PassAll
 from risk_samples import FakeBroker, add_strategy
 from watchlist import Watchlist
@@ -32,6 +32,9 @@ def criticals(monkeypatch):
     monkeypatch.setattr("exits.close.send_critical", sent.append)
     monkeypatch.setattr("exits.sweep.send_critical", sent.append)
     return sent
+
+PROBE_DENIED = pyodbc.ProgrammingError("42000", "The INSERT permission was denied on the object 'orders'")
+"""What a probe whose order insert is refused raises (inputs(probe_error=...))"""
 
 PREVIOUS_CLOSE = ny("2026-11-25 10:00")
 """The candle before NOW's: strategies that ran on it are due again at NOW"""
@@ -52,6 +55,56 @@ class CycleConnection(FailingConnection):
     def close(self):
         self.closed += 1
 
+class ProbeSavepoint:
+    """The orders probe's own connection in a cycle test: the test's one transaction behind a savepoint, so its
+    rollback undoes only the probe; commits counted and never made, close does nothing; with error, its order
+    insert raises it"""
+
+    def __init__(self, conn, error=None):
+        self._conn, self.error = conn, error
+        self.commits = 0
+        self.timeout = None
+        self.autocommit = False
+        conn.execute("SAVE TRANSACTION orders_probe;")
+
+    def _check(self, sql):
+        if self.error is not None and sql.lstrip().startswith("INSERT INTO orders"):
+            raise self.error
+
+    def execute(self, sql, *params):
+        self._check(sql)
+        return self._conn.execute(sql, *params)
+
+    def cursor(self):
+        return FailingCursor(self._conn.cursor(), self)
+
+    def commit(self):
+        self.commits += 1
+
+    def rollback(self):
+        self._conn.execute("ROLLBACK TRANSACTION orders_probe;")
+
+    def close(self):
+        pass
+
+class Opener:
+    """A cycle's connect: the cycle's connection on the first call, a ProbeSavepoint on each later one (over
+    probe_conn if given, else the cycle's connection)"""
+
+    def __init__(self, conn, probe_error=None, probe_conn=None):
+        self.conn, self.probe_error = conn, probe_error
+        self.probe_conn = probe_conn or conn
+        self.opened = False
+        self.probes = []
+
+    def __call__(self):
+        if not self.opened:
+            self.opened = True
+            return self.conn
+        probe = ProbeSavepoint(self.probe_conn, self.probe_error)
+        self.probes.append(probe)
+        return probe
+
 class Notes:
     """Stands in for notifications.send: keeps every (kind, message)"""
 
@@ -64,14 +117,16 @@ class Notes:
 
 def inputs(conn, runnable, *, now=NOW, broker=None, notes=None, retries=None, connect=None, data_client=None,
            watchlist=("AAPL",), profile=LIVE_PROFILE, buy_order="strategy_priority",
-           strategy_priority=(), market_data_plan="live", entry_model=None, screened=()) -> CycleInputs:
-    """One tick's inputs at NOW with AAPL on the watchlist (and pass_all in the entry slot unless entry_model is given)"""
+           strategy_priority=(), market_data_plan="live", entry_model=None, screened=(),
+           probe_error=None) -> CycleInputs:
+    """One tick's inputs at NOW with AAPL on the watchlist (and pass_all in the entry slot unless entry_model is given);
+    unless connect is given, the orders probe gets a ProbeSavepoint whose order insert raises probe_error if given"""
     return CycleInputs(trading_client=object(), data_client=data_client or FakeDataClient("AAPL"),
                        broker=broker or FakeBroker(), calendar=CALENDAR,
                        watchlist=Watchlist(tuple(watchlist), frozenset(screened)),
                        runnable=runnable, now=now, git_commit="a" * 40,
                        profile=profile, trading_mode="PAPER", notify=(notes or Notes()).send,
-                       connect=connect or (lambda: conn),
+                       connect=connect or Opener(conn, probe_error),
                        retry=(lambda: retries.append(1) or 0) if retries is not None else (lambda: 0),
                        buy_order=buy_order, strategy_priority=tuple(strategy_priority),
                        market_data_plan=market_data_plan, entry_model=entry_model or PassAll())

@@ -130,7 +130,8 @@ def test_shadow_buy_never_reaches_place_order(bot_conn):
     assert (broker.buys(), orders) == ([], 0)
 
 def test_buy_whose_order_answer_cannot_be_saved_blocks_the_rest_of_the_cycle(bot_conn):
-    """Block the cycle's remaining buys when a buy reached Alpaca but its answer couldn't be saved"""
+    """Block the cycle's remaining buys when a buy reached Alpaca but its answer couldn't be saved, and record it as
+    "order_answers" (a save after the send, which the orders probe never clears)"""
     for name in ("alpha", "buyer"):
         add_strategy(bot_conn, name=name, mode="live")
     denied = pyodbc.ProgrammingError("42000", "The UPDATE permission was denied on the object 'orders'")
@@ -140,7 +141,7 @@ def test_buy_whose_order_answer_cannot_be_saved_blocks_the_rest_of_the_cycle(bot
                      {"alpha": Alpha(), "buyer": Buyer()}, data_client=priced("AAPL"), broker=broker), state)
 
     assert (len(broker.buys()), saved_signals(bot_conn)[-1][5], state.failed_writes) == \
-        (1, "database_write_failed", {"orders"})
+        (1, "database_write_failed", {"order_answers"})
 
 def test_buy_whose_order_step_raises_blocks_the_rest_of_the_cycle(bot_conn, monkeypatch):
     """Block the cycle's remaining buys when sending an approved buy hits a bug (it may already be at Alpaca)"""

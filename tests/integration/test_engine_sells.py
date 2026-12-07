@@ -13,9 +13,10 @@ import pytest
 import requests
 
 #Local Imports
-from cycle_samples import (ANSWER_DENIED, ANSWER_SQL, LOST, SIGNALS_DENIED, BadPriceSeller, CycleConnection, Notes,
-                           OneShareRead, OtherSeller, SoldByHand, at, cancelled, criticals, held_by_seller, inputs,
-                           priced, saved_signals, seen_before, sell_order, sell_rows, two_holders, two_positions)
+from cycle_samples import (ANSWER_DENIED, ANSWER_SQL, LOST, PROBE_DENIED, SIGNALS_DENIED, BadPriceSeller,
+                           CycleConnection, Notes, OneShareRead, OtherSeller, SoldByHand, at, cancelled, criticals,
+                           held_by_seller, inputs, priced, saved_signals, seen_before, sell_order, sell_rows,
+                           two_holders, two_positions)
 from engine import CycleState, run_cycle
 from engine_samples import Buyer, FakeDataClient, Seller, TradingBroker, ny
 from execution.broker import BrokerUnavailable, OrderRejected
@@ -23,15 +24,60 @@ from exit_samples import bracket_position
 from risk_samples import add_strategy
 
 def test_approved_sell_closes_the_position_with_its_signal_and_clears_a_failed_order_write(bot_conn):
-    """Close the position through close_position with its signal, and let that saved order clear "orders" """
+    """Close the position through close_position with its signal, and let that saved order clear "orders" (the
+    orders probe can't, so only the sell does)"""
     sample = held_by_seller(bot_conn)
     broker, state = TradingBroker(sample["orders"], positions={"AAPL": 10}), seen_before()
     state.failed_writes.add("orders")
 
-    run_cycle(inputs(CycleConnection(bot_conn), {"seller": Seller()}, data_client=priced("AAPL"), broker=broker),
-              state)
+    run_cycle(inputs(CycleConnection(bot_conn), {"seller": Seller()}, data_client=priced("AAPL"), broker=broker,
+                     probe_error=PROBE_DENIED), state)
 
     assert (broker.sells(), sell_order(bot_conn), state.failed_writes) == ([("AAPL", 10)], (True, "signal", 10), set())
+
+def test_sell_that_saves_in_full_clears_a_failed_order_answer_write(bot_conn):
+    """Clear "order_answers" (and "orders") once a sell's order and answer both save"""
+    sample = held_by_seller(bot_conn)
+    broker, state = TradingBroker(sample["orders"], positions={"AAPL": 10}), seen_before()
+    state.failed_writes.update({"orders", "order_answers"})
+
+    run_cycle(inputs(CycleConnection(bot_conn), {"seller": Seller()}, data_client=priced("AAPL"), broker=broker,
+                     probe_error=PROBE_DENIED), state)
+
+    assert (broker.sells(), state.failed_writes) == ([("AAPL", 10)], set())
+
+class FailsOnce(CycleConnection):
+    """A CycleConnection whose failing statement fails only the first time"""
+
+    def _check(self, sql):
+        try:
+            super()._check(sql)
+        except pyodbc.Error:
+            self.sql = "never runs"
+            raise
+
+def test_sell_that_saves_in_full_never_clears_an_order_answer_write_from_its_own_cycle(bot_conn):
+    """Keep "order_answers" failing when the first position's cancels couldn't be saved and the second position's
+    sell then saved in full in the same cycle, so DB-20 alerts it after the cycle"""
+    broker, state = TradingBroker(two_positions(bot_conn), positions={"AAPL": 20}), seen_before()
+    denied = pyodbc.ProgrammingError("42000", "The UPDATE permission was denied on the object 'orders'")
+
+    run_cycle(inputs(FailsOnce(bot_conn, "UPDATE orders SET alpaca_order_id = COALESCE", denied),
+                     {"seller": Seller()}, data_client=priced("AAPL"), broker=broker), state)
+
+    assert (broker.sells(), state.failed_writes) == ([("AAPL", 10)], {"order_answers"})
+
+def test_signal_sell_whose_cancels_cannot_be_saved_records_a_failed_order_answer_write(bot_conn):
+    """Record "order_answers" (never cleared by the orders probe) when a signal sell's legs were cancelled at Alpaca
+    but saving their answers failed, and send no sell"""
+    sample = held_by_seller(bot_conn)
+    broker, state = TradingBroker(sample["orders"], positions={"AAPL": 10}), seen_before()
+    denied = pyodbc.ProgrammingError("42000", "The UPDATE permission was denied on the object 'orders'")
+
+    run_cycle(inputs(CycleConnection(bot_conn, "UPDATE orders SET alpaca_order_id = COALESCE", denied),
+                     {"seller": Seller()}, data_client=priced("AAPL"), broker=broker), state)
+
+    assert (broker.sells(), state.failed_writes) == ([], {"order_answers"})
 
 def test_sell_without_a_snapshot_is_saved_taken_and_sent(bot_conn):
     """With no risk snapshot, save a held sell as taken with the shares held and send it through close_position"""
@@ -149,13 +195,26 @@ def test_sell_goes_out_when_the_price_outage_cannot_be_recorded(bot_conn):
     assert broker.sells() == [("AAPL", 10)]
 
 def test_exit_sell_that_saves_its_order_clears_a_failed_order_write(bot_conn):
-    """Clear "orders" once the exit sweep saves an order row, so buys aren't blocked until a restart"""
+    """Clear "orders" once the exit sweep saves an order row, so buys aren't blocked until a restart (the orders
+    probe can't, so only the sweep does)"""
     other_id = add_strategy(bot_conn, name="other", mode="live")
     leftover = bracket_position(bot_conn, other_id, shares=10, number=1, opened_at=datetime(2026, 11, 24, 15, 0))
     broker, state = TradingBroker(leftover["orders"], positions={"AAPL": 10}), seen_before()
     state.failed_writes.add("orders")
 
-    run_cycle(inputs(CycleConnection(bot_conn), {}, broker=broker), state)
+    run_cycle(inputs(CycleConnection(bot_conn), {}, broker=broker, probe_error=PROBE_DENIED), state)
+
+    assert (broker.sells(), state.failed_writes) == ([("AAPL", 10)], set())
+
+def test_exit_sell_that_saves_in_full_clears_a_failed_order_answer_write(bot_conn):
+    """Clear "order_answers" (and "orders") once the exit sweep saves a sell in full: with buys blocked, a sell is
+    the only way it clears short of a restart"""
+    other_id = add_strategy(bot_conn, name="other", mode="live")
+    leftover = bracket_position(bot_conn, other_id, shares=10, number=1, opened_at=datetime(2026, 11, 24, 15, 0))
+    broker, state = TradingBroker(leftover["orders"], positions={"AAPL": 10}), seen_before()
+    state.failed_writes.update({"orders", "order_answers"})
+
+    run_cycle(inputs(CycleConnection(bot_conn), {}, broker=broker, probe_error=PROBE_DENIED), state)
 
     assert (broker.sells(), state.failed_writes) == ([("AAPL", 10)], set())
 

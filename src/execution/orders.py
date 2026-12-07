@@ -6,15 +6,20 @@ Place one order: save it, send it to Alpaca with safe retries, and record Alpaca
 #Standard Library
 import secrets
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
+
+#Third Party Libraries
+import pyodbc
 
 #Local Imports
 from config.constants import ORDER_RETRY_WAITS, STUCK_ORDER_SECONDS, TIME_IN_FORCE
 from execution.broker import BrokerUnavailable, DuplicateOrder, OrderRejected
 from logger import trades_log
 from notifications import send_critical
+from storage.connections import is_connection_error
 from storage.orders import (get_stuck_orders, insert_order, save_broker_answer, save_rejection,
                             set_order_status)
 from watchlist.tradable import is_not_tradable_rejection, mark_not_tradable
@@ -23,6 +28,22 @@ CENT = Decimal("0.01")
 SUB_PENNY = Decimal("0.0001")
 CLIENT_ORDER_ID_LENGTH = 128
 LEG_EXIT_REASONS = {"stop": "stop_loss", "limit": "take_profit"}
+
+class AnswerNotSaved(pyodbc.Error):
+    """What Alpaca answered couldn't be saved after something was done there (an order sent: its answer, legs,
+    rejection or "unknown"; legs cancelled by a close): the database may not match Alpaca. Carries the original
+    error's arguments"""
+
+@contextmanager
+def saving_the_answer():
+    """Raise a data error from a save after something was done at Alpaca (an order sent, legs cancelled) as
+    AnswerNotSaved; a lost connection is raised as it is"""
+    try:
+        yield
+    except pyodbc.Error as error:
+        if is_connection_error(error):
+            raise
+        raise AnswerNotSaved(*error.args) from error
 
 @dataclass(frozen=True)
 class OrderRequest:
@@ -204,7 +225,10 @@ def place_order(request: OrderRequest, conn, broker, now: datetime | None = None
 
     The row is saved and committed before anything is sent, so an order can't exist at Alpaca with no
     record. Buys go as bracket orders (stop-loss + take-profit legs); sells as plain market orders.
-    Never raises for something Alpaca did: a rejection or no answer comes back as the result's status.
+    Never raises for something Alpaca did: a rejection or no answer comes back as the result's status. A database
+    error saving the row before the send is raised as it is (nothing was sent); one saving what Alpaca answered is
+    raised as AnswerNotSaved (the order may be at Alpaca); a lost connection is always raised as it is. What Alpaca
+    answered is logged (and a rejection or no answer alerted) before it's saved, so a failed save never hides it.
 
     Parameters:
         request (OrderRequest): The order to place
@@ -247,30 +271,33 @@ def place_order(request: OrderRequest, conn, broker, now: datetime | None = None
     try:
         answer = _submit_with_retries(send, broker, client_order_id, waits, sleep)
     except OrderRejected as error:
-        save_rejection(conn, order_id, str(error))
-        if is_not_tradable_rejection(str(error)):
-            mark_not_tradable(conn, request.ticker, str(error))
-        conn.commit()
         trades_log.warning(f"Rejected {client_order_id}: {error}")
         send_critical(f"Order rejected: {request.strategy} {request.side} {request.quantity} {request.ticker}. "
                       f"Alpaca said: {error}")
+        with saving_the_answer():
+            save_rejection(conn, order_id, str(error))
+            if is_not_tradable_rejection(str(error)):
+                mark_not_tradable(conn, request.ticker, str(error))
+            conn.commit()
         return OrderResult(status="rejected", order_id=order_id, client_order_id=client_order_id,
                            reject_reason=str(error))
 
     if answer is None:
-        set_order_status(conn, order_id, "unknown")
-        conn.commit()
         trades_log.error(f"No answer for {client_order_id} after {len(waits) + 1} tries; status unknown")
         send_critical(f"Order status unknown: {request.strategy} {request.side} {request.quantity} {request.ticker} "
                       f"({client_order_id}). Alpaca didn't answer; the bot will look it up next cycle.")
+        with saving_the_answer():
+            set_order_status(conn, order_id, "unknown")
+            conn.commit()
         return OrderResult(status="unknown", order_id=order_id, client_order_id=client_order_id)
 
-    save_broker_answer(conn, order_id, answer.alpaca_order_id, answer.status, answer.filled_quantity,
-                       answer.filled_price)
-    _save_legs(conn, answer, order_id, request.strategy_id, request.ticker_id, request.signal_id, now)
-    conn.commit()
     trades_log.info(f"Alpaca has {client_order_id}: {answer.status} ({answer.alpaca_order_id}, "
                     f"{len(answer.legs)} legs)")
+    with saving_the_answer():
+        save_broker_answer(conn, order_id, answer.alpaca_order_id, answer.status, answer.filled_quantity,
+                           answer.filled_price)
+        _save_legs(conn, answer, order_id, request.strategy_id, request.ticker_id, request.signal_id, now)
+        conn.commit()
     return OrderResult(status=answer.status, order_id=order_id, client_order_id=client_order_id,
                        alpaca_order_id=answer.alpaca_order_id)
 

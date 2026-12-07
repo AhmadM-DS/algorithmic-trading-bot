@@ -12,7 +12,7 @@ from decimal import Decimal
 #Local Imports
 from config.constants import CANCEL_WAIT_SECONDS
 from execution.broker import BrokerUnavailable, OrderRejected
-from execution.orders import OrderRequest, OrderResult, place_order
+from execution.orders import OrderRequest, OrderResult, place_order, saving_the_answer
 from exits.shares import ShareBook
 from logger import trades_log
 from notifications import send_critical
@@ -86,13 +86,15 @@ def _cancel_and_wait(broker, working: list, wait_seconds: int, sleep) -> tuple:
     return answers, pending
 
 def _save_answers(conn, working: list, answers: dict):
-    """Copy Alpaca's answers onto the orders' rows and commit, so a restart sees the cancels"""
-    for order in working:
-        answer = answers.get(order["alpaca_order_id"])
-        if answer is not None:
-            update_order_from_broker(conn, order["order_id"], answer.alpaca_order_id, answer.status,
-                                     answer.filled_quantity, answer.filled_price)
-    conn.commit()
+    """Copy Alpaca's answers onto the orders' rows and commit, so a restart sees the cancels; a data error is raised
+    as AnswerNotSaved (the legs were already cancelled at Alpaca)"""
+    with saving_the_answer():
+        for order in working:
+            answer = answers.get(order["alpaca_order_id"])
+            if answer is not None:
+                update_order_from_broker(conn, order["order_id"], answer.alpaca_order_id, answer.status,
+                                         answer.filled_quantity, answer.filled_price)
+        conn.commit()
 
 def close_position(position: dict, exit_reason: str, conn, broker, *, book: ShareBook | None = None, price=None,
                    now: datetime | None = None, watch=None, wait_seconds: int = CANCEL_WAIT_SECONDS,

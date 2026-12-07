@@ -66,7 +66,7 @@ def test_settings_problems_are_recorded_and_alerted_once(bot_conn):
            "PREMARKET_JOB_TIME": "09:00", "NOTIFY_FAILED_REPORT_TIME": "16:30", "OVERRUN_ALERT_COUNT": 3,
            "CALENDAR_MARGIN_DAYS": 10, "ENTRY_MODEL": "pass_all", "HEALTH_ROLLUP_TIME": "02:00",
            "HEALTH_RAW_DAYS": 14, "DB_FULL_ALERT_PCT": 80, "DB_FULL_CLEAR_PCT": 75,
-           "HEALTH_QUERY_SECONDS": 10}
+           "HEALTH_QUERY_SECONDS": 10, "ORDERS_PROBE_SECONDS": 5}
 
     settings, _ = start(bot_conn, raw=raw, notes=notes, extra_problems=["Strategy class Broken couldn't be built"])
 

@@ -242,6 +242,14 @@ def test_cycle_gets_the_checked_settings_and_the_services(bot_conn):
                                                                   "PAPER", True)
     assert inputs.profile == state.settings.profile
 
+def test_cycle_gets_the_checked_orders_probe_seconds(bot_conn):
+    """Hand the cycle ORDERS_PROBE_SECONDS from the startup-checked settings, for the probe's query timeout"""
+    cycle = CycleRecorder()
+
+    tick(bot_state(ORDERS_PROBE_SECONDS=4), services(bot_conn, cycle=cycle), at("10:00"))
+
+    assert [inputs.orders_probe_seconds for inputs in cycle.inputs] == [4]
+
 def test_open_status_goes_out_once_at_the_first_open_tick(bot_conn):
     """Send one market-open message on the day's first open tick"""
     notes = Notes()

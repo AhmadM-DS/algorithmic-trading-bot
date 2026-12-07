@@ -4,6 +4,7 @@ Read and write the orders table
 """
 
 #Standard Library
+import secrets
 from datetime import datetime
 from decimal import Decimal
 
@@ -14,6 +15,7 @@ from storage.fills import FINAL_STATUSES
 REJECT_REASON_LENGTH = 256
 STUCK_STATUSES = ("submitting", "unknown")
 DONE_STATUSES = FINAL_STATUSES + ("not_sent",)
+PROBE_STATUS = "probe"
 
 def _check_one_row(cursor, order_id: int):
     """Raise if an update didn't change exactly one order"""
@@ -64,8 +66,31 @@ def insert_order(conn, *, client_order_id: str, side: str, quantity: int, order_
          request_price, strategy_id, ticker_id, signal_id, position_id, parent_order_id, exit_reason),
     )
     order_id = cursor.fetchone()[0]
-    db_log.debug(f"orders saved: {client_order_id} as order_id {order_id} ({status})")
+    db_log.debug(f"orders row inserted (the caller commits): {client_order_id} as order_id {order_id} ({status})")
     return order_id
+
+def insert_probe_order(conn, now: datetime, time_in_force: str) -> int | None:
+    """Insert one probe order (a buy of 1 under the lowest strategy_id and ticker_id, status "probe") through
+    insert_order, to learn whether an order row can be saved; the caller must roll it back. Doesn't commit.
+
+    Parameters:
+        conn (Connection): An open database connection that's never committed
+        now (datetime): The UTC time to save it with
+        time_in_force (str): One of TIME_IN_FORCE's values
+
+    Returns:
+        The probe's order_id, or None when there's no strategies or tickers row to borrow (nothing inserted)
+
+    Raises:
+        pyodbc.Error if the row can't be saved
+    """
+    strategy_id = conn.execute("SELECT MIN(strategy_id) FROM strategies").fetchone()[0]
+    ticker_id = conn.execute("SELECT MIN(ticker_id) FROM tickers").fetchone()[0]
+    if strategy_id is None or ticker_id is None:
+        return None
+    return insert_order(conn, client_order_id=f"{PROBE_STATUS}-{secrets.token_hex(8)}", side="buy", quantity=1,
+                        order_type="market", time_in_force=time_in_force, submitted_at=now, status=PROBE_STATUS,
+                        strategy_id=strategy_id, ticker_id=ticker_id)
 
 def save_broker_answer(conn, order_id: int, alpaca_order_id: str, status: str, filled_quantity: int,
                        filled_price: Decimal | None):

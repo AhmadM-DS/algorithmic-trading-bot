@@ -10,7 +10,7 @@ import math
 
 #Local Imports
 from config import constants
-from config.constants import MARKET_DATA_PROFILES
+from config.constants import MARKET_DATA_PROFILES, ORDERS_PROBE_MAX_SECONDS
 from engine.ordering import BUY_ORDERS
 from logger import health_log
 from ml import ENTRY_MODELS, PassAll
@@ -20,7 +20,7 @@ FALLBACKS = {"BUY_ORDER": BUY_ORDERS[0], "STRATEGY_PRIORITY": (), "MARKET_DATA_P
              "CALENDAR_MARGIN_DAYS": 10, "ENTRY_MODEL": PassAll.NAME, "HEALTH_ROLLUP_TIME": "02:00",
              "HEALTH_RAW_DAYS": 14, "DB_FULL_ALERT_PCT": 80, "DB_FULL_CLEAR_PCT": 75,
              "HEALTH_QUERY_SECONDS": 10, "WATCHDOG_START": "09:00", "WATCHDOG_END": "16:30",
-             "WATCHDOG_STALE_MINUTES": 5}
+             "WATCHDOG_STALE_MINUTES": 5, "ORDERS_PROBE_SECONDS": 5}
 TIME_FORMAT = "%H:%M"
 
 @dataclass(frozen=True)
@@ -41,6 +41,7 @@ class AppSettings:
     db_full_alert_pct: float = 80
     db_full_clear_pct: float = 75
     health_query_seconds: int = 10
+    orders_probe_seconds: int = 5
 
 @dataclass(frozen=True)
 class WatchdogSettings:
@@ -150,13 +151,16 @@ def check_app_settings(raw: dict, profiles: dict = MARKET_DATA_PROFILES, entry_m
                               f"{raw.get('DB_FULL_ALERT_PCT')}; using {full_pct} and {clear_pct}")
     query_seconds = check.pick("HEALTH_QUERY_SECONDS", lambda value: _is_int(value) and value >= 1,
                                "a whole number of 1 or more")
+    probe_seconds = check.pick("ORDERS_PROBE_SECONDS",
+                               lambda value: _is_int(value) and 1 <= value <= ORDERS_PROBE_MAX_SECONDS,
+                               f"a whole number from 1 to {ORDERS_PROBE_MAX_SECONDS}")
     settings = AppSettings(buy_order=buy_order, strategy_priority=priority, market_data_plan=plan,
                            profile=profiles[plan], cycle_seconds=cycle_seconds,
                            premarket_job_time=_parse_time(premarket), failed_report_time=_parse_time(report),
                            overrun_alert_count=overruns, calendar_margin_days=margin, entry_model=entry_model,
                            health_rollup_time=_parse_time(rollup), health_raw_days=raw_days,
                            db_full_alert_pct=full_pct, db_full_clear_pct=clear_pct,
-                           health_query_seconds=query_seconds)
+                           health_query_seconds=query_seconds, orders_probe_seconds=probe_seconds)
     return settings, check.problems
 
 def check_watchdog_settings(raw: dict) -> tuple:
