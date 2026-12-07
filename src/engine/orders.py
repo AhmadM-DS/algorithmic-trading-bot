@@ -17,14 +17,15 @@ from config.constants import TIME_IN_FORCE
 from data import NEW_YORK, is_market_open
 from engine.candidates import Candidate
 from engine.review import Approved
-from engine.saving import ORDER_WRITE, SignalStamp, save_unreviewed_sell
-from execution import OrderRequest, place_order
+from engine.saving import ANSWER_WRITE, ORDER_SAVES, ORDER_WRITE, SignalStamp, save_unreviewed_sell
+from execution import AnswerNotSaved, OrderRequest, place_order
 from exits import ExitWatch, ShareBook, close_position
-from logger import db_log, trades_log
+from logger import ChangeLog, db_log, trades_log
 from order_review import alert_closed_sell, merge_failures
 from risk import RiskContext, decide_sell
-from storage.connections import is_connection_error, rollback_quietly
+from storage.connections import CONNECT_ERRORS, is_connection_error, rollback_quietly
 from storage.exits import get_positions_by_holding_type
+from storage.orders import insert_probe_order
 from storage.watchlist import get_or_create_ticker
 
 def _naive_utc(moment: datetime) -> datetime:
@@ -36,9 +37,70 @@ def held_positions(conn, strategy_id: int, ticker: str) -> list:
     return [position for position in get_positions_by_holding_type(conn, list(TIME_IN_FORCE))
             if position["strategy_id"] == strategy_id and position["ticker"] == ticker]
 
+def _close_quietly(conn):
+    """Close the probe's connection; one that's already gone can't be, and that's logged (the server rolled it
+    back)"""
+    try:
+        conn.close()
+    except pyodbc.Error as error:
+        db_log.warning(f"Couldn't close the orders probe's connection: {error}")
+
+def probe_orders(connect, failed_writes: set, now: datetime, watch: ChangeLog, *, cycle_conn, seconds: int):
+    """Clear "orders" from failed_writes once an order row can be inserted again (ORD-PROBE); the cycle runs it last,
+    only when "orders" was failing as the cycle began (so DB-20 alerts every outage), and the clear counts from the
+    next cycle
+
+    Runs only while "orders" is failing (otherwise the watch forgets it, without a line). On its own connection,
+    whose queries wait at most seconds, it inserts one probe order row and always rolls it back and closes, never
+    committing. It never clears "order_answers" (a save after the send): only an order saved in full does. A
+    connection or database error, a lost connection included, leaves "orders" failing and is never raised; so does
+    a connect that hands back the cycle's own connection, which is left untouched, or one with autocommit on, which
+    is closed without inserting.
+
+    Parameters:
+        connect (callable): Opens a new database connection
+        failed_writes (set): The cycle's failing saves; updated in place
+        now (datetime): The cycle's time, timezone-aware
+        watch (ChangeLog): Logs the probe failing and working again, once each
+        cycle_conn (Connection): The cycle's own connection, never used by the probe
+        seconds (int): ORDERS_PROBE_SECONDS, the probe's query timeout
+    """
+    if ORDER_WRITE not in failed_writes:
+        watch.forget(ORDER_WRITE)
+        return
+    try:
+        conn = connect()
+    except CONNECT_ERRORS as error:
+        watch.failed(ORDER_WRITE,
+                     f"Orders probe couldn't connect; buys stay blocked: {type(error).__name__}: {error}")
+        return
+    if conn is cycle_conn:
+        watch.failed(ORDER_WRITE, "Orders probe was handed the cycle's own connection, so it didn't run; buys stay "
+                                  "blocked")
+        return
+    try:
+        if conn.autocommit:
+            watch.failed(ORDER_WRITE, "Orders probe's connection has autocommit on, so it didn't insert (the row "
+                                      "would be committed); buys stay blocked")
+            return
+        conn.timeout = seconds
+        if insert_probe_order(conn, _naive_utc(now), next(iter(TIME_IN_FORCE.values()))) is None:
+            watch.failed(ORDER_WRITE, "Orders probe has no strategies or tickers row to borrow; buys stay blocked "
+                                      "until a real order saves")
+            return
+    except pyodbc.Error as error:
+        watch.failed(ORDER_WRITE, f"Orders probe couldn't save its row; buys stay blocked: {error}")
+        return
+    finally:
+        rollback_quietly(conn, "the orders probe")
+        _close_quietly(conn)
+    watch.recovered(ORDER_WRITE, "Orders probe inserted an order row (rolled back); `orders` no longer blocks buys "
+                                 "from the next cycle.")
+    failed_writes.discard(ORDER_WRITE)
+
 def _guarded(conn, failed_writes: set, what: str, action):
-    """Run an order save; a data error is a failed "orders" write (rolled back, logged, None returned) and a lost
-    connection is raised; an order row that saves clears "orders"
+    """Run an order save; a data error is a failed save (rolled back, logged, None returned): "order_answers" when
+    it came after the send (AnswerNotSaved), else "orders"; a lost connection is raised
     """
     try:
         result = action()
@@ -46,10 +108,19 @@ def _guarded(conn, failed_writes: set, what: str, action):
         if is_connection_error(error):
             raise
         rollback_quietly(conn, "an order save")
-        failed_writes.add(ORDER_WRITE)
-        db_log.error(f"Couldn't save the order for {what}; buys are blocked until an order saves again: {error}")
+        if isinstance(error, AnswerNotSaved):
+            failed_writes.add(ANSWER_WRITE)
+            db_log.error(f"Couldn't save Alpaca's answer for {what} (it may be at Alpaca); buys are blocked until an "
+                         f"order saves in full again: {error}")
+        else:
+            failed_writes.add(ORDER_WRITE)
+            db_log.error(f"Couldn't save the order for {what}; buys are blocked until an order saves again: {error}")
         return None
     return result
+
+def saved_in_full(failed_writes: set):
+    """Clear both order save names: an order and Alpaca's answer were saved"""
+    failed_writes.difference_update(ORDER_SAVES)
 
 def _close_positions(conn, candidate: Candidate, signal_id: int | None, price, *, broker, book: ShareBook,
                      now: datetime, exit_watch: ExitWatch, failed_writes: set) -> bool:
@@ -86,7 +157,7 @@ def _close_positions(conn, candidate: Candidate, signal_id: int | None, price, *
             exit_watch.start(position_id, "signal", _naive_utc(now), signal_id)
             failed = True
         elif result.order is not None and result.order.order_id is not None:
-            failed_writes.discard(ORDER_WRITE)
+            saved_in_full(failed_writes)
     if problem is not None:
         raise problem
     return failed
@@ -121,7 +192,7 @@ def make_act(*, broker, book: ShareBook, now: datetime, exit_watch: ExitWatch, f
             return context.with_failed_write(ORDER_WRITE)
         if result.status == "skipped":
             return context
-        failed_writes.discard(ORDER_WRITE)
+        saved_in_full(failed_writes)
         if result.status == "rejected":
             return context
         return context.with_pending_buy(candidate.strategy_id, signal.ticker, quantity, review.price)

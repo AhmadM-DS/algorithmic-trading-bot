@@ -18,7 +18,7 @@ from audit import BATCH_STOPPING_CAUSES, CALENDAR_TRADING_DAYS, audit_time
 from config.constants import (AUDIT_QUIET_MINUTES_BEFORE_CLOSE, AUDIT_RETRY_MINUTES, CALENDAR_DAYS_AHEAD, MAX_TICKERS,
                               MIN_TRADES_FOR_POPULAR, SCREENER_SOURCE)
 from data import is_market_open, session_times
-from engine import CycleInputs
+from engine import ANSWER_WRITE, CycleInputs
 from execution import BrokerUnavailable
 from labels import label_alerts
 from logger import db_log, health_log, routine_log
@@ -182,12 +182,17 @@ def _open_status(state: BotState, services: Services, now: datetime) -> bool:
     state.done["open_status"] = today
     return True
 
+WHAT_CLEARS = {ANSWER_WRITE: " Alpaca may hold an order the database doesn't show in full; buys stay blocked until "
+                             "an order saves in full. Check Alpaca before restarting: a restart clears this but "
+                             "forgets a close in progress."}
+
 def _alert_failed_writes(state: BotState, services: Services):
     """Alert each save that started failing since the last cycle, and each that works again (DB-20, 6.5 D4)"""
     alert = lambda message: services.notify("critical", message)
     failing = set(state.cycle_state.failed_writes)
     for name in sorted(failing):
-        state.write_watch.failed(name, f"Buys blocked: `{name}` saves are failing; exits still run.", alert)
+        state.write_watch.failed(name, f"Buys blocked: `{name}` saves are failing; exits still run."
+                                       f"{WHAT_CLEARS.get(name, '')}", alert)
     for name in sorted(state.write_watch.failing - failing):
         state.write_watch.recovered(name, f"`{name}` saves work again; they no longer block buys.", alert)
 
@@ -203,7 +208,7 @@ def _cycle(state: BotState, services: Services, now: datetime) -> bool:
                          profile=settings.profile, trading_mode=services.trading_mode, notify=services.notify,
                          connect=services.connect, retry=services.retry, buy_order=settings.buy_order,
                          strategy_priority=settings.strategy_priority, market_data_plan=settings.market_data_plan,
-                         entry_model=settings.entry_model)
+                         entry_model=settings.entry_model, orders_probe_seconds=settings.orders_probe_seconds)
     try:
         state.cycle_report = services.cycle(inputs, state.cycle_state)
     finally:

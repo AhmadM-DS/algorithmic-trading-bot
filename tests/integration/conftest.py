@@ -109,6 +109,27 @@ def bot_conn(test_db):
     conn.close()
 
 @pytest.fixture
+def bot_connect(test_db):
+    """Return a function that opens a new bot_role connection, for code that opens and closes its own; the test
+    must never commit through one; each is rolled back and closed after the test"""
+    opened = []
+
+    def connect():
+        conn = admin_connect(test_db, autocommit=False)
+        conn.execute(f"EXECUTE AS USER = '{TEST_BOT_USER}';")
+        opened.append(conn)
+        return conn
+
+    yield connect
+    for conn in opened:
+        try:
+            conn.rollback()
+            conn.execute("REVERT;")
+            conn.close()
+        except pyodbc.Error:
+            pass
+
+@pytest.fixture
 def admin_conn(test_db):
     """A connection as the Windows admin, for reading the database's own permission records"""
     conn = admin_connect(test_db, autocommit=False)

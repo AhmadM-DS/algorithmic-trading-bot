@@ -5,14 +5,17 @@ Integration tests for execution.place_order: a FakeBroker stands in for Alpaca, 
 
 #Standard Library
 from datetime import date, datetime, timedelta
+import logging
 from decimal import Decimal
 
 #Third Party Libraries
+import pyodbc
 import pytest
 
 #Local Imports
-from execution import OrderRequest, place_order, settle_stuck_orders, unsettled_orders
+from execution import AnswerNotSaved, OrderRequest, place_order, settle_stuck_orders, unsettled_orders
 from execution.broker import BrokerOrder, BrokerUnavailable, DuplicateOrder, OrderRejected
+from fill_samples import FailingConnection
 from storage.watchlist import get_or_create_ticker
 
 NOW = datetime(2026, 10, 28, 14, 30, 5)
@@ -59,6 +62,16 @@ class FakeBroker:
     def find_order(self, client_order_id):
         self.calls.append(("find", client_order_id))
         return self._answer(self.lookups)
+
+ANSWER_DENIED = pyodbc.ProgrammingError("42000", "The UPDATE permission was denied on the object 'orders'")
+
+class FailingCommit(CommitCounter):
+    """A CommitCounter whose second commit (the first after the send) raises a data error"""
+
+    def commit(self):
+        super().commit()
+        if self.commits == 2:
+            raise pyodbc.ProgrammingError("42000", "The transaction log for database 'noctis' is full")
 
 def accepted_buy(status="accepted", time_in_force="day"):
     """Return Alpaca's answer to a bracket buy, with its two held legs"""
@@ -134,6 +147,99 @@ def test_row_is_committed_before_sending(conn, alerts):
 
     commits_when_sent = broker.calls[0][-1]
     assert (commits_when_sent, conn.commits) == (1, 2)
+
+def test_answer_that_cannot_be_saved_after_the_send_raises_answer_not_saved(bot_conn, alerts):
+    """Raise AnswerNotSaved, still a database error with the original's arguments, when Alpaca's answer can't be
+    saved after the order went out"""
+    denied = pyodbc.ProgrammingError("42000", "The UPDATE permission was denied on the object 'orders'")
+    conn = FailingConnection(bot_conn, "UPDATE orders", denied)
+    broker = FakeBroker(conn, sends=[accepted_buy()])
+
+    with pytest.raises(AnswerNotSaved) as raised:
+        place(conn, broker, buy_request(conn))
+
+    assert (len(broker.calls), isinstance(raised.value, pyodbc.Error), raised.value.args) == (1, True, denied.args)
+
+def test_rejection_that_cannot_be_saved_raises_answer_not_saved(bot_conn, alerts):
+    """Raise AnswerNotSaved when Alpaca's rejection can't be saved (the order row was already committed)"""
+    denied = pyodbc.ProgrammingError("42000", "The UPDATE permission was denied on the object 'orders'")
+    conn = FailingConnection(bot_conn, "UPDATE orders", denied)
+
+    with pytest.raises(AnswerNotSaved):
+        place(conn, FakeBroker(conn, sends=[OrderRejected("insufficient buying power")]), buy_request(conn))
+
+def test_rejection_that_cannot_be_saved_is_still_alerted(bot_conn, alerts):
+    """Send the "Order rejected" alert before saving the rejection, so it goes out even when the save fails"""
+    conn = FailingConnection(bot_conn, "UPDATE orders", ANSWER_DENIED)
+
+    with pytest.raises(AnswerNotSaved):
+        place(conn, FakeBroker(conn, sends=[OrderRejected("insufficient buying power")]), buy_request(conn))
+
+    assert len(alerts) == 1 and "insufficient buying power" in alerts[0]
+
+def test_unknown_status_that_cannot_be_saved_raises_answer_not_saved_and_is_still_alerted(bot_conn, alerts):
+    """Send the "Order status unknown" alert, with the client order id, before saving the status, and raise
+    AnswerNotSaved when that save fails"""
+    conn = FailingConnection(bot_conn, "UPDATE orders", ANSWER_DENIED)
+    broker = FakeBroker(conn, sends=[BrokerUnavailable("timeout")] * 4, lookups=[None] * 3)
+
+    with pytest.raises(AnswerNotSaved):
+        place(conn, broker, buy_request(conn))
+
+    assert len(alerts) == 1 and alerts[0].startswith("Order status unknown") and "momentum-AAPL-buy" in alerts[0]
+
+def test_answer_that_cannot_be_saved_is_still_logged_with_alpacas_order_id(bot_conn, alerts, caplog):
+    """Log Alpaca's order id and status before saving the answer, so the order can be found at Alpaca when the
+    save fails"""
+    conn = FailingConnection(bot_conn, "UPDATE orders", ANSWER_DENIED)
+    caplog.set_level(logging.INFO, logger="trades")
+
+    with pytest.raises(AnswerNotSaved):
+        place(conn, FakeBroker(conn, sends=[accepted_buy()]), buy_request(conn))
+
+    assert any(record.getMessage().startswith("Alpaca has ") and "alpaca-buy" in record.getMessage()
+               for record in caplog.records)
+
+def test_commit_that_fails_after_the_send_raises_answer_not_saved(bot_conn, alerts):
+    """Raise AnswerNotSaved when the answer's commit fails, not only its statements"""
+    conn = FailingCommit(bot_conn)
+
+    with pytest.raises(AnswerNotSaved):
+        place(conn, FakeBroker(conn, sends=[accepted_buy()]), buy_request(conn))
+
+    assert conn.commits == 2
+
+@pytest.mark.parametrize("sends", [[OrderRejected("insufficient buying power")], [BrokerUnavailable("timeout")] * 4])
+def test_lost_connection_saving_a_rejection_or_unknown_stays_a_connection_error(bot_conn, alerts, sends):
+    """Raise a connection lost while saving a rejection or an unknown status as it is, never AnswerNotSaved"""
+    conn = FailingConnection(bot_conn, "UPDATE orders", pyodbc.OperationalError("08S01", "Communication link failure"))
+
+    with pytest.raises(pyodbc.OperationalError) as raised:
+        place(conn, FakeBroker(conn, sends=sends, lookups=[None] * 3), buy_request(conn))
+
+    assert isinstance(raised.value, AnswerNotSaved) is False
+
+def test_order_row_that_cannot_be_saved_raises_the_plain_database_error(bot_conn, alerts):
+    """Raise the database error as it is, never AnswerNotSaved, when the order row itself can't be saved: nothing
+    was sent"""
+    denied = pyodbc.ProgrammingError("42000", "The INSERT permission was denied on the object 'orders'")
+    conn = FailingConnection(bot_conn, "INSERT INTO orders", denied)
+    broker = FakeBroker(conn, sends=[accepted_buy()])
+
+    with pytest.raises(pyodbc.ProgrammingError) as raised:
+        place(conn, broker, buy_request(conn))
+
+    assert (isinstance(raised.value, AnswerNotSaved), broker.calls) == (False, [])
+
+def test_lost_connection_after_the_send_stays_a_connection_error(bot_conn, alerts):
+    """Raise a connection lost after the send as it is, so the cycle still ends (D8)"""
+    lost = pyodbc.OperationalError("08S01", "Communication link failure")
+    conn = FailingConnection(bot_conn, "UPDATE orders", lost)
+
+    with pytest.raises(pyodbc.OperationalError) as raised:
+        place(conn, FakeBroker(conn, sends=[accepted_buy()]), buy_request(conn))
+
+    assert isinstance(raised.value, AnswerNotSaved) is False
 
 def test_buy_sends_rounded_exit_prices(conn, alerts):
     """Round the strategy's stop and target to Alpaca's ticks before sending"""

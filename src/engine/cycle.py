@@ -14,7 +14,7 @@ import pyodbc
 #Local Imports
 import ml
 from audit import ReconciliationWatch, reconcile, reconcile_failed
-from config.constants import MARKET_DATA_PLAN
+from config.constants import MARKET_DATA_PLAN, ORDERS_PROBE_SECONDS
 from data import data_now, latest_close
 from engine.due import is_due
 from engine.entry import EntryWatch
@@ -22,9 +22,9 @@ from engine.errors import DataCheckWatch, ErrorWatch
 from engine.features import FeatureWatch
 from engine.keys import SignalKey, SnapshotKey, TimeFrameKey
 from engine.ordering import BUY_ORDERS
-from engine.orders import make_act, sell_without_snapshot
+from engine.orders import make_act, probe_orders, saved_in_full, sell_without_snapshot
 from engine.review import ReviewRun, review_candidates, sells_in_order
-from engine.saving import ORDER_WRITE, SignalStamp
+from engine.saving import ORDER_WRITE, FailedWrites, SignalStamp
 from engine.strategies import StrategyRun, report_gaps, run_strategies
 from execution import settle_stuck_orders
 from exits import ExitWatch, ShareBook, run_exits
@@ -58,6 +58,7 @@ class CycleInputs:
     strategy_priority: tuple = ()
     market_data_plan: str = MARKET_DATA_PLAN
     entry_model: object = field(default_factory=ml.PassAll)
+    orders_probe_seconds: int = ORDERS_PROBE_SECONDS
 
 @dataclass
 class CycleState:
@@ -72,8 +73,13 @@ class CycleState:
     connection_watch: ChangeLog = field(default_factory=lambda: ChangeLog(db_log))
     step_watch: ChangeLog = field(default_factory=lambda: ChangeLog(health_log))
     entry_watch: EntryWatch = field(default_factory=EntryWatch)
+    probe_watch: ChangeLog = field(default_factory=lambda: ChangeLog(db_log))
     last_candle: dict = field(default_factory=dict)
-    failed_writes: set = field(default_factory=set)
+    failed_writes: FailedWrites = field(default_factory=FailedWrites)
+
+    def __post_init__(self):
+        if not isinstance(self.failed_writes, FailedWrites):
+            self.failed_writes = FailedWrites(self.failed_writes)
 
 @dataclass
 class _Tally:
@@ -209,7 +215,21 @@ class _Cycle:
         return default
 
     def run(self):
-        """Run the cycle's steps in order, each behind step"""
+        """Run the cycle's steps in order, each behind step, and the orders probe last (also after a failed
+        strategies step), so no exit or sell waits on it; a save that fails this cycle isn't cleared until the next
+        (FailedWrites), and the probe runs only when "orders" was failing as the cycle began and didn't fail again
+        during it, so DB-20 sees every failure"""
+        inputs, state = self.inputs, self.state
+        state.failed_writes.new_cycle()
+        failing_at_start = ORDER_WRITE in state.failed_writes
+        self._trade()
+        if failing_at_start and not state.failed_writes.added_this_cycle(ORDER_WRITE):
+            self.step("orders_probe", lambda: probe_orders(inputs.connect, state.failed_writes, inputs.now,
+                                                           state.probe_watch, cycle_conn=self.conn,
+                                                           seconds=inputs.orders_probe_seconds))
+
+    def _trade(self):
+        """Run the trading steps in order: settle, the snapshot, exits, strategies, signals and their alerts"""
         conn, inputs, state = self.conn, self.inputs, self.state
         self.step("settle", lambda: settle_stuck_orders(conn, inputs.broker, inputs.now))
         self.plan = self.step("strategies_due", self._due, default=_Due())
@@ -278,12 +298,13 @@ class _Cycle:
         return None if self.context is None else self.context.with_failed_write(ORDER_WRITE)
 
     def _after_exits(self, exits) -> RiskContext | None:
-        """Return the snapshot for the cycle's buys after the sweep: an exit order that saved clears "orders"; one
-        that couldn't be saved (database_down) blocks this cycle's buys; a close that hit a bug is counted"""
+        """Return the snapshot for the cycle's buys after the sweep: an exit order saved in full clears "orders" and
+        "order_answers"; one that couldn't be saved (database_down) blocks this cycle's buys; a close that hit a bug is
+        counted"""
         if exits is None:
             return self.context
         if any(result.order is not None and result.order.order_id is not None for result in exits.results):
-            self.state.failed_writes.discard(ORDER_WRITE)
+            saved_in_full(self.state.failed_writes)
         self.tally.errors += sum(result.status == "error" for result in exits.results)
         if any(result.status == "database_down" for result in exits.results):
             return self._buys_blocked()

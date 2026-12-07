@@ -19,7 +19,87 @@ from storage.connections import is_connection_error, rollback_quietly
 from storage.signals import insert_signal, insert_signal_features
 
 ORDER_WRITE = "orders"
-"""The failed_writes name of an order row the bot couldn't save"""
+"""The failed_writes name of an order row the bot couldn't save while the database still matched Alpaca (no order
+sent; any cancels already saved)"""
+ANSWER_WRITE = "order_answers"
+"""The failed_writes name of what Alpaca answered that couldn't be saved after something was done there (an order
+sent, a close's legs cancelled), so the database may not match Alpaca; only a full order save or a restart clears it
+(a restart forgets a close in progress: EXE-19), never the orders probe"""
+ORDER_SAVES = (ORDER_WRITE, ANSWER_WRITE)
+"""Both order save names: an order saved in full clears them"""
+
+class FailedWrites(set):
+    """The names of the bot's own saves that are failing (CycleState.failed_writes). A name added this cycle isn't
+    cleared until the next (every removing set method leaves it), so a save that works later in the same cycle
+    can't hide the failure from DB-20, which checks after the cycle"""
+
+    def __init__(self, names=()):
+        super().__init__(names)
+        self._this_cycle = set()
+
+    def new_cycle(self):
+        """Start a cycle: names added before it can be cleared again"""
+        self._this_cycle.clear()
+
+    def added_this_cycle(self, name) -> bool:
+        """Whether name was added since the cycle began"""
+        return name in self._this_cycle
+
+    def add(self, name):
+        super().add(name)
+        self._this_cycle.add(name)
+
+    def update(self, *others):
+        for names in others:
+            for name in names:
+                self.add(name)
+
+    def discard(self, name):
+        if name not in self._this_cycle:
+            super().discard(name)
+
+    def difference_update(self, *others):
+        super().difference_update(*(set(names) - self._this_cycle for names in others))
+
+    def remove(self, name):
+        if name not in self:
+            raise KeyError(name)
+        self.discard(name)
+
+    def pop(self):
+        for name in self:
+            if name not in self._this_cycle:
+                super().discard(name)
+                return name
+        raise KeyError("pop from FailedWrites with no name it may clear")
+
+    def clear(self):
+        self.difference_update(set(self))
+
+    def intersection_update(self, *others):
+        self.difference_update(set(self) - set(self).intersection(*others))
+
+    def symmetric_difference_update(self, other):
+        other = set(other)
+        leaving, joining = other & self, other - self
+        self.difference_update(leaving)
+        self.update(joining)
+
+    def __ior__(self, other):
+        self.update(other)
+        return self
+
+    def __isub__(self, other):
+        self.difference_update(other)
+        return self
+
+    def __iand__(self, other):
+        self.intersection_update(other)
+        return self
+
+    def __ixor__(self, other):
+        self.symmetric_difference_update(other)
+        return self
 
 @dataclass(frozen=True)
 class SignalStamp:

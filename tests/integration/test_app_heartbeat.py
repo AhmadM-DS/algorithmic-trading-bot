@@ -71,6 +71,20 @@ def test_each_failing_save_is_alerted_on_its_own(bot_conn):
                                    "Buys blocked: `orders` saves are failing; exits still run.",
                                    "`signals` saves work again; they no longer block buys."]
 
+def test_failing_order_answer_save_says_what_clears_it(bot_conn):
+    """Say in the alert that Alpaca may hold an order the database doesn't show, that only an order saved in full
+    clears "order_answers" (the probe never does), and to check Alpaca before a restart, which forgets a close in
+    progress"""
+    notes, state = Notes(), bot_state()
+    run = services(bot_conn, notes=notes, cycle=CycleRecorder(failed_writes=[{"order_answers"}]))
+
+    tick(state, run, at("10:00"))
+
+    assert write_alerts(notes) == ["Buys blocked: `order_answers` saves are failing; exits still run. Alpaca may "
+                                   "hold an order the database doesn't show in full; buys stay blocked until an "
+                                   "order saves in full. Check Alpaca before restarting: a restart clears this but "
+                                   "forgets a close in progress."]
+
 def test_failing_save_is_alerted_even_when_the_heartbeat_cant_be_saved(bot_conn):
     """Alert a failing save although the heartbeat itself fails (the database may be the problem)"""
     notes, state = Notes(), bot_state(health_reader=BrokenReader())

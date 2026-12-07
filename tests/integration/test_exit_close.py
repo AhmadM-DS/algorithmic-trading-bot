@@ -7,14 +7,19 @@ Integration tests for exits.close_position: a FakeExitBroker stands in for Alpac
 from decimal import Decimal
 
 #Third Party Libraries
+import pyodbc
 import pytest
 
 #Local Imports
+from execution import AnswerNotSaved
 from execution.broker import OrderRejected
 from exits import ExitWatch, ShareBook, close_position
 from exit_samples import (MIDDAY, CommitCounter, FakeExitBroker, add_strategy, alpaca_unavailable,
                           bracket_position, leg, order_rows, sell_rows)
+from fill_samples import FailingConnection
 from risk_samples import add_signal
+
+CANCEL_SAVE = "UPDATE orders SET alpaca_order_id = COALESCE"
 
 @pytest.fixture
 def conn(bot_conn):
@@ -67,6 +72,29 @@ def test_close_saves_the_cancelled_legs(conn, alerts):
 
     legs = [row for row in order_rows(conn, sample["position"]["position_id"]) if row.parent_order_id is not None]
     assert {row.status for row in legs} == {"canceled"}
+
+def test_cancels_that_cannot_be_saved_raise_answer_not_saved_and_sell_nothing(bot_conn, alerts):
+    """Raise AnswerNotSaved when the legs were cancelled at Alpaca but their answers can't be saved, and send no
+    sell"""
+    denied = pyodbc.ProgrammingError("42000", "The UPDATE permission was denied on the object 'orders'")
+    sample = bracket_position(bot_conn, add_strategy(bot_conn))
+    broker = FakeExitBroker(sample["orders"], positions={"AAPL": 10})
+
+    with pytest.raises(AnswerNotSaved):
+        close(FailingConnection(bot_conn, CANCEL_SAVE, denied), broker, sample)
+
+    assert sell_rows(bot_conn, sample["position"]["position_id"]) == []
+
+def test_cancels_whose_save_loses_the_connection_raise_the_connection_error(bot_conn, alerts):
+    """Raise a connection lost while saving the cancels as it is, never AnswerNotSaved, so the sweep stops"""
+    lost = pyodbc.OperationalError("08S01", "Communication link failure")
+    sample = bracket_position(bot_conn, add_strategy(bot_conn))
+    broker = FakeExitBroker(sample["orders"], positions={"AAPL": 10})
+
+    with pytest.raises(pyodbc.OperationalError) as raised:
+        close(FailingConnection(bot_conn, CANCEL_SAVE, lost), broker, sample)
+
+    assert isinstance(raised.value, AnswerNotSaved) is False
 
 def test_close_cancels_before_selling(conn, alerts):
     """Send the sell only after both legs were cancelled, since they reserve the shares"""

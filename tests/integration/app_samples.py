@@ -60,6 +60,7 @@ class CycleRecorder:
     def __call__(self, inputs, state):
         self.inputs.append(inputs)
         if self.failed_writes:
+            state.failed_writes.new_cycle()
             state.failed_writes.clear()
             state.failed_writes.update(self.failed_writes.pop(0))
         return self.report

@@ -16,7 +16,8 @@ from ml import ENTRY_MODELS, PassAll
 GOOD = {"BUY_ORDER": "strategy_priority", "STRATEGY_PRIORITY": ["momentum", "ict"], "MARKET_DATA_PLAN": "live",
         "CYCLE_SECONDS": 30, "PREMARKET_JOB_TIME": "08:45", "NOTIFY_FAILED_REPORT_TIME": "16:30",
         "OVERRUN_ALERT_COUNT": 2, "CALENDAR_MARGIN_DAYS": 5, "ENTRY_MODEL": "pass_all", "HEALTH_ROLLUP_TIME": "02:30",
-        "HEALTH_RAW_DAYS": 7, "DB_FULL_ALERT_PCT": 90, "DB_FULL_CLEAR_PCT": 85, "HEALTH_QUERY_SECONDS": 20}
+        "HEALTH_RAW_DAYS": 7, "DB_FULL_ALERT_PCT": 90, "DB_FULL_CLEAR_PCT": 85, "HEALTH_QUERY_SECONDS": 20,
+        "ORDERS_PROBE_SECONDS": 3}
 
 def with_value(name, value) -> dict:
     """GOOD with one setting changed"""
@@ -95,6 +96,29 @@ def test_health_settings_are_kept_when_good():
 
     assert (settings.health_rollup_time, settings.health_raw_days, settings.db_full_alert_pct,
             settings.db_full_clear_pct, settings.health_query_seconds, problems) == (time(2, 30), 7, 90, 85, 20, [])
+
+def test_orders_probe_seconds_is_kept_when_good():
+    """Keep ORDERS_PROBE_SECONDS as set"""
+
+    settings, problems = check_app_settings(GOOD)
+
+    assert (settings.orders_probe_seconds, problems) == (3, [])
+
+def test_orders_probe_seconds_at_its_bounds_is_kept():
+    """Keep an ORDERS_PROBE_SECONDS of 1 and of 15, the least and most allowed"""
+
+    results = [check_app_settings(with_value("ORDERS_PROBE_SECONDS", value)) for value in (1, 15)]
+
+    assert [(settings.orders_probe_seconds, problems) for settings, problems in results] == [(1, []), (15, [])]
+
+def test_orders_probe_seconds_outside_one_to_fifteen_falls_back():
+    """Use the default for an ORDERS_PROBE_SECONDS of 0, 16 (a slow probe would hold up the next cycle's exits), a
+    bool or text, and say what was wrong"""
+
+    results = [check_app_settings(with_value("ORDERS_PROBE_SECONDS", value)) for value in (0, 16, True, "5")]
+
+    assert [settings.orders_probe_seconds for settings, _ in results] == [FALLBACKS["ORDERS_PROBE_SECONDS"]] * 4
+    assert all(len(problems) == 1 and problems[0].startswith("ORDERS_PROBE_SECONDS ") for _, problems in results)
 
 def test_health_settings_fall_back_when_bad():
     """Use the defaults for a rollup time that won't parse, raw-row days below 1 and a percentage outside 1-100"""
