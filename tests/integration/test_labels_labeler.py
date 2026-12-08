@@ -20,7 +20,7 @@ import requests
 from engine_samples import LIVE_PROFILE
 from fill_samples import CommitCounter
 from label_samples import add_position, add_shadow_buy, add_signal, add_strategy, set_label
-from labels import LABEL_VERSION, label_alerts, label_shadow_buys
+from labels import label_alerts, label_shadow_buys
 from logger import ChangeLog, signals_log
 
 AFTER_CLOSE = datetime(2026, 12, 1, 21, 20, tzinfo=timezone.utc)
@@ -80,6 +80,11 @@ def label(conn, client, now=AFTER_CLOSE, asset_classes=None, alerts=None, watch=
         (alerts or Alerts())(message)
     return run
 
+def exits(conn) -> dict:
+    """{signal_id: label_exit} of every labeled signal"""
+    rows = conn.execute("SELECT signal_id, label_exit FROM signals WHERE label_pnl IS NOT NULL").fetchall()
+    return {row.signal_id: row.label_exit for row in rows}
+
 def labels(conn) -> dict:
     """{signal_id: (label_pnl, label_source, label_version)} of every labeled signal"""
     rows = conn.execute("SELECT signal_id, label_pnl, label_source, label_version FROM signals "
@@ -105,8 +110,19 @@ def test_shadow_buy_is_labeled_once_with_its_simulated_pnl(bot_conn):
     first = label(bot_conn, Bars(bars("AAPL", *TARGET_HIT)))
     second = label(bot_conn, Bars(bars("AAPL", (100.0, 100.1, 90.0, 90.0))))
 
-    assert labels(bot_conn) == {signal_id: (Decimal("11.9400"), "simulated", LABEL_VERSION)}
+    assert labels(bot_conn) == {signal_id: (Decimal("11.9400"), "simulated", "1.1.0")}
+    assert exits(bot_conn) == {signal_id: "take_profit"}
     assert (first.labeled, second.labeled) == (1, 0)
+
+@pytest.mark.parametrize("assignments", ["label_exit = 'trailing_stop', label_pnl = 1",
+                                         "label_exit = 'take_profit'"])
+def test_label_exit_is_one_of_the_walks_exits_and_needs_a_label(bot_conn, assignments):
+    """Prove the database refuses an exit the walk never gives and an exit with no label (migration 018)"""
+    strategy = add_strategy(bot_conn, mode="shadow")
+    signal_id = add_shadow_buy(bot_conn, strategy)
+
+    with pytest.raises(pyodbc.IntegrityError):
+        bot_conn.execute(f"UPDATE signals SET {assignments} WHERE signal_id = ?", signal_id)
 
 def test_buy_with_no_risk_decision_counts_one_share(bot_conn):
     """Prove a shadow buy with no saved size is labeled as 1 share"""

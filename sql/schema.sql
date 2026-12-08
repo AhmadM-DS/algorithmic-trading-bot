@@ -81,6 +81,7 @@ CREATE TABLE signals
     feature_version  NVARCHAR(20)  NULL,
     label_version    NVARCHAR(20)  NULL,
     label_status     NVARCHAR(20)  NULL,
+    label_exit       NVARCHAR(20)  NULL,
     CONSTRAINT pk_signals PRIMARY KEY (signal_id),
     CONSTRAINT fk_signals_strategy_id FOREIGN KEY (strategy_id) REFERENCES strategies (strategy_id),
     CONSTRAINT fk_signals_ticker_id   FOREIGN KEY (ticker_id)   REFERENCES tickers (ticker_id),
@@ -93,6 +94,8 @@ CREATE TABLE signals
     CONSTRAINT ck_signals_label_source CHECK (label_source IN ('actual', 'simulated')),
     CONSTRAINT ck_signals_label_status CHECK (label_status IN ('skipped', 'given_up')),
     CONSTRAINT ck_signals_label_or_status CHECK (label_pnl IS NULL OR label_status IS NULL),
+    CONSTRAINT ck_signals_label_exit CHECK (label_exit IN ('stop_loss', 'take_profit', 'end_of_day')),
+    CONSTRAINT ck_signals_label_exit_needs_label CHECK (label_exit IS NULL OR label_pnl IS NOT NULL),
 
     CONSTRAINT ck_signals_taken_primary_skip_reason CHECK (
         (taken = 1 AND primary_skip_reason_id IS NULL) OR (taken = 0 AND primary_skip_reason_id IS NOT NULL)

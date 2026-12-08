@@ -20,7 +20,10 @@ FALLBACKS = {"BUY_ORDER": BUY_ORDERS[0], "STRATEGY_PRIORITY": (), "MARKET_DATA_P
              "CALENDAR_MARGIN_DAYS": 10, "ENTRY_MODEL": PassAll.NAME, "HEALTH_ROLLUP_TIME": "02:00",
              "HEALTH_RAW_DAYS": 14, "DB_FULL_ALERT_PCT": 80, "DB_FULL_CLEAR_PCT": 75,
              "HEALTH_QUERY_SECONDS": 10, "WATCHDOG_START": "09:00", "WATCHDOG_END": "16:30",
-             "WATCHDOG_STALE_MINUTES": 5, "ORDERS_PROBE_SECONDS": 5}
+             "WATCHDOG_STALE_MINUTES": 5, "ORDERS_PROBE_SECONDS": 5, "DIGEST_MINUTES": 60,
+             "SUMMARY_LATEST_TIME": "18:00"}
+MINUTES_PER_DAY = 24 * 60
+DIGEST_MIN_MINUTES = 5
 TIME_FORMAT = "%H:%M"
 
 @dataclass(frozen=True)
@@ -42,6 +45,8 @@ class AppSettings:
     db_full_clear_pct: float = 75
     health_query_seconds: int = 10
     orders_probe_seconds: int = 5
+    digest_minutes: int = 60
+    summary_latest_time: time = time(18, 0)
 
 @dataclass(frozen=True)
 class WatchdogSettings:
@@ -154,13 +159,19 @@ def check_app_settings(raw: dict, profiles: dict = MARKET_DATA_PROFILES, entry_m
     probe_seconds = check.pick("ORDERS_PROBE_SECONDS",
                                lambda value: _is_int(value) and 1 <= value <= ORDERS_PROBE_MAX_SECONDS,
                                f"a whole number from 1 to {ORDERS_PROBE_MAX_SECONDS}")
+    digest_minutes = check.pick("DIGEST_MINUTES",
+                                lambda value: _is_int(value) and value >= DIGEST_MIN_MINUTES
+                                and MINUTES_PER_DAY % value == 0,
+                                f"a whole number of {DIGEST_MIN_MINUTES} or more that splits a day evenly")
+    latest = check.pick("SUMMARY_LATEST_TIME", lambda value: _parse_time(value) is not None, "a time as HH:MM")
     settings = AppSettings(buy_order=buy_order, strategy_priority=priority, market_data_plan=plan,
                            profile=profiles[plan], cycle_seconds=cycle_seconds,
                            premarket_job_time=_parse_time(premarket), failed_report_time=_parse_time(report),
                            overrun_alert_count=overruns, calendar_margin_days=margin, entry_model=entry_model,
                            health_rollup_time=_parse_time(rollup), health_raw_days=raw_days,
                            db_full_alert_pct=full_pct, db_full_clear_pct=clear_pct,
-                           health_query_seconds=query_seconds, orders_probe_seconds=probe_seconds)
+                           health_query_seconds=query_seconds, orders_probe_seconds=probe_seconds,
+                           digest_minutes=digest_minutes, summary_latest_time=_parse_time(latest))
     return settings, check.problems
 
 def check_watchdog_settings(raw: dict) -> tuple:

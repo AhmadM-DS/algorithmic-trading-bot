@@ -55,7 +55,9 @@ class BotState:
     audit_retry_at is when to try again after a try that didn't finish (None when the last one did); labels_ran_at
     and labels_retry_at are the same for the shadow labeler, and label_watch the causes shadow buys fail to label with.
     health_reader reads the heartbeat's values; cycle_report is the cycle that ran since the last heartbeat (None when
-    none did); write_watch the failing saves already alerted (DB-20).
+    none did); write_watch the failing saves already alerted (DB-20). digests_sent maps each digest kind to where
+    its last window ended (None until read from bot_events, and again after a failed run, 6.5b D2); summaries_sent
+    the same for each daily summary's New York date; modes each strategy's last saved mode (MON-13).
     """
     settings: AppSettings
     cycle_state: CycleState = field(default_factory=CycleState)
@@ -76,3 +78,6 @@ class BotState:
     labels_ran_at: datetime | None = None
     labels_retry_at: datetime | None = None
     label_watch: ChangeLog = field(default_factory=lambda: ChangeLog(signals_log))
+    digests_sent: dict | None = None
+    summaries_sent: dict | None = None
+    modes: dict | None = None

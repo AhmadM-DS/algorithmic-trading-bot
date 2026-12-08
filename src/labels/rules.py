@@ -6,6 +6,7 @@ The shadow labeler's rules, pure: which buys can never be labeled, the label of 
 #Standard Library
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
 #Third Party Libraries
@@ -15,6 +16,11 @@ import pandas as pd
 from data import NEW_YORK
 from labels.walk import label_pnl, walk
 from storage.labels import ShadowBuy
+
+class SimulatedLabel(NamedTuple):
+    """One shadow buy's label and how its simulated trade ended ("stop_loss", "take_profit" or "end_of_day")"""
+    pnl: Decimal
+    exit_reason: str
 
 LABELED_ASSET_CLASSES = ("stock",)
 """Asset classes the walk can price; an option's quantity unit and multiplier come with the OPT tickets"""
@@ -71,8 +77,9 @@ def skip_reason(buy: ShadowBuy, *, calendar: dict, asset_classes: dict, close_mi
     return None
 
 def simulate(buy: ShadowBuy, candles: pd.DataFrame, *, calendar: dict, as_of: datetime, asset_classes: dict,
-             close_minutes: dict, time_frame: str, cost_per_share: float) -> Decimal | None:
-    """Return the buy's label: the P/L of its simulated trade after costs, at its shadow size (0 counts as 1 share)
+             close_minutes: dict, time_frame: str, cost_per_share: float) -> SimulatedLabel | None:
+    """Return the buy's label: the P/L of its simulated trade after costs, at its shadow size (0 counts as 1 share),
+    with how that trade ended
 
     Parameters:
         buy (ShadowBuy): The shadow buy
@@ -85,8 +92,8 @@ def simulate(buy: ShadowBuy, candles: pd.DataFrame, *, calendar: dict, as_of: da
         cost_per_share (float): LABEL_COST_PER_SHARE
 
     Returns:
-        The label, or None when it can't be known yet (its strategy isn't loaded, its day isn't in the calendar, or
-        its exit hasn't come)
+        A SimulatedLabel, or None when it can't be known yet (its strategy isn't loaded, its day isn't in the
+        calendar, or its exit hasn't come)
 
     Raises:
         ValueError (or another of UNREADABLE_ERRORS) when the candles can't be read
@@ -98,7 +105,8 @@ def simulate(buy: ShadowBuy, candles: pd.DataFrame, *, calendar: dict, as_of: da
                    target=buy.target_price, close_at=close_at, as_of=as_of)
     if outcome is None:
         return None
-    return label_pnl(outcome, quantity=buy.sized_quantity or 0, cost_per_share=cost_per_share)
+    return SimulatedLabel(label_pnl(outcome, quantity=buy.sized_quantity or 0, cost_per_share=cost_per_share),
+                          outcome.exit_reason)
 
 def expired(buy: ShadowBuy, now: datetime, retry_days: int) -> bool:
     """Return True once a buy with no label is older than retry_days, so it's given up

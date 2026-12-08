@@ -15,7 +15,7 @@ import pandas as pd
 #Local Imports
 from data import to_minutes
 
-LABEL_VERSION = "1.0.0"
+LABEL_VERSION = "1.1.0"
 """The walk's version, saved with every label it works out"""
 FOUR_PLACES = Decimal("0.0001")
 

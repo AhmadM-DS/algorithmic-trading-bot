@@ -11,7 +11,8 @@ from datetime import timedelta
 from app.jobs import tick
 import pyodbc
 
-from app_samples import Connector, CycleRecorder, Recorder, at, bot_state, criticals, label_recorder, services
+from app_samples import (Connector, CycleRecorder, Recorder, at, bot_state, criticals, label_recorder, services,
+                         warnings)
 from config.constants import AUDIT_RETRY_MINUTES
 from cycle_samples import Notes
 from engine_samples import Buyer, ny
@@ -57,7 +58,8 @@ def test_labeler_gets_the_data_client_calendar_profile_and_strategies(bot_conn):
     assert first["asset_classes"] == {Buyer.NAME: "stock"}
 
 def test_labeler_outage_alerts_once_and_is_retried_after_the_retry_minutes(bot_conn):
-    """Prove a failed run alerts once, isn't tried on every tick, and runs again after AUDIT_RETRY_MINUTES"""
+    """Prove a failed run alerts once (and its recovery) on health, isn't tried on every tick, and runs again after
+    AUDIT_RETRY_MINUTES"""
     notes, failures = Notes(), [ConnectionError("no route to Alpaca")]
 
     def label(conn, data_client, calendar, now, **kwargs):
@@ -74,7 +76,8 @@ def test_labeler_outage_alerts_once_and_is_retried_after_the_retry_minutes(bot_c
     tick(state, run, first + timedelta(minutes=AUDIT_RETRY_MINUTES))
 
     assert label_times(calls) == [first, first + timedelta(minutes=AUDIT_RETRY_MINUTES)]
-    assert len([message for message in criticals(notes) if "label" in message.lower()]) == 2
+    assert len([message for message in warnings(notes) if "labeler" in message.lower()]) == 2
+    assert [message for message in criticals(notes) if "label" in message.lower()] == []
 
 def test_every_cycle_gets_the_entry_model_built_at_startup(bot_conn):
     """Prove the cycle's inputs carry the one entry model the startup check built"""
@@ -117,7 +120,8 @@ def failing_run(*signal_ids) -> LabelRun:
     return LabelRun(errors=len(buys), failures={"ValueError": [(buy, ValueError("bad candle")) for buy in buys]})
 
 def test_label_failures_are_alerted_by_the_job_once_per_cause_and_once_when_gone(bot_conn):
-    """Prove the job sends the labeler's failure alert once while the cause lasts, and once when it's gone"""
+    """Prove the job sends the labeler's failure alert to health (it only lowers data quality, 6.5b D3) once while
+    the cause lasts, and once when it's gone"""
     notes = Notes()
     label = label_recorder(results=[failing_run(7, 8), failing_run(7), LabelRun()])
     run, state = services(bot_conn, notes=notes, label=label), bot_state()
@@ -125,5 +129,5 @@ def test_label_failures_are_alerted_by_the_job_once_per_cause_and_once_when_gone
     for text in ("2026-11-23 08:00", "2026-11-23 16:15", "2026-11-24 16:15"):
         tick(state, run, ny(text).to_pydatetime())
 
-    alerts = [message for message in criticals(notes) if "shadow" in message.lower()]
+    alerts = [message for message in warnings(notes) if "shadow" in message.lower()]
     assert len(alerts) == 2 and "7 (buyer AAPL), 8 (buyer AAPL)" in alerts[0] and "work again" in alerts[1]

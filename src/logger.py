@@ -158,6 +158,8 @@ class ChangeLog:
     def __init__(self, log):
         self.log = log
         self.failing = set()
+        self.urgent = set()
+        """The failures whose alerts went to critical, kept by the caller (engine.strategies)"""
 
     def __contains__(self, key) -> bool:
         return key in self.failing

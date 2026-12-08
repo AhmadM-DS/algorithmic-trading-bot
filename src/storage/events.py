@@ -1,6 +1,7 @@
 """
 events.py
-Write to the bot_events table, and read each process's last start, stop and crash
+Write to the bot_events table, and read each process's last start, stop and crash, the last digest of each
+kind and each strategy's last mode
 """
 
 #Standard Library
@@ -15,6 +16,8 @@ BOT_STOPPED = "bot_stopped"
 BOT_CRASHED = "bot_crashed"
 LIFECYCLE_EVENTS = (BOT_STARTED, BOT_STOPPED, BOT_CRASHED)
 SETTINGS_PROBLEM = "settings_problem"
+DIGEST_SENT = "digest_sent"
+MODE_CHANGED = "mode_changed"
 
 @dataclass(frozen=True)
 class LifecycleEvent:
@@ -68,3 +71,42 @@ def last_lifecycle_events(conn, process: str) -> dict:
                                            occurred_at=row.occurred_at.replace(tzinfo=timezone.utc),
                                            details=row.details, git_commit=row.git_commit)
             for row in rows}
+
+def last_digests(conn) -> dict:
+    """Return the newest digest_sent detail of each kind (the detail's first word, e.g. "trades")
+
+    Parameters:
+        conn (Connection): An open database connection
+
+    Returns:
+        {kind: detail}; empty when no digest was sent
+    """
+    rows = conn.cursor().execute(
+        "SELECT kind, details FROM ("
+        "  SELECT LEFT(details, CHARINDEX(' ', details + ' ') - 1) AS kind, details, "
+        "         ROW_NUMBER() OVER (PARTITION BY LEFT(details, CHARINDEX(' ', details + ' ') - 1) "
+        "                            ORDER BY bot_event_id DESC) AS newest "
+        "  FROM bot_events WHERE event_type = ? AND details IS NOT NULL) ranked "
+        "WHERE newest = 1",
+        (DIGEST_SENT,),
+    ).fetchall()
+    return {row.kind: row.details for row in rows}
+
+def last_modes(conn) -> dict:
+    """Return the newest mode_changed detail of each strategy
+
+    Parameters:
+        conn (Connection): An open database connection
+
+    Returns:
+        {strategy_id: detail}; a strategy with no mode_changed row is left out
+    """
+    rows = conn.cursor().execute(
+        "SELECT strategy_id, details FROM ("
+        "  SELECT strategy_id, details, "
+        "         ROW_NUMBER() OVER (PARTITION BY strategy_id ORDER BY bot_event_id DESC) AS newest "
+        "  FROM bot_events WHERE event_type = ? AND strategy_id IS NOT NULL) ranked "
+        "WHERE newest = 1",
+        (MODE_CHANGED,),
+    ).fetchall()
+    return {row.strategy_id: row.details for row in rows}

@@ -25,14 +25,30 @@ NOW = ny("2026-11-25 10:20").to_pydatetime()
 """Mid-session: the 9:30, 9:45 and 10:00 candles are closed, 10:15 is still forming"""
 
 def run(conn, client, due, watchlist=("AAPL",), positions=None, error_watch=None, fetch_watch=None, alert=None,
-        check_watch=None):
+        check_watch=None, urgent=None):
     """Run the step at NOW with fresh watches unless given; commits are counted, never made"""
     counter = conn if isinstance(conn, CommitCounter) else CommitCounter(conn)
     return run_strategies(counter, client, due, watchlist=Watchlist(tuple(watchlist)),
                           positions=positions or {}, context=None, now=NOW,
                           calendar=CALENDAR, profile=LIVE_PROFILE, error_watch=error_watch or ErrorWatch(),
                           fetch_watch=fetch_watch or ChangeLog(api_log),
-                          check_watch=check_watch or DataCheckWatch(), alert=alert)
+                          check_watch=check_watch or DataCheckWatch(), alert=alert, urgent=urgent)
+
+class Fixed(Buyer):
+    """Test-only strategy: faulty after its fix, buying everything"""
+    NAME = "faulty"
+
+class Channels:
+    """Collects what run_strategies sends to each sender"""
+
+    def __init__(self):
+        self.health, self.critical = [], []
+
+    def senders(self) -> dict:
+        return {"alert": self.health.append, "urgent": self.critical.append}
+
+    def starts(self, length: int = 30) -> tuple:
+        return ([message[:length] for message in self.health], [message[:length] for message in self.critical])
 
 def client_with(*bars) -> FakeDataClient:
     """A data client answering every request with these bars"""
@@ -368,3 +384,225 @@ def test_data_check_of_a_ticker_that_left_the_list_is_not_called_working(bot_con
     left = run(bot_conn, FakeDataClient("AAPL"), due, watchlist=("AAPL",), check_watch=check_watch)
 
     assert (left.alerts, check_watch.failing) == ([], set())
+
+def test_strategy_failing_on_a_ticker_it_doesnt_hold_alerts_health(bot_conn):
+    """Send a strategy's failure on a ticker it doesn't hold to health: it only drops buys (6.5b D3)"""
+    channels = Channels()
+    due = [(Faulty(), add_strategy(bot_conn, name="faulty"))]
+
+    run(bot_conn, FakeDataClient("AAPL", "MSFT"), due, watchlist=("AAPL", "MSFT"), **channels.senders())
+
+    assert channels.starts() == (["faulty failed on 1 ticker: MSF"], [])
+
+def test_strategy_failing_on_a_ticker_it_holds_alerts_critical_until_it_recovers(bot_conn):
+    """Send a strategy's failure on a ticker it holds to critical, since its sell signal stops, and the recovery
+    there too"""
+    channels, error_watch = Channels(), ErrorWatch()
+    faulty_id = add_strategy(bot_conn, name="faulty")
+    held = {(faulty_id, "MSFT"): 5}
+
+    run(bot_conn, FakeDataClient("AAPL", "MSFT"), [(Faulty(), faulty_id)], watchlist=("AAPL",), positions=held,
+        error_watch=error_watch, **channels.senders())
+    run(bot_conn, FakeDataClient("AAPL", "MSFT"), [(Fixed(), faulty_id)], watchlist=("AAPL",), positions=held,
+        error_watch=error_watch, **channels.senders())
+
+    assert channels.starts() == ([], ["faulty failed on 1 ticker: MSF", "faulty recovered on 1 ticker: "])
+
+def test_another_strategys_position_doesnt_make_a_failure_critical(bot_conn):
+    """Keep a failure on health when only another strategy holds the ticker (that one still makes its sells)"""
+    channels = Channels()
+    other_id = add_strategy(bot_conn, name="other")
+
+    run(bot_conn, FakeDataClient("AAPL", "MSFT"), [(Faulty(), add_strategy(bot_conn, name="faulty"))],
+        watchlist=("AAPL", "MSFT"), positions={(other_id, "MSFT"): 5}, **channels.senders())
+
+    assert channels.starts() == (["faulty failed on 1 ticker: MSF"], [])
+
+def test_failed_fetch_of_a_time_frame_holding_a_position_alerts_critical_until_it_recovers(bot_conn):
+    """Send a fetch failure to critical when a strategy of that time frame holds a position (its sell signals
+    stop), and its recovery there too; the other time frame's strategies are unaffected"""
+    channels, fetch_watch = Channels(), ChangeLog(api_log)
+    buyer_id = add_strategy(bot_conn, name="buyer")
+    due = [(Buyer(), buyer_id), (HalfHourBuyer(), add_strategy(bot_conn, name="half_hour"))]
+    down = FakeDataClient("AAPL", error=requests.exceptions.ConnectionError("down"), fail={"15Min"})
+
+    run(bot_conn, down, due, positions={(buyer_id, "AAPL"): 5}, fetch_watch=fetch_watch, **channels.senders())
+    run(bot_conn, FakeDataClient("AAPL"), due, positions={(buyer_id, "AAPL"): 5}, fetch_watch=fetch_watch,
+        **channels.senders())
+
+    assert channels.starts() == ([], ["Couldn't fetch 15Min candles f", "15Min candles are back; buyer "])
+
+def test_failed_fetch_of_a_time_frame_holding_nothing_alerts_health(bot_conn):
+    """Keep a fetch failure on health when no strategy of that time frame holds a position"""
+    channels = Channels()
+    half_hour_id = add_strategy(bot_conn, name="half_hour")
+    due = [(Buyer(), add_strategy(bot_conn, name="buyer")), (HalfHourBuyer(), half_hour_id)]
+    down = FakeDataClient("AAPL", error=requests.exceptions.ConnectionError("down"), fail={"15Min"})
+
+    run(bot_conn, down, due, positions={(half_hour_id, "AAPL"): 5}, **channels.senders())
+
+    assert channels.starts() == (["Couldn't fetch 15Min candles f"], [])
+
+def test_bug_in_a_time_frame_holding_a_position_alerts_critical(bot_conn, monkeypatch):
+    """Send a time frame's bug to critical when one of its strategies holds a position"""
+    def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("engine.strategies.get_candles", broken)
+    channels, buyer_id = Channels(), add_strategy(bot_conn, name="buyer")
+
+    run(bot_conn, FakeDataClient("AAPL"), [(Buyer(), buyer_id)], positions={(buyer_id, "AAPL"): 5},
+        **channels.senders())
+
+    assert channels.starts() == ([], ["Couldn't run the 15Min strateg"])
+
+def test_data_check_failing_on_a_held_ticker_alerts_critical_until_it_works(bot_conn, monkeypatch):
+    """Send a data check failure to critical when a strategy of that time frame holds the ticker (it gets no
+    signal), and the recovery there too"""
+    import engine.strategies
+    real = engine.strategies.check_candles
+
+    def fails_on_msft(frame, *args, **kwargs):
+        if not frame.empty and failing:
+            raise TypeError("bad timestamp")
+        return real(frame, *args, **kwargs)
+
+    failing = [True]
+    monkeypatch.setattr("engine.strategies.check_candles", fails_on_msft)
+    channels, check_watch = Channels(), DataCheckWatch()
+    recorder_id = add_strategy(bot_conn, name="recorder")
+    held = {(recorder_id, "MSFT"): 5}
+
+    run(bot_conn, FakeDataClient("MSFT"), [(Recorder(), recorder_id)], watchlist=(), positions=held,
+        check_watch=check_watch, **channels.senders())
+    failing.clear()
+    run(bot_conn, FakeDataClient("MSFT"), [(Recorder(), recorder_id)], watchlist=(), positions=held,
+        check_watch=check_watch, **channels.senders())
+
+    assert channels.starts() == ([], ["15Min data checks failed on 1 ", "15Min data checks work again."])
+
+def test_data_check_failing_on_a_ticker_nobody_holds_alerts_health(bot_conn, monkeypatch):
+    """Keep a data check failure on health when no strategy of that time frame holds the ticker"""
+    monkeypatch.setattr("engine.strategies.check_candles", lambda *args, **kwargs: 1 / 0)
+    channels = Channels()
+
+    run(bot_conn, FakeDataClient("MSFT"), [(Recorder(), add_strategy(bot_conn, name="recorder"))],
+        watchlist=("MSFT",), **channels.senders())
+
+    assert channels.starts() == (["15Min data checks failed on 1 "], [])
+
+def test_fetch_failing_before_a_position_opens_escalates_to_critical_once(bot_conn):
+    """Escalate a fetch failure alerted on health to critical once when a strategy of that time frame opens a
+    position while it still fails (its sell signals stop), and send the recovery there too"""
+    channels, fetch_watch = Channels(), ChangeLog(api_log)
+    buyer_id = add_strategy(bot_conn, name="buyer")
+    down = FakeDataClient("AAPL", error=requests.exceptions.ConnectionError("down"), fail={"15Min"})
+    held = {(buyer_id, "AAPL"): 5}
+
+    run(bot_conn, down, [(Buyer(), buyer_id)], fetch_watch=fetch_watch, **channels.senders())
+    run(bot_conn, down, [(Buyer(), buyer_id)], positions=held, fetch_watch=fetch_watch, **channels.senders())
+    run(bot_conn, down, [(Buyer(), buyer_id)], positions=held, fetch_watch=fetch_watch, **channels.senders())
+    run(bot_conn, FakeDataClient("AAPL"), [(Buyer(), buyer_id)], positions=held, fetch_watch=fetch_watch,
+        **channels.senders())
+
+    assert channels.starts(40) == (["Couldn't fetch 15Min candles for buyer: "],
+                                   ["Still failing, and a position is now hel",
+                                    "15Min candles are back; buyer runs again"])
+
+def test_fetch_recovery_goes_where_its_failure_went(bot_conn):
+    """Send a fetch recovery to critical when its failure went there, even if the position closed meanwhile"""
+    channels, fetch_watch = Channels(), ChangeLog(api_log)
+    buyer_id = add_strategy(bot_conn, name="buyer")
+    down = FakeDataClient("AAPL", error=requests.exceptions.ConnectionError("down"), fail={"15Min"})
+
+    run(bot_conn, down, [(Buyer(), buyer_id)], positions={(buyer_id, "AAPL"): 5}, fetch_watch=fetch_watch,
+        **channels.senders())
+    run(bot_conn, FakeDataClient("AAPL"), [(Buyer(), buyer_id)], fetch_watch=fetch_watch, **channels.senders())
+
+    assert channels.starts() == ([], ["Couldn't fetch 15Min candles f", "15Min candles are back; buyer "])
+
+def test_new_fetch_failure_after_a_critical_one_starts_on_health(bot_conn):
+    """Start a new failure on health when nothing is held, even though the last one went to critical"""
+    channels, fetch_watch = Channels(), ChangeLog(api_log)
+    buyer_id = add_strategy(bot_conn, name="buyer")
+    down = FakeDataClient("AAPL", error=requests.exceptions.ConnectionError("down"), fail={"15Min"})
+
+    run(bot_conn, down, [(Buyer(), buyer_id)], positions={(buyer_id, "AAPL"): 5}, fetch_watch=fetch_watch,
+        **channels.senders())
+    run(bot_conn, FakeDataClient("AAPL"), [(Buyer(), buyer_id)], fetch_watch=fetch_watch, **channels.senders())
+    run(bot_conn, down, [(Buyer(), buyer_id)], fetch_watch=fetch_watch, **channels.senders())
+
+    assert channels.starts() == (["Couldn't fetch 15Min candles f"],
+                                 ["Couldn't fetch 15Min candles f", "15Min candles are back; buyer "])
+
+def test_bug_failing_before_a_position_opens_escalates_to_critical(bot_conn, monkeypatch):
+    """Escalate a time frame's bug alerted on health to critical once one of its strategies holds a position"""
+    def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("engine.strategies.get_candles", broken)
+    channels, fetch_watch, buyer_id = Channels(), ChangeLog(api_log), add_strategy(bot_conn, name="buyer")
+
+    run(bot_conn, FakeDataClient("AAPL"), [(Buyer(), buyer_id)], fetch_watch=fetch_watch, **channels.senders())
+    run(bot_conn, FakeDataClient("AAPL"), [(Buyer(), buyer_id)], positions={(buyer_id, "AAPL"): 5},
+        fetch_watch=fetch_watch, **channels.senders())
+
+    assert channels.starts() == (["Couldn't run the 15Min strateg"], ["Still failing, and a position "])
+
+def test_strategy_failing_before_it_holds_the_ticker_escalates_to_critical_once(bot_conn):
+    """Escalate a strategy's failure alerted on health to critical once it holds the ticker (its sell signal
+    stops), and send the recovery there too"""
+    channels, error_watch = Channels(), ErrorWatch()
+    faulty_id = add_strategy(bot_conn, name="faulty")
+    held = {(faulty_id, "MSFT"): 5}
+
+    run(bot_conn, FakeDataClient("MSFT"), [(Faulty(), faulty_id)], watchlist=("MSFT",), error_watch=error_watch,
+        **channels.senders())
+    for _ in range(2):
+        run(bot_conn, FakeDataClient("MSFT"), [(Faulty(), faulty_id)], watchlist=("MSFT",), positions=held,
+            error_watch=error_watch, **channels.senders())
+    run(bot_conn, FakeDataClient("MSFT"), [(Fixed(), faulty_id)], watchlist=("MSFT",), positions=held,
+        error_watch=error_watch, **channels.senders())
+
+    assert channels.starts(40) == (["faulty failed on 1 ticker: MSFT (ValueEr"],
+                                   ["faulty still fails on MSFT, which it now", "faulty recovered on 1 ticker: MSFT."])
+
+def test_strategy_recovery_goes_where_its_failure_went(bot_conn):
+    """Send a strategy's recovery to critical when its failure went there, even if the position closed meanwhile"""
+    channels, error_watch = Channels(), ErrorWatch()
+    faulty_id = add_strategy(bot_conn, name="faulty")
+
+    run(bot_conn, FakeDataClient("MSFT"), [(Faulty(), faulty_id)], watchlist=("MSFT",),
+        positions={(faulty_id, "MSFT"): 5}, error_watch=error_watch, **channels.senders())
+    run(bot_conn, FakeDataClient("MSFT"), [(Fixed(), faulty_id)], watchlist=("MSFT",), error_watch=error_watch,
+        **channels.senders())
+
+    assert channels.starts() == ([], ["faulty failed on 1 ticker: MSF", "faulty recovered on 1 ticker: "])
+
+def test_data_check_failing_before_the_ticker_is_held_escalates_to_critical(bot_conn, monkeypatch):
+    """Escalate a data check failure alerted on health to critical once a strategy of that time frame holds the
+    ticker, and send the recovery there too"""
+    import engine.strategies
+    real = engine.strategies.check_candles
+
+    def fails(frame, *args, **kwargs):
+        if not frame.empty and failing:
+            raise TypeError("bad timestamp")
+        return real(frame, *args, **kwargs)
+
+    failing = [True]
+    monkeypatch.setattr("engine.strategies.check_candles", fails)
+    channels, check_watch = Channels(), DataCheckWatch()
+    recorder_id = add_strategy(bot_conn, name="recorder")
+    held = {(recorder_id, "MSFT"): 5}
+
+    run(bot_conn, FakeDataClient("MSFT"), [(Recorder(), recorder_id)], watchlist=("MSFT",),
+        check_watch=check_watch, **channels.senders())
+    run(bot_conn, FakeDataClient("MSFT"), [(Recorder(), recorder_id)], watchlist=("MSFT",), positions=held,
+        check_watch=check_watch, **channels.senders())
+    failing.clear()
+    run(bot_conn, FakeDataClient("MSFT"), [(Recorder(), recorder_id)], watchlist=("MSFT",), check_watch=check_watch,
+        **channels.senders())
+
+    assert channels.starts(40) == (["15Min data checks failed on 1 ticker: MS"],
+                                   ["15Min data checks still fail on MSFT, wh", "15Min data checks work again."])

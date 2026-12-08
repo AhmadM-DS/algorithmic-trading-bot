@@ -2,8 +2,8 @@
 jobs.py
 One tick of the bot (APP-3): load the strategies, keep the calendar and tradable tickers fresh, build the watchlist at
 the open, run the trading cycle while the market is open, send the status messages, run the end-of-day audit and the
-shadow labeler after startup and after the close, and remind about open audit failures; each job retried until it
-works, alerted once when it breaks and once when it's back
+shadow labeler after startup and after the close, remind about open audit failures and send the hourly digests and
+daily summaries; each job retried until it works, alerted once when it breaks and once when it's back
 """
 
 #Standard Library
@@ -22,7 +22,8 @@ from engine import ANSWER_WRITE, CycleInputs
 from execution import BrokerUnavailable
 from labels import label_alerts
 from logger import db_log, health_log, routine_log
-from monitoring import beat, rollup
+from monitoring import (DIGEST_KINDS, SUMMARY_KINDS, asset_of, beat, digest_window, digests_sent, record_modes, rollup,
+                        saved_modes, send_digests, send_summaries, summaries_sent, summary_due)
 from storage.connections import to_db_time
 from storage.events import insert_bot_event
 from strategies import load_strategies, skip_alert
@@ -38,12 +39,14 @@ class OrdersStillStuck(Exception):
 @dataclass(frozen=True)
 class Job:
     """One step of a tick: run(state, services, now) returns True when it did its work (False when not due), and
-    raises when it couldn't"""
+    raises when it couldn't; its failure and recovery go to channel (health for a job whose failure blocks no sell
+    and loses no trade record, 6.5b D3)"""
     key: str
     run: object
     broken: str
     next_step: str
     back: str
+    channel: str = "critical"
 
 def with_connection(services: Services, action):
     """Open a connection, return action(conn), and close it; anything not committed is rolled back by the close
@@ -94,7 +97,8 @@ def _today_watchlist(state: BotState, now: datetime) -> Watchlist:
     return state.watchlist if state.watchlist_day == ny_date(now) else Watchlist()
 
 def _load_strategies(state: BotState, services: Services, now: datetime) -> bool:
-    """Load the strategies once (CFG-6 startup): register new ones, skip and alert the ones that can't run"""
+    """Load the strategies once (CFG-6 startup): register new ones, skip and alert the ones that can't run (critical
+    when one holds open positions, since its sells won't run; health otherwise, 6.5b D3)"""
     if state.runnable is not None:
         return False
 
@@ -106,7 +110,8 @@ def _load_strategies(state: BotState, services: Services, now: datetime) -> bool
     runnable, skipped = with_connection(services, load)
     message = skip_alert(skipped)
     if message:
-        services.notify("critical", message)
+        holds = any(skip["open_positions"] for skip in skipped)
+        services.notify("critical" if holds else "health", message)
     unknown = unknown_priority_names(state.settings.strategy_priority, runnable)
     if unknown:
         health_log.info(f"STRATEGY_PRIORITY names no runnable strategy: {unknown}; they're ignored when ordering buys")
@@ -295,14 +300,96 @@ def _labels(state: BotState, services: Services, now: datetime) -> bool:
     if not _labels_due(state, now):
         return False
     state.labels_retry_at = now + timedelta(minutes=AUDIT_RETRY_MINUTES)
-    asset_classes = {name: strategy.ASSET_CLASS for name, strategy in state.runnable.items()}
+    asset_classes = _asset_classes(state)
     run = with_connection(services, lambda conn: services.label(conn, services.data_client, state.calendar, now,
                                                                 profile=state.settings.profile,
                                                                 asset_classes=asset_classes))
     state.labels_ran_at, state.labels_retry_at = now, None
     for message in label_alerts(run, state.label_watch):
-        services.notify("critical", message)
+        services.notify("health", message)
     return True
+
+def _asset_classes(state: BotState) -> dict:
+    """Return {strategy name: ASSET_CLASS} of the loaded strategies"""
+    return {name: strategy.ASSET_CLASS for name, strategy in state.runnable.items()}
+
+def _digests(state: BotState, services: Services, now: datetime) -> bool:
+    """Send the trades and shadowing digests of each window that's due, once the strategies load (their asset classes
+    route the messages); a failed run forgets what it remembered, so the next one reads bot_events again and never
+    sends a saved digest twice (6.5b D2, D4); it connects only to read bot_events after a start and when a window is
+    due, and its queries wait at most HEALTH_QUERY_SECONDS"""
+    if state.runnable is None:
+        return False
+    before, minutes = state.digests_sent, state.settings.digest_minutes
+    if before is not None and all(digest_window(state.calendar, now, before.get(kind), minutes) is None
+                                  for kind in DIGEST_KINDS):
+        return False
+
+    def send(conn):
+        conn.timeout = state.settings.health_query_seconds
+        sent = digests_sent(conn) if before is None else before
+        return send_digests(conn, state.calendar, now, sent, minutes, _asset_classes(state), services.notify)
+
+    try:
+        state.digests_sent = with_connection(services, send)
+    except Exception:
+        state.digests_sent = None
+        raise
+    return state.digests_sent != before
+
+def _finished_today(ran_at: datetime | None, state: BotState, now: datetime) -> bool:
+    """Return True when a job last ran cleanly at or after today's audit time"""
+    ready_at = audit_time(state.calendar, now)
+    return ran_at is not None and ready_at is not None and ran_at >= ready_at
+
+def _summaries(state: BotState, services: Services, now: datetime) -> bool:
+    """Send the daily trades and shadow summaries after the close: each once its job (the audit, the labeler) ran
+    today, or late at SUMMARY_LATEST_TIME; a failed run forgets what it remembered, so the next one reads bot_events
+    again and never sends a saved summary twice (6.5b D2, D5); it connects only after the close when a summary may be
+    due, and its queries wait at most HEALTH_QUERY_SECONDS"""
+    _, close_at = session_times(state.calendar, now)
+    if state.runnable is None or close_at is None or now < close_at:
+        return False
+    before, latest = state.summaries_sent, state.settings.summary_latest_time
+    ready = {"summary_trades": _finished_today(state.audit_ran_at, state, now),
+             "summary_shadow": _finished_today(state.labels_ran_at, state, now)}
+    if before is not None and all(summary_due(state.calendar, now, before.get(kind), ready[kind], latest) is None
+                                  for kind in SUMMARY_KINDS):
+        return False
+    classes = _asset_classes(state)
+    strategy_assets = {asset_of(classes, name, strategy.DEFAULT_HOLDING_TYPE)
+                       for name, strategy in state.runnable.items()}
+
+    def send(conn):
+        conn.timeout = state.settings.health_query_seconds
+        sent = summaries_sent(conn) if before is None else before
+        return send_summaries(conn, state.calendar, now, sent, ready, latest, classes, strategy_assets,
+                              services.notify)
+
+    try:
+        state.summaries_sent = with_connection(services, send)
+    except Exception:
+        state.summaries_sent = None
+        raise
+    return state.summaries_sent != before
+
+def _modes(state: BotState, services: Services, now: datetime) -> bool:
+    """Save and announce each strategy mode change since the last saved one (a strategy's first is saved quietly);
+    a failed run forgets what it remembered, so the next one reads bot_events again (MON-13, 6.5b D6); its queries wait
+    at most HEALTH_QUERY_SECONDS"""
+    before = state.modes
+
+    def record(conn):
+        conn.timeout = state.settings.health_query_seconds
+        known = saved_modes(conn) if before is None else before
+        return record_modes(conn, known, services.notify)
+
+    try:
+        state.modes = with_connection(services, record)
+    except Exception:
+        state.modes = None
+        raise
+    return state.modes != before
 
 def _audit_reminders(state: BotState, services: Services, now: datetime) -> bool:
     """Remind about open audit failures while the market is open (audit_reminders decides when one is due)"""
@@ -387,7 +474,15 @@ AUDIT = Job("audit", _audit, "The end-of-day audit job failed",
             "tick.", "The end-of-day audit job runs again.")
 LABELS = Job("labels", _labels, "The shadow labeler failed",
              f"Shadow buys wait for their labels; tried again in {AUDIT_RETRY_MINUTES} minutes.",
-             "The shadow labeler runs again.")
+             "The shadow labeler runs again.", channel="health")
+DIGESTS = Job("digests", _digests, "Couldn't send the hourly digests",
+              "Tried again each tick; a digest already saved isn't sent twice.", "The hourly digests go out again.",
+              channel="health")
+SUMMARIES = Job("summaries", _summaries, "Couldn't send the daily summaries",
+                "Tried again each tick; a summary already saved isn't sent twice.", "The daily summaries go out again.",
+                channel="health")
+MODES = Job("modes", _modes, "Couldn't check the strategy modes", "Tried again each tick.",
+            "Strategy mode changes are recorded again.", channel="health")
 AUDIT_REMINDERS = Job("audit_reminders", _audit_reminders, "Couldn't check the audit reminders", "Tried again each tick.",
                       "Audit reminders are checked again.")
 RESEND = Job("resend", _resend, "Couldn't resend the failed Discord messages", "Tried again each tick.",
@@ -411,7 +506,7 @@ def run_job(state: BotState, services: Services, job: Job, now: datetime) -> boo
     Returns:
         True when the job did its work
     """
-    alert = lambda message: services.notify("critical", message)
+    alert = lambda message: services.notify(job.channel, message)
     try:
         ran = job.run(state, services, now)
     except Exception as error:
@@ -427,8 +522,9 @@ def run_job(state: BotState, services: Services, job: Job, now: datetime) -> boo
 def tick(state: BotState, services: Services, now: datetime):
     """Run one tick: strategies, calendar and tradable sync first; with a calendar, the cycle (before the watchlist,
     so a slow screener never delays exits), watchlist, open status, close status, the end-of-day audit, the shadow
-    labeler and the audit reminders; then the failed-message report, a resend of failed messages when the cycle
-    didn't run (it resends its own), the nightly heartbeat archive, and the heartbeat (every tick, after the cycle)
+    labeler, the audit reminders, the hourly digests and the daily summaries; then the strategy mode changes, the
+    failed-message report, a resend of failed messages when the cycle didn't run (it resends its own), the nightly
+    heartbeat archive, and the heartbeat (every tick, after the cycle)
 
     Parameters:
         state (BotState): What the bot remembers; updated in place
@@ -442,8 +538,9 @@ def tick(state: BotState, services: Services, now: datetime):
         if is_market_open(state.calendar, now):
             state.open_day = ny_date(now)
         cycled = run_job(state, services, CYCLE, now)
-        for job in (WATCHLIST, OPEN_STATUS, CLOSE_STATUS, AUDIT, LABELS, AUDIT_REMINDERS):
+        for job in (WATCHLIST, OPEN_STATUS, CLOSE_STATUS, AUDIT, LABELS, AUDIT_REMINDERS, DIGESTS, SUMMARIES):
             run_job(state, services, job, now)
+    run_job(state, services, MODES, now)
     run_job(state, services, FAILED_REPORT, now)
     if not cycled:
         run_job(state, services, RESEND, now)

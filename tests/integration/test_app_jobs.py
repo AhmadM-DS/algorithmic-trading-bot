@@ -16,8 +16,9 @@ import pytest
 from app.jobs import tick
 from audit import AuditReport
 from app_samples import (WEDNESDAY, AppBroker, CalendarSource, Connector, CycleRecorder, Recorder, at, audit_recorder,
-                         bot_state, criticals, events, reminder_recorder, routines, services)
+                         bot_state, criticals, events, reminder_recorder, routines, services, warnings)
 from cycle_samples import Notes
+from digest_samples import add_fill
 from engine_samples import CALENDAR, ny
 from execution import BrokerUnavailable, unsettled_orders
 from risk_samples import add_strategy, ticker_id
@@ -45,7 +46,7 @@ def test_calendar_reaches_back_for_the_audit_and_ahead(bot_conn):
     assert calendar.calls == [(WEDNESDAY - timedelta(days=52 + 10), WEDNESDAY + timedelta(days=40))]
 
 def test_skipped_strategy_is_alerted_at_load(bot_conn):
-    """Send the skip alert for a strategy whose row doesn't match its class, and keep the others"""
+    """Send the skip alert to health (6.5b D8) for a strategy whose row doesn't match its class, and keep the others"""
     add_strategy(bot_conn, name="buyer", mode="shadow")
     bot_conn.execute("REVERT; UPDATE strategies SET time_frame = '1Hour' WHERE strategy = 'buyer'; "
                      "EXECUTE AS USER = 'test_bot';")
@@ -54,7 +55,20 @@ def test_skipped_strategy_is_alerted_at_load(bot_conn):
     tick(state, services(bot_conn, notes=notes), at("08:00"))
 
     assert state.runnable == {}
-    assert any("strategy(s) skipped at startup" in message for message in criticals(notes))
+    assert any("strategy(s) skipped at startup" in message for message in warnings(notes))
+
+def test_skipped_strategy_holding_positions_is_alerted_critical(bot_conn):
+    """Send the skip alert to critical when a skipped strategy holds open positions: its sells won't run (6.5b D3)"""
+    strategy_id = add_strategy(bot_conn, name="buyer", mode="shadow")
+    add_fill(bot_conn, strategy_id, "buy", at("09:45"))
+    bot_conn.execute("REVERT; UPDATE strategies SET time_frame = '1Hour' WHERE strategy = 'buyer'; "
+                     "EXECUTE AS USER = 'test_bot';")
+    notes = Notes()
+
+    tick(bot_state(), services(bot_conn, notes=notes), at("10:00"))
+
+    assert any("its sells won't run" in message for message in criticals(notes))
+    assert not any("skipped at startup" in message for message in warnings(notes))
 
 def test_failed_strategy_load_is_retried_alerted_once_and_recovered(bot_conn):
     """Alert once while the strategies can't load, keep ticking (exits run with no strategies), and alert when

@@ -17,7 +17,7 @@ GOOD = {"BUY_ORDER": "strategy_priority", "STRATEGY_PRIORITY": ["momentum", "ict
         "CYCLE_SECONDS": 30, "PREMARKET_JOB_TIME": "08:45", "NOTIFY_FAILED_REPORT_TIME": "16:30",
         "OVERRUN_ALERT_COUNT": 2, "CALENDAR_MARGIN_DAYS": 5, "ENTRY_MODEL": "pass_all", "HEALTH_ROLLUP_TIME": "02:30",
         "HEALTH_RAW_DAYS": 7, "DB_FULL_ALERT_PCT": 90, "DB_FULL_CLEAR_PCT": 85, "HEALTH_QUERY_SECONDS": 20,
-        "ORDERS_PROBE_SECONDS": 3}
+        "ORDERS_PROBE_SECONDS": 3, "DIGEST_MINUTES": 30, "SUMMARY_LATEST_TIME": "18:30"}
 
 def with_value(name, value) -> dict:
     """GOOD with one setting changed"""
@@ -119,6 +119,38 @@ def test_orders_probe_seconds_outside_one_to_fifteen_falls_back():
 
     assert [settings.orders_probe_seconds for settings, _ in results] == [FALLBACKS["ORDERS_PROBE_SECONDS"]] * 4
     assert all(len(problems) == 1 and problems[0].startswith("ORDERS_PROBE_SECONDS ") for _, problems in results)
+
+def test_digest_settings_are_kept_when_good():
+    """Keep DIGEST_MINUTES and SUMMARY_LATEST_TIME as set"""
+
+    settings, problems = check_app_settings(GOOD)
+
+    assert (settings.digest_minutes, settings.summary_latest_time, problems) == (30, time(18, 30), [])
+
+def test_digest_minutes_that_split_a_day_evenly_are_kept():
+    """Keep a DIGEST_MINUTES of 5 (the least), 15, 120 and 1440, each splitting a day into whole windows"""
+
+    results = [check_app_settings(with_value("DIGEST_MINUTES", value)) for value in (5, 15, 120, 1440)]
+
+    assert [(settings.digest_minutes, problems) for settings, problems in results] == [
+        (5, []), (15, []), (120, []), (1440, [])]
+
+def test_digest_minutes_that_dont_split_a_day_evenly_fall_back():
+    """Use the default for a DIGEST_MINUTES under 5, one that leaves a part window (7, 50), a bool or text, and say
+    what was wrong"""
+
+    results = [check_app_settings(with_value("DIGEST_MINUTES", value)) for value in (4, 0, 7, 50, True, "60")]
+
+    assert [settings.digest_minutes for settings, _ in results] == [FALLBACKS["DIGEST_MINUTES"]] * 6
+    assert all(len(problems) == 1 and problems[0].startswith("DIGEST_MINUTES ") for _, problems in results)
+
+def test_summary_latest_time_that_wont_parse_falls_back():
+    """Use 18:00 for a SUMMARY_LATEST_TIME that isn't a time as HH:MM"""
+
+    settings, problems = check_app_settings(with_value("SUMMARY_LATEST_TIME", "6pm"))
+
+    assert settings.summary_latest_time == time(18, 0)
+    assert len(problems) == 1 and problems[0].startswith("SUMMARY_LATEST_TIME ")
 
 def test_health_settings_fall_back_when_bad():
     """Use the defaults for a rollup time that won't parse, raw-row days below 1 and a percentage outside 1-100"""

@@ -43,7 +43,8 @@ ALLOWED_COLUMNS = [("strategies", "strategy_id, strategy, time_frame, default_ho
                    ("signals", "signal_id, side, time_frame, holding_type, quantity, stop_price, target_price, "
                                "reason, generated_at, taken, [source], strategy_version, git_commit, "
                                "market_data_plan, data_feed, model_version, probability, label_source, "
-                               "strategy_id, ticker_id, primary_skip_reason_id, feature_version, label_version, label_status"),
+                               "strategy_id, ticker_id, primary_skip_reason_id, feature_version, label_version, "
+                               "label_status, label_exit"),
                    ("signal_features", "feature_id, signal_id, [name], [value]"),
                    ("signal_skip_reasons", "signal_id, skip_reason_id"),
                    ("risk_decisions", "risk_decision_id, signal_id, sizer, sized_quantity, open_positions, "
