@@ -98,7 +98,8 @@ def _today_watchlist(state: BotState, now: datetime) -> Watchlist:
 
 def _load_strategies(state: BotState, services: Services, now: datetime) -> bool:
     """Load the strategies once (CFG-6 startup): register new ones, skip and alert the ones that can't run (critical
-    when one holds open positions, since its sells won't run; health otherwise, 6.5b D3)"""
+    when one holds open positions or has a buy still working, since its sells won't run; health otherwise, 6.5b D3,
+    6.5c D3)"""
     if state.runnable is not None:
         return False
 
@@ -110,7 +111,7 @@ def _load_strategies(state: BotState, services: Services, now: datetime) -> bool
     runnable, skipped = with_connection(services, load)
     message = skip_alert(skipped)
     if message:
-        holds = any(skip["open_positions"] for skip in skipped)
+        holds = any(skip["open_positions"] or skip["working_buys"] for skip in skipped)
         services.notify("critical" if holds else "health", message)
     unknown = unknown_priority_names(state.settings.strategy_priority, runnable)
     if unknown:

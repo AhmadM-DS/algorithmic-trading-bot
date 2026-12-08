@@ -23,6 +23,9 @@ from execution.broker import BrokerUnavailable, OrderRejected
 from exit_samples import bracket_position
 from risk_samples import add_strategy
 
+READ_DENIED = pyodbc.ProgrammingError("42000", "The SELECT permission was denied on the object 'v_open_positions'")
+"""A database error reading positions that isn't a lost connection"""
+
 def test_approved_sell_closes_the_position_with_its_signal_and_clears_a_failed_order_write(bot_conn):
     """Close the position through close_position with its signal, and let that saved order clear "orders" (the
     orders probe can't, so only the sell does)"""
@@ -829,3 +832,127 @@ def test_exit_sweep_sells_from_the_snapshots_count_when_alpaca_cannot_answer_aga
     run_cycle(inputs(CycleConnection(bot_conn), {}, broker=broker), seen_before())
 
     assert broker.sells() == [("AAPL", 10)]
+
+def test_sweep_that_cannot_read_positions_counts_an_error_and_alerts_critical_once_then_recovers(bot_conn,
+                                                                                                monkeypatch):
+    """Count a sweep that couldn't read positions as one error, alert critical once mid-day (closes already started
+    wait on it), and once when it reads again"""
+    reads = iter([READ_DENIED, READ_DENIED, None])
+
+    def positions(conn, holding_types):
+        error = next(reads)
+        if error is not None:
+            raise error
+        return []
+
+    monkeypatch.setattr("exits.sweep.get_positions_by_holding_type", positions)
+    notes, state = Notes(), seen_before()
+
+    reports = [run_cycle(inputs(CycleConnection(bot_conn), {}, notes=notes, now=at(time)), state)
+               for time in ("10:15:30", "10:16:30", "10:17:30")]
+
+    sweep = [(kind, message) for kind, message in notes.sent if "xit sweep" in message]
+    assert [report.errors for report in reports] == [1, 1, 0]
+    assert sweep == [("critical", "The exit sweep can't read open positions: the database didn't answer. Positions "
+                                  "whose close started, and day positions at the close, wait; the bot retries every "
+                                  "cycle."),
+                     ("critical", "The exit sweep reads open positions again.")]
+
+def test_selling_from_the_snapshots_count_alerts_health(bot_conn):
+    """Alert health when a signal sell is counted from the risk snapshot's share count because Alpaca can't answer"""
+    sample = held_by_seller(bot_conn)
+    notes = Notes()
+
+    run_cycle(inputs(CycleConnection(bot_conn), {"seller": Seller()}, data_client=priced("AAPL"), notes=notes,
+                     broker=OneShareRead(sample["orders"], positions={"AAPL": 10})), seen_before())
+
+    assert [kind for kind, message in notes.sent if message.startswith("Alpaca didn't give share counts")] == ["health"]
+
+def test_no_share_count_at_all_alerts_critical(bot_conn):
+    """Alert critical when a sell finds no share count at all: no snapshot and Alpaca can't answer"""
+    sample = held_by_seller(bot_conn)
+    notes = Notes()
+
+    class NoCounts(TradingBroker):
+        def get_positions(self):
+            raise BrokerUnavailable("No answer from Alpaca: read timed out")
+
+    run_cycle(inputs(CycleConnection(bot_conn), {"seller": Seller()}, data_client=priced("AAPL"), notes=notes,
+                     broker=NoCounts(sample["orders"], positions={"AAPL": 10})), seen_before())
+
+    assert [kind for kind, message in notes.sent if message.startswith("No share counts")] == ["critical"]
+
+def test_snapshot_count_recovers_in_a_cycle_with_no_sell(bot_conn):
+    """Check Alpaca's counts in a cycle that needed none while a count failure is open, so the recovery doesn't wait
+    for the next sell"""
+    sample = held_by_seller(bot_conn)
+    notes, state = Notes(), seen_before()
+    run_cycle(inputs(CycleConnection(bot_conn), {"seller": Seller()}, data_client=priced("AAPL"), notes=notes,
+                     broker=OneShareRead(sample["orders"], positions={"AAPL": 10})), state)
+
+    run_cycle(inputs(CycleConnection(bot_conn), {}, notes=notes, now=at("10:16:30"),
+                     broker=TradingBroker(sample["orders"], positions={"AAPL": 10})), state)
+
+    counts = [(kind, message) for kind, message in notes.sent if "share counts" in message]
+    assert counts == [("health", "Alpaca didn't give share counts (BrokerUnavailable: No answer from Alpaca: read timed "
+                                 "out); sells are counted from the risk snapshot's, read earlier this cycle, until it "
+                                 "does."),
+                      ("health", "Alpaca's share counts are back; sells are counted from them again.")]
+
+def test_count_failure_still_going_is_not_alerted_again(bot_conn):
+    """Send nothing more in a later cycle whose check still can't get Alpaca's counts"""
+    sample = held_by_seller(bot_conn)
+    notes, state = Notes(), seen_before()
+    broker = OneShareRead(sample["orders"], positions={"AAPL": 10})
+    run_cycle(inputs(CycleConnection(bot_conn), {"seller": Seller()}, data_client=priced("AAPL"), notes=notes,
+                     broker=broker), state)
+
+    run_cycle(inputs(CycleConnection(bot_conn), {}, notes=notes, now=at("10:16:30"),
+                     broker=OneShareRead(sample["orders"], positions={"AAPL": 10})), state)
+
+    assert [kind for kind, message in notes.sent if "share counts" in message] == ["health"]
+
+def test_lost_connection_reading_positions_gives_only_the_connection_alert(bot_conn, monkeypatch):
+    """Leave a lost connection while the sweep reads positions to the cycle's connection alert, not a second one"""
+    def positions(conn, holding_types):
+        raise LOST
+
+    monkeypatch.setattr("exits.sweep.get_positions_by_holding_type", positions)
+    notes = Notes()
+
+    run_cycle(inputs(CycleConnection(bot_conn), {}, notes=notes), seen_before())
+
+    assert not [message for _, message in notes.sent if "xit sweep" in message]
+
+def test_connection_lost_closing_a_position_counts_one_error(bot_conn, monkeypatch):
+    """Count a connection lost while the sweep closes a position once, under the cycle's connection alert, not
+    again as the close's own failure"""
+    def lost(*args, **kwargs):
+        raise LOST
+
+    monkeypatch.setattr("exits.sweep.close_position", lost)
+    monkeypatch.setattr("engine.cycle.get_open_positions", lost)
+    other_id = add_strategy(bot_conn, name="other", mode="live")
+    leftover = bracket_position(bot_conn, other_id, shares=10, opened_at=datetime(2026, 11, 24, 15, 0))
+    notes = Notes()
+
+    report = run_cycle(inputs(CycleConnection(bot_conn), {}, broker=TradingBroker(leftover["orders"]),
+                              notes=notes), seen_before())
+
+    assert report.errors == 1
+    assert [message[:38] for _, message in notes.sent if "connection" in message] == [
+        "Lost the database connection mid-cycle"]
+
+def test_close_failing_on_the_database_is_counted_in_the_report(bot_conn, monkeypatch):
+    """Count a sweep close that failed on the database as one error in the cycle's report, as a bug is"""
+    def denied_close(*args, **kwargs):
+        raise READ_DENIED
+
+    monkeypatch.setattr("exits.sweep.close_position", denied_close)
+    other_id = add_strategy(bot_conn, name="other", mode="live")
+    leftover = bracket_position(bot_conn, other_id, shares=10, opened_at=datetime(2026, 11, 24, 15, 0))
+
+    report = run_cycle(inputs(CycleConnection(bot_conn), {}, broker=TradingBroker(leftover["orders"])),
+                       seen_before())
+
+    assert report.errors == 1

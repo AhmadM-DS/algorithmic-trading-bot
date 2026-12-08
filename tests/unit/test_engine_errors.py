@@ -1,11 +1,11 @@
 """
 test_engine_errors.py
-Unit tests for the error watch and the data check watch: one alert when something starts failing on a ticker, one when
-it recovers
+Unit tests for the error watch, the data check watch and the share count watch: one alert when something starts
+failing, one when it recovers
 """
 
 #Local Imports
-from engine.errors import DataCheckWatch, ErrorWatch
+from engine.errors import DataCheckWatch, ErrorWatch, ShareCountWatch, held_note
 
 CHECKED = {"AAPL", "MSFT"}
 """The tickers whose data was checked"""
@@ -144,3 +144,130 @@ def test_ticker_not_checked_on_one_time_frame_stays_failing_on_another():
     watch.update("15Min", {"AAPL"}, {})
 
     assert watch.update("30Min", CHECKED, {"MSFT": "TypeError: bad"}) == []
+
+DOWN = "BrokerUnavailable: read timed out"
+
+def test_share_count_not_needed_says_nothing():
+    """Say nothing in a cycle where no sell needed a count"""
+
+    assert ShareCountWatch().update(None, None) == []
+
+def test_share_count_from_alpaca_says_nothing():
+    """Say nothing while Alpaca gives the counts"""
+
+    assert ShareCountWatch().update("alpaca", None) == []
+
+def test_selling_from_the_snapshots_count_alerts_health_once():
+    """Alert health once when sells are counted from the risk snapshot, not on every cycle"""
+    watch = ShareCountWatch()
+
+    first, second = watch.update("snapshot", DOWN), watch.update("snapshot", DOWN)
+
+    assert first == [(False, f"Alpaca didn't give share counts ({DOWN}); sells are counted from the risk "
+                             "snapshot's, read earlier this cycle, until it does.")]
+    assert second == []
+
+def test_no_count_at_all_alerts_critical_once():
+    """Alert critical once when there's no count at all: no sell can go out. The text doesn't say why there's no
+    snapshot count, since a bug reading Alpaca's leaves the snapshot's unused too"""
+    watch = ShareCountWatch()
+
+    first, second = watch.update("none", DOWN), watch.update("none", DOWN)
+
+    assert first == [(True, f"No share counts this cycle ({DOWN}). No sell goes out until Alpaca answers; the bot "
+                            "retries every cycle.")]
+    assert second == []
+
+BACK = "Alpaca's share counts are back; sells are counted from them again."
+
+def test_snapshot_count_recovers_on_health_once():
+    """Send one health recovery when Alpaca's counts are back after sells were counted from the snapshot"""
+    watch = ShareCountWatch()
+    watch.update("snapshot", DOWN)
+
+    assert (watch.update("alpaca", None), watch.update("alpaca", None)) == ([(False, BACK)], [])
+
+def test_no_count_recovers_on_critical_once():
+    """Send one critical recovery when Alpaca's counts are back after there was no count at all"""
+    watch = ShareCountWatch()
+    watch.update("none", DOWN)
+
+    assert (watch.update("alpaca", None), watch.update("alpaca", None)) == ([(True, BACK)], [])
+
+def test_snapshot_then_no_count_recovers_on_both_channels():
+    """Close both alerts, health and critical, when Alpaca answers after the count went from the snapshot's to none"""
+    watch = ShareCountWatch()
+    watch.update("snapshot", DOWN)
+    watch.update("none", DOWN)
+
+    assert watch.update("alpaca", None) == [(False, BACK), (True, BACK)]
+
+def test_losing_the_snapshot_too_escalates_to_critical():
+    """Alert critical when sells counted from the snapshot lose that count too"""
+    watch = ShareCountWatch()
+    watch.update("snapshot", DOWN)
+
+    assert watch.update("none", DOWN)[0][0] is True
+
+def test_snapshot_coming_back_closes_the_critical_alert_and_opens_the_health_one():
+    """Tell critical that sells go out again once the snapshot's count is back, and health that they're counted from
+    it, since Alpaca still doesn't answer"""
+    watch = ShareCountWatch()
+    watch.update("none", DOWN)
+
+    assert watch.update("snapshot", DOWN) == [
+        (True, "Sells go out again, counted from the risk snapshot's share count; Alpaca still doesn't give counts."),
+        (False, f"Alpaca didn't give share counts ({DOWN}); sells are counted from the risk snapshot's, read earlier "
+                "this cycle, until it does.")]
+    assert watch.update("alpaca", None) == [(False, BACK)]
+
+def test_counts_unknown_this_cycle_keep_the_failure_open():
+    """Keep a failure open through a cycle that needed no count, so it's neither closed nor alerted again"""
+    watch = ShareCountWatch()
+    watch.update("snapshot", DOWN)
+
+    assert (watch.update(None, None), watch.update("snapshot", DOWN)) == ([], [])
+
+HELD_NOTE = ("Held: AAPL. No sell signal for it until this works; its stop and target still work, and day positions "
+             "still close at the end of the day.")
+
+def test_strategy_failing_on_a_held_ticker_says_its_sell_signals_stop():
+    """Name the held tickers among a strategy's new failures and say their sell signals stop"""
+    watch = ErrorWatch()
+
+    messages = watch.update("momentum", tickers={"AAPL", "MSFT"}, failed={"AAPL": "KeyError: 'close'"}, clean={"MSFT"},
+                            held={"AAPL", "TSLA"})
+
+    assert messages == [f"momentum failed on 1 ticker: AAPL (KeyError: 'close'). Its other tickers still run. "
+                        f"{HELD_NOTE}"]
+
+def test_data_check_failing_on_a_held_ticker_says_its_sell_signals_stop():
+    """Name the held tickers among the new data check failures and say their sell signals stop"""
+    watch = DataCheckWatch()
+
+    messages = watch.update("15Min", CHECKED, {"AAPL": "ValueError: bad"}, held={"AAPL"})
+
+    assert messages == ["15Min data checks failed on 1 ticker: AAPL (ValueError: bad). Those tickers are skipped; the "
+                        f"others still run. {HELD_NOTE}"]
+
+def test_held_note_names_several_tickers():
+    """Say "them" and "their" for more than one held ticker"""
+
+    assert held_note({"MSFT", "AAPL"}) == ("Held: AAPL, MSFT. No sell signal for them until this works; their stop "
+                                           "and target still work, and day positions still close at the end of the "
+                                           "day.")
+
+def test_failure_on_tickers_not_held_has_no_note():
+    """Add nothing when no held ticker is failing"""
+
+    assert held_note(set()) == ""
+
+def test_failing_says_whether_a_count_failure_is_open():
+    """Say a count failure is open until Alpaca's counts are back, so the cycle can check them without a sell"""
+    watch = ShareCountWatch()
+    before = watch.failing()
+    watch.update("snapshot", DOWN)
+    during = watch.failing()
+    watch.update("alpaca", None)
+
+    assert (before, during, watch.failing()) == (False, True, False)

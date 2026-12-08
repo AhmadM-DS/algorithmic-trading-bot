@@ -27,6 +27,10 @@ def conn(bot_conn):
     """The bot connection, with commits counted instead of made"""
     return CommitCounter(bot_conn)
 
+HOLIDAY_WEEK = {**CALENDAR, ny("2026-11-27 09:30").date(): {"open": ny("2026-11-27 09:30"),
+                                                             "close": ny("2026-11-27 13:00")}}
+"""CALENDAR plus Thanksgiving (Thursday Nov 26, closed, so not in it) and Black Friday (Nov 27, closes at 13:00)"""
+
 def held(conn, name="seller", number=1) -> tuple:
     """A live strategy holding 10 AAPL since yesterday; returns (the Candidate selling it, its broker orders)"""
     strategy_id = add_strategy(conn, name=name, mode="live")
@@ -34,12 +38,12 @@ def held(conn, name="seller", number=1) -> tuple:
     signal = Seller().make_signal(ticker="AAPL", side="sell", reason="test", entry_price=3.0, features={})
     return Candidate(name, strategy_id, signal), sample["orders"]
 
-def sell(conn, candidate, broker, now, *, mode="live", book=None):
+def sell(conn, candidate, broker, now, *, mode="live", book=None, calendar=CALENDAR):
     """Run one no-snapshot sell at now (New York text) and return its signal_id"""
     moment = ny(now).to_pydatetime()
     stamp = SignalStamp(generated_at=moment, git_commit="a" * 40, market_data_plan=MARKET_DATA_PLAN, data_feed="sip")
     return sell_without_snapshot(conn, candidate, mode=mode, broker=broker, book=book or ShareBook(broker),
-                                 now=moment, calendar=CALENDAR, stamp=stamp, exit_watch=ExitWatch(),
+                                 now=moment, calendar=calendar, stamp=stamp, exit_watch=ExitWatch(),
                                  failed_writes=set(), alert=[].append)
 
 def saved(conn) -> list:
@@ -58,6 +62,18 @@ def test_sell_goes_out_only_in_regular_hours(conn, now, sent):
     broker = TradingBroker(orders, positions={"AAPL": 10})
 
     sell(conn, candidate, broker, now)
+
+    expected = [(True, 10, None)] if sent else [(False, 0, "market_closed")]
+    assert (saved(conn), bool(broker.sells())) == (expected, sent)
+
+@pytest.mark.parametrize("now, sent", [("2026-11-27 12:59:59", True), ("2026-11-27 13:00", False),
+                                       ("2026-11-27 14:00", False), ("2026-11-26 12:00", False)])
+def test_sell_follows_a_half_days_close_and_a_holiday(conn, now, sent):
+    """Send up to a half day's early close and not after it; on a holiday it's saved skipped as market_closed"""
+    candidate, orders = held(conn)
+    broker = TradingBroker(orders, positions={"AAPL": 10})
+
+    sell(conn, candidate, broker, now, calendar=HOLIDAY_WEEK)
 
     expected = [(True, 10, None)] if sent else [(False, 0, "market_closed")]
     assert (saved(conn), bool(broker.sells())) == (expected, sent)

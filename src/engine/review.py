@@ -35,9 +35,10 @@ class Approved:
 
 @dataclass
 class ReviewRun:
-    """What the review step did: the errors it counted, how many buys the entry model scored and the errors it
-    raised (alerted by the cycle after the sells)"""
+    """What the review step did: the errors it counted, whether it got as far as building the order facts, how many
+    buys the entry model scored and the errors it raised (alerted by the cycle after the sells)"""
     errors: int = 0
+    facts_tried: bool = False
     scored: int = 0
     entry_model_errors: list = field(default_factory=list)
 
@@ -46,7 +47,7 @@ def sells_in_order(candidates: list) -> list:
     sell"""
     return sorted((c for c in candidates if c.signal.side == "sell"), key=lambda c: (c.strategy, c.signal.ticker))
 
-def _facts(conn, data_client, now: datetime, calendar: dict, tickers: list, profile: dict):
+def build_facts(conn, data_client, now: datetime, calendar: dict, tickers: list, profile: dict):
     """Build the order facts; a bug building them is raised as OrderFactsUnavailable (traceback logged), so the
     caller sends the sells through D10's path instead of losing them"""
     try:
@@ -74,7 +75,7 @@ def _record_prices(conn, facts, watch: ChangeLog, alert, result: "ReviewRun"):
     rollback_quietly(conn, "the latest-price state")
     result.errors += 1
     message = (f"Couldn't record the latest-price state: {type(problem).__name__}: {problem}. Signals are still "
-               "reviewed.")
+               "reviewed. It's checked again at the next buy signal.")
     if watch.failed("price_state", message, alert):
         health_log.error("Recording the latest-price state failed", exc_info=problem)
 
@@ -137,7 +138,8 @@ def review_candidates(conn, data_client, candidates: list, context: RiskContext,
     """
     result = ReviewRun() if result is None else result
     buys = [c for c in candidates if c.signal.side == "buy"]
-    facts = _facts(conn, data_client, now, calendar, sorted({c.signal.ticker for c in buys}), profile)
+    result.facts_tried = True
+    facts = build_facts(conn, data_client, now, calendar, sorted({c.signal.ticker for c in buys}), profile)
     _record_prices(conn, facts, watch, alert if warn is None else warn, result)
 
     def attempt(candidate: Candidate, context: RiskContext) -> RiskContext:
