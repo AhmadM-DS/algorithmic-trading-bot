@@ -58,7 +58,7 @@ def get_unlabeled_shadow_buys(conn) -> list:
                       target_price=None if row.target_price is None else float(row.target_price),
                       sized_quantity=row.sized_quantity) for row in rows]
 
-def save_label(conn, signal_id: int, label_pnl: Decimal, label_version: str) -> bool:
+def save_label(conn, signal_id: int, label_pnl: Decimal, label_exit: str, label_version: str) -> bool:
     """Save a simulated label on a signal that has none; a label is written once and never changed
 
     Doesn't commit.
@@ -67,13 +67,14 @@ def save_label(conn, signal_id: int, label_pnl: Decimal, label_version: str) -> 
         conn (Connection): An open database connection
         signal_id (int): The shadow buy
         label_pnl (Decimal): Its simulated P/L after costs, four places
+        label_exit (str): How the simulated trade ended: "stop_loss", "take_profit" or "end_of_day"
         label_version (str): The labeler's LABEL_VERSION
 
     Returns:
         True if the label was saved, False if the signal already had a label or a label_status
     """
-    return _update(conn, "label_pnl = ?, label_source = 'simulated', label_version = ?",
-                   (label_pnl, label_version), signal_id)
+    return _update(conn, "label_pnl = ?, label_exit = ?, label_source = 'simulated', label_version = ?",
+                   (label_pnl, label_exit, label_version), signal_id)
 
 def save_label_status(conn, signal_id: int, status: str) -> bool:
     """Take a shadow buy off the labeler's list for good: SKIPPED or GIVEN_UP

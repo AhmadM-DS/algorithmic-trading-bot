@@ -16,6 +16,8 @@ class Failures:
 
     def __init__(self):
         self.failing = set()
+        self.urgent = set()
+        """The groups of failures whose alerts went to critical, kept by the caller (engine.strategies)"""
 
     def change(self, failed, clean) -> tuple:
         """Record what failed and what ran cleanly

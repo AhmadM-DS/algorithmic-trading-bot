@@ -91,7 +91,7 @@ def _what_happens(side: str, acted: bool, resend: bool) -> str:
 def review_candidates(conn, data_client, candidates: list, context: RiskContext, *, now: datetime, calendar: dict,
                       profile: dict, stamp: SignalStamp, failed_writes: set, watch: ChangeLog, alert,
                       act=None, result: ReviewRun | None = None, fallback=None, buy_order: str = BUY_ORDERS[0],
-                      priority: tuple = (), entry_model=None) -> ReviewRun:
+                      priority: tuple = (), entry_model=None, warn=None) -> ReviewRun:
     """Review each signal, save it with its decision and price check, and hand each approved one to act
 
     The order facts are built once, for the buy tickers. Sells go first (by strategy, then ticker), then the buys
@@ -126,6 +126,8 @@ def review_candidates(conn, data_client, candidates: list, context: RiskContext,
         priority (tuple): STRATEGY_PRIORITY, strategy names highest first
         entry_model (object | None): The entry model built at startup; each buy is scored just before its own review,
             after every sell was sent, so the model never delays a sell. None scores nothing
+        warn (callable | None): Sends a health message: the latest-price state, which only drops buys (6.5b D3);
+            None sends it with alert
 
     Returns:
         The ReviewRun
@@ -136,7 +138,7 @@ def review_candidates(conn, data_client, candidates: list, context: RiskContext,
     result = ReviewRun() if result is None else result
     buys = [c for c in candidates if c.signal.side == "buy"]
     facts = _facts(conn, data_client, now, calendar, sorted({c.signal.ticker for c in buys}), profile)
-    _record_prices(conn, facts, watch, alert, result)
+    _record_prices(conn, facts, watch, alert if warn is None else warn, result)
 
     def attempt(candidate: Candidate, context: RiskContext) -> RiskContext:
         signal = candidate.signal

@@ -114,6 +114,7 @@ def run_cycle(inputs: CycleInputs, state: CycleState) -> CycleReport:
     """
     timer, tally = start_cycle([inputs.trading_client, inputs.data_client]), _Tally()
     alert = lambda message: inputs.notify("critical", message)
+    warn = lambda message: inputs.notify("health", message)
     try:
         conn = inputs.connect()
     except pyodbc.Error as error:
@@ -130,7 +131,7 @@ def run_cycle(inputs: CycleInputs, state: CycleState) -> CycleReport:
         return _finish(inputs, timer, tally)
 
     try:
-        _Cycle(conn, inputs, state, tally, alert).run()
+        _Cycle(conn, inputs, state, tally, alert, warn).run()
     except pyodbc.Error as error:
         if not is_connection_error(error):
             raise
@@ -174,14 +175,16 @@ def _forget_retired(state: CycleState, active: dict):
 
 @dataclass
 class _Cycle:
-    """One tick on one open connection: its inputs, what earlier ticks remembered, its counts and where alerts go,
-    with each step of the cycle as a method (filled in as the steps run: the due plan, the risk snapshot and the
-    one share count every sell draws from)"""
+    """One tick on one open connection: its inputs, what earlier ticks remembered, its counts and where alerts go
+    (alert: critical, for what blocks a sell or loses a trade record; warn: health, for what only drops buys or
+    lowers data quality, 6.5b D3), with each step of the cycle as a method (filled in as the steps run: the due
+    plan, the risk snapshot and the one share count every sell draws from)"""
     conn: object
     inputs: CycleInputs
     state: CycleState
     tally: _Tally
     alert: object
+    warn: object
     plan: _Due = field(default_factory=_Due)
     context: RiskContext | None = None
     book: ShareBook | None = None
@@ -321,20 +324,20 @@ class _Cycle:
                               positions=positions, context=self.context, now=inputs.now,
                               calendar=inputs.calendar, profile=inputs.profile,
                               error_watch=self.state.error_watch, fetch_watch=self.state.fetch_watch,
-                              check_watch=self.state.check_watch, alert=self.alert,
+                              check_watch=self.state.check_watch, alert=self.warn, urgent=self.alert,
                               market_data_plan=self.inputs.market_data_plan)
 
     def _report_entry_model(self):
         """Alert the entry model starting or stopping failing, last so a slow alert never delays a sell"""
         for message in self.state.entry_watch.update(self.reviewed, self.inputs.entry_model.NAME):
-            self.alert(message)
+            self.warn(message)
 
     def _report_features(self, run: StrategyRun):
         """Alert the features (and the market candles they need) that started or stopped failing, last so a slow
         alert never delays a sell"""
         for message in self.state.feature_watch.update(run.candidates, run.fetched):
-            self.alert(message)
-        report_gaps(run, self.state.fetch_watch, self.state.snapshot_watch, self.alert)
+            self.warn(message)
+        report_gaps(run, self.state.fetch_watch, self.state.snapshot_watch, self.warn)
 
     def _signals(self, run: StrategyRun) -> bool:
         """Handle this cycle's signals: reviewed against the snapshot, or through D10's path without one; returns
@@ -394,17 +397,17 @@ class _Cycle:
                 self.conn, inputs.data_client, candidates, self.context, now=inputs.now, calendar=inputs.calendar,
                 profile=inputs.profile, stamp=stamp, failed_writes=state.failed_writes, watch=state.step_watch,
                 alert=self.alert, act=act, result=reviewed, fallback=fallback, buy_order=inputs.buy_order,
-                priority=inputs.strategy_priority, entry_model=inputs.entry_model)
+                priority=inputs.strategy_priority, entry_model=inputs.entry_model, warn=self.warn)
         except OrderFactsUnavailable as error:
             self.tally.errors += 1
             rollback_quietly(self.conn, "the order facts")
             state.step_watch.failed("order_facts", f"Order facts unavailable: {error}. Buys are skipped this cycle; "
-                                    "sells go out without the pre-order review.", self.alert)
+                                    "sells go out without the pre-order review.", self.warn)
             self._without_snapshot(candidates, stamp)
             return True
         finally:
             self.tally.errors += reviewed.errors
-        state.step_watch.recovered("order_facts", "Order facts are back; buys are reviewed again.", self.alert)
+        state.step_watch.recovered("order_facts", "Order facts are back; buys are reviewed again.", self.warn)
         return True
 
     def _without_snapshot(self, candidates: list, stamp: SignalStamp) -> bool:

@@ -7,7 +7,7 @@ Algorithmic day-trading bot (Python, Alpaca, Azure SQL). The owner reviews every
 - **Tests first.** For new code and bug fixes: write the test, run it, see it fail for the right reason, then write the code.
 - **No profit math on real data.** Never total the owner's real profit, P&L, account size or spending (for example from fill prices × quantities) unless asked. Debug mechanics instead: counts, states, timings, which price was used. Made-up numbers in tests are fine.
 - **Never run the bot or `scripts/`, never read `.env*` or the keyring, never commit.** `.claude/settings.json` blocks these on purpose. Don't work around a block; say what you needed and why.
-- **Never crash at startup.** A bad strategy or setting is skipped, recorded in `bot_events`, and alerted with `send_critical`. The rest of the bot keeps running. Identity checks (environment, its settings file, `TRADING_MODE`, `SECRETS_SOURCE`, the dev / test guard) are the only deliberate stops: exit 78, nothing written (`app.enter_environment`).
+- **Never crash at startup.** A bad strategy or setting is skipped, recorded in `bot_events`, and alerted: critical for a bad setting or a skipped strategy that holds open positions, health for any other skipped strategy. The rest of the bot keeps running. Identity checks (environment, its settings file, `TRADING_MODE`, `SECRETS_SOURCE`, the dev / test guard) are the only deliberate stops: exit 78, nothing written (`app.enter_environment`).
 - **PowerShell:** never read a file with `Get-Content` and write it back (PowerShell 5.1 double-encodes UTF-8). Use Edit/Write, or Python with `encoding="utf-8"`. A hook blocks it.
 
 ## Workflow

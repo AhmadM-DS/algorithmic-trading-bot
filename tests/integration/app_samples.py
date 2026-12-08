@@ -160,6 +160,10 @@ def criticals(notes: Notes) -> list:
     """Every critical message sent"""
     return [message for kind, message in notes.sent if kind == "critical"]
 
+def warnings(notes: Notes) -> list:
+    """Every health message sent"""
+    return [message for kind, message in notes.sent if kind == "health"]
+
 def routines(notes: Notes) -> list:
     """Every routine message sent"""
     return [message for kind, message in notes.sent if kind == "routine"]

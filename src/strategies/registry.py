@@ -4,7 +4,6 @@ Check every strategy at startup, register new ones and match each with its strat
 """
 
 #Local Imports
-from config.constants import DISCORD_MENTION
 from logger import health_log
 from storage.events import insert_bot_event
 from storage.strategies import count_open_positions, get_strategy_rows, register_strategy
@@ -103,7 +102,7 @@ def skip_alert(skipped: list) -> str | None:
     """
     if not skipped:
         return None
-    lines = [f"{len(skipped)} strategy(s) skipped at startup. The others are running. {DISCORD_MENTION}"]
+    lines = [f"{len(skipped)} strategy(s) skipped at startup. The others are running."]
     for skip in skipped:
         line = f"- {skip['name']}: {skip['reason']}"
         if skip["open_positions"]:

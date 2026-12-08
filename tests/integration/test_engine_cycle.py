@@ -316,8 +316,8 @@ def test_failed_price_state_record_alerts_once(bot_conn):
         run_cycle(inputs(CycleConnection(bot_conn, "INSERT INTO bot_events", denied), {"buyer": Buyer()},
                          data_client=data_client, notes=notes, now=at(time)), state)
 
-    recorded = [message for _, message in notes.sent if message.startswith("Couldn't record the latest-price")]
-    assert len(recorded) == 1
+    recorded = [kind for kind, message in notes.sent if message.startswith("Couldn't record the latest-price")]
+    assert recorded == ["health"]
 
 def test_errors_of_signals_before_a_failed_signals_step_are_counted(bot_conn, monkeypatch):
     """Count a sell that failed before the signals step itself failed: two errors, not one"""
@@ -363,8 +363,8 @@ def test_failure_of_a_strategy_switched_off_alerts_again_when_it_comes_back(bot_
         run_cycle(inputs(CycleConnection(bot_conn), {"faulty": Faulty()}, data_client=priced("AAPL", "MSFT"),
                          notes=notes, watchlist=("AAPL", "MSFT"), now=at(time)), state)
 
-    failed = [message for _, message in notes.sent if message.startswith("faulty failed on 1 ticker: MSFT")]
-    assert len(failed) == 2
+    failed = [kind for kind, message in notes.sent if message.startswith("faulty failed on 1 ticker: MSFT")]
+    assert failed == ["health", "health"]
 
 FOUR_TICKS = (("10:15:30", "shadow"), ("10:30:30", "shadow"), ("10:45:30", "off"), ("11:00:30", "shadow"))
 """Failing twice while active (one alert), switched off, then back and failing (alerts again)"""
@@ -381,8 +381,8 @@ def test_time_frame_failure_is_kept_while_active_and_closed_when_no_strategy_use
         run_cycle(inputs(CycleConnection(bot_conn), {"half_hour": HalfHourBuyer()}, data_client=down, notes=notes,
                          now=at(time)), state)
 
-    fetches = [message for _, message in notes.sent if message.startswith("Couldn't fetch 30Min candles")]
-    assert len(fetches) == 2
+    fetches = [kind for kind, message in notes.sent if message.startswith("Couldn't fetch 30Min candles")]
+    assert fetches == ["health", "health"]
 
 def test_signal_failure_is_kept_while_active_and_closed_when_its_strategy_is_switched_off(bot_conn):
     """Alert a signal's review failure once while its strategy runs, close it silently once the strategy is
@@ -395,8 +395,8 @@ def test_signal_failure_is_kept_while_active_and_closed_when_its_strategy_is_swi
         run_cycle(inputs(CycleConnection(bot_conn), {"swinger": Flaky()}, data_client=priced("AAPL"), notes=notes,
                          now=at(time)), state)
 
-    reviews = [message for _, message in notes.sent if message.startswith("Couldn't review swinger buy AAPL")]
-    assert len(reviews) == 2
+    reviews = [kind for kind, message in notes.sent if message.startswith("Couldn't review swinger buy AAPL")]
+    assert reviews == ["critical", "critical"]
 
 def test_order_facts_outage_alerts_once_and_recovers_once(bot_conn):
     """Alert once over two ticks without order facts, and once when they're back"""
@@ -411,8 +411,8 @@ def test_order_facts_outage_alerts_once_and_recovers_once(bot_conn):
     for time, conn in ticks:
         run_cycle(inputs(conn, {"buyer": Buyer()}, data_client=priced("AAPL"), notes=notes, now=at(time)), state)
 
-    facts = [message[:28] for _, message in notes.sent if message.startswith("Order facts")]
-    assert facts == ["Order facts unavailable: Cou", "Order facts are back; buys a"]
+    facts = [(kind, message[:28]) for kind, message in notes.sent if message.startswith("Order facts")]
+    assert facts == [("health", "Order facts unavailable: Cou"), ("health", "Order facts are back; buys a")]
 
 def test_failing_data_check_is_remembered_between_ticks(bot_conn, monkeypatch):
     """Alert a failing data check once over two ticks"""
@@ -427,7 +427,7 @@ def test_failing_data_check_is_remembered_between_ticks(bot_conn, monkeypatch):
         state.last_candle["recorder"] = ny("2026-11-25 10:00")
         run_cycle(inputs(CycleConnection(bot_conn), {"recorder": Recorder()}, notes=notes), state)
 
-    assert len([message for _, message in notes.sent if message.startswith("15Min data checks failed")]) == 1
+    assert [kind for kind, message in notes.sent if message.startswith("15Min data checks failed")] == ["health"]
 
 def test_unused_time_frames_data_check_failures_are_closed_silently(bot_conn):
     """Forget a failing data check of a time frame no strategy uses any more, with no alert"""
@@ -462,3 +462,15 @@ def test_connection_that_cannot_be_closed_still_reports_without_an_alert(bot_con
     report = run_cycle(inputs(CloseFails(bot_conn), {}, notes=notes), seen_before())
 
     assert (report.errors, notes.sent) == (0, [])
+
+def test_strategy_failing_on_a_ticker_it_holds_alerts_critical(bot_conn):
+    """Send a strategy's failure on a ticker it holds to critical: its sell signal stops (6.5b D3)"""
+    faulty_id = add_strategy(bot_conn, name="faulty", mode="shadow")
+    open_position(bot_conn, faulty_id, ticker="MSFT")
+    notes = Notes()
+
+    run_cycle(inputs(CycleConnection(bot_conn), {"faulty": Faulty()}, data_client=priced("AAPL", "MSFT"),
+                     broker=FakeBroker(positions={"MSFT": 5}), notes=notes, watchlist=("AAPL",)), seen_before())
+
+    assert [kind for kind, message in notes.sent if message.startswith("faulty failed on 1 ticker: MSFT")] == \
+        ["critical"]

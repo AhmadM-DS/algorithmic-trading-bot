@@ -97,7 +97,7 @@ def label_alerts(run: LabelRun, watch: ChangeLog) -> list:
         watch (ChangeLog): The causes failing now, kept between runs (empty after a restart)
 
     Returns:
-        A list of messages to send as critical
+        A list of messages to send to health
     """
     messages = []
     for cause, failed in run.failures.items():
@@ -145,15 +145,15 @@ def _label(conn, buy: ShadowBuy, candles: pd.DataFrame, error: Exception | None,
     """Save one buy's label (simulate_one(buy, candles), rules.simulate with the run's settings), or leave it
     waiting, or give it up once it's expired; a failure (the day's error, unreadable candles, a refused save) is
     counted under its cause"""
-    pnl = None
+    simulated = None
     if error is None:
         try:
-            pnl = simulate_one(buy, candles)
+            simulated = simulate_one(buy, candles)
         except UNREADABLE_ERRORS as unreadable:
             error = unreadable
     try:
-        if pnl is not None:
-            if save_label(conn, buy.signal_id, pnl, LABEL_VERSION):
+        if simulated is not None:
+            if save_label(conn, buy.signal_id, simulated.pnl, simulated.exit_reason, LABEL_VERSION):
                 conn.commit()
                 run.labeled += 1
         elif expired(buy, now, run.retry_days):

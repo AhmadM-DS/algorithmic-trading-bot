@@ -106,13 +106,15 @@ class Opener:
         return probe
 
 class Notes:
-    """Stands in for notifications.send: keeps every (kind, message)"""
+    """Stands in for notifications.send: keeps every (kind, message), and in routed every (kind, message, asset)"""
 
     def __init__(self):
         self.sent = []
+        self.routed = []
 
     def send(self, kind, message, asset=None):
         self.sent.append((kind, message))
+        self.routed.append((kind, message, asset))
         return True
 
 def inputs(conn, runnable, *, now=NOW, broker=None, notes=None, retries=None, connect=None, data_client=None,

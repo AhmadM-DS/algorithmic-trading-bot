@@ -14,7 +14,7 @@ import pandas as pd
 import pytest
 
 #Local Imports
-from labels import expired, simulate, skip_reason
+from labels import SimulatedLabel, expired, simulate, skip_reason
 from storage.labels import ShadowBuy
 
 BUY = ShadowBuy(signal_id=1, strategy_id=1, strategy="momentum", ticker="AAPL", holding_type="day",
@@ -58,9 +58,9 @@ def test_a_strategy_not_loaded_or_a_day_not_in_the_calendar_isnt_a_skip():
     """Prove what may change later (a strategy loading again, a calendar reaching that day) is never a skip"""
     assert (check(asset_classes={}), check(calendar={})) == (None, None)
 
-def test_simulate_returns_the_label():
-    """Prove the label is (exit - entry - 2 x cost) x the shadow size"""
-    assert run() == Decimal("11.9400")
+def test_simulate_returns_the_label_and_how_the_trade_ended():
+    """Prove the label is (exit - entry - 2 x cost) x the shadow size, with the exit that ended it"""
+    assert run() == SimulatedLabel(Decimal("11.9400"), "take_profit")
 
 @pytest.mark.parametrize("changes", [{"asset_classes": {}}, {"calendar": {}},
                                      {"as_of": datetime(2026, 12, 1, 15, 16, tzinfo=timezone.utc)}])

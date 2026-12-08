@@ -107,9 +107,9 @@ def saved_features(conn) -> list:
                         "ON f.signal_id = s.signal_id AND f.[name] = 'entry_price' ORDER BY s.signal_id").fetchall()
     return [tuple(row) for row in rows]
 
-def alerts_about(notes: Notes, text: str) -> int:
-    """How many alerts mention text"""
-    return len([message for _, message in notes.sent if text in message])
+def alerts_about(notes: Notes, text: str, kind: str = "health") -> int:
+    """How many alerts of one kind (health unless told) mention text"""
+    return len([message for sent_kind, message in notes.sent if sent_kind == kind and text in message])
 
 @pytest.fixture
 def broken_feature(use_features):
@@ -286,7 +286,8 @@ def test_features_are_reported_when_handling_the_signals_breaks(bot_conn, broken
     run_cycle(inputs(CycleConnection(bot_conn), {"buyer": Buyer()}, data_client=priced("AAPL"), notes=notes),
               seen_before())
 
-    assert [alerts_about(notes, text) for text in ("Cycle step signals failed", "broken on AAPL (buyer)")] == [1, 1]
+    assert alerts_about(notes, "Cycle step signals failed", "critical") == 1
+    assert alerts_about(notes, "broken on AAPL (buyer)") == 1
 
 def test_bug_reporting_features_is_a_failed_step_and_the_signal_stays_saved(bot_conn, monkeypatch):
     """Alert a bug in the features step once over two cycles, and keep each cycle's signal and candle"""
@@ -303,7 +304,7 @@ def test_bug_reporting_features_is_a_failed_step_and_the_signal_stays_saved(bot_
                                   notes=notes), state)
         errors.append(report.errors)
 
-    assert (alerts_about(notes, "Cycle step features failed"), errors, len(saved_signals(bot_conn)),
+    assert (alerts_about(notes, "Cycle step features failed", "critical"), errors, len(saved_signals(bot_conn)),
             state.last_candle["buyer"]) == (1, [1, 1], 2, ny("2026-11-25 10:15"))
 
 def test_spy_is_fetched_with_the_tickers_and_reaches_the_features(bot_conn):

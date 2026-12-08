@@ -101,8 +101,8 @@ def test_sell_is_never_asked_and_goes_out_before_any_buy_is_scored(bot_conn):
     assert [row for row in model_columns(bot_conn) if row[0] == "sell"] == [("sell", "AAPL", None, None)]
 
 def entry_alerts(notes: Notes) -> list:
-    """The critical messages about the entry slot"""
-    return [message for kind, message in notes.sent if kind == "critical" and "entry model" in message.lower()]
+    """The health messages about the entry slot (it only drops buys, 6.5b D3)"""
+    return [message for kind, message in notes.sent if kind == "health" and "entry model" in message.lower()]
 
 def test_failing_entry_model_passes_the_buy_and_alerts_once_until_it_works(bot_conn):
     """Prove a crashing entry model lets the buy through with no model_version, alerts once while it keeps failing,
