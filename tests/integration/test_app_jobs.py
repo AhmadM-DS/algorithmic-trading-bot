@@ -23,6 +23,7 @@ from engine_samples import CALENDAR, ny
 from execution import BrokerUnavailable, unsettled_orders
 from risk_samples import add_strategy, ticker_id
 from storage.connections import to_db_time
+from storage.orders import insert_order
 from watchlist import Watchlist, build_watchlist
 
 DOWN = pyodbc.OperationalError("08001", "TCP Provider: No connection could be made")
@@ -69,6 +70,21 @@ def test_skipped_strategy_holding_positions_is_alerted_critical(bot_conn):
 
     assert any("its sells won't run" in message for message in criticals(notes))
     assert not any("skipped at startup" in message for message in warnings(notes))
+
+def test_skipped_strategy_with_a_working_buy_is_alerted_critical(bot_conn):
+    """Send the skip alert to critical when a skipped strategy has a buy still working: if it fills, the position
+    gets no sell signal (6.5c D3)"""
+    strategy_id = add_strategy(bot_conn, name="buyer", mode="shadow")
+    insert_order(bot_conn, client_order_id="late-buy", side="buy", quantity=5, order_type="market",
+                 time_in_force="day", submitted_at=to_db_time(at("09:45")), status="accepted",
+                 strategy_id=strategy_id, ticker_id=ticker_id(bot_conn))
+    bot_conn.execute("REVERT; UPDATE strategies SET time_frame = '1Hour' WHERE strategy = 'buyer'; "
+                     "EXECUTE AS USER = 'test_bot';")
+    notes = Notes()
+
+    tick(bot_state(), services(bot_conn, notes=notes), at("10:00"))
+
+    assert any("buy order(s) still working" in message for message in criticals(notes))
 
 def test_failed_strategy_load_is_retried_alerted_once_and_recovered(bot_conn):
     """Alert once while the strategies can't load, keep ticking (exits run with no strategies), and alert when

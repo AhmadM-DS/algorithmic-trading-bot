@@ -158,6 +158,8 @@ def close_position(position: dict, exit_reason: str, conn, broker, *, book: Shar
             send_critical(f"Alpaca shows {held} shares of {ticker} (a short). Nothing was sold for position "
                           f"{position_id} ({position['strategy']}); check the account by hand.")
         return ExitResult(position_id, "short", detail=f"Alpaca shows {held} {ticker}")
+    if watch is not None:
+        watch.touch(position_id)
     try:
         answers, unsettled = _cancel_and_wait(broker, working, wait_seconds, sleep)
     except BrokerUnavailable as error:

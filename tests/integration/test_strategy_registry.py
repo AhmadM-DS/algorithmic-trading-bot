@@ -9,6 +9,7 @@ from datetime import date, datetime
 #Local Imports
 from strategies.base import Strategy
 from strategies.registry import load_strategies, skip_alert
+from storage.orders import insert_order
 from storage.strategies import get_strategy_rows, register_strategy
 from storage.watchlist import get_or_create_ticker
 
@@ -171,11 +172,101 @@ def test_skip_counts_open_positions(bot_conn):
 
     assert skipped[0]["open_positions"] == 1
 
+def held_position(conn, strategy_id: int):
+    """Save one open day position of 10 AAPL for the strategy"""
+    ticker_id = get_or_create_ticker(conn, "AAPL", date(2026, 10, 19))
+    conn.execute("INSERT INTO positions (time_frame, holding_type, opened_at, [status], entry_quantity, "
+                 "avg_entry_price, strategy_id, ticker_id) VALUES ('15Min', 'day', ?, 'open', 10, 100, ?, ?)",
+                 (datetime(2026, 10, 19, 14, 0), strategy_id, ticker_id))
+
+def test_skip_counts_working_buy_orders(bot_conn):
+    """Count a skipped strategy's buys still working at Alpaca (a bracket buy that fills after the skip opens a
+    position no sell signal reaches) and not its finished ones (6.5c D3)"""
+    load_strategies(bot_conn, [RsiStrategy()], DELAYED_PROFILE)
+    strategy_id = get_strategy_rows(bot_conn)["rsi_test"]["strategy_id"]
+    ticker_id = get_or_create_ticker(bot_conn, "AAPL", date(2026, 10, 19))
+    for number, status in enumerate(("accepted", "filled", "canceled")):
+        insert_order(bot_conn, client_order_id=f"buy-{number}", side="buy", quantity=5, order_type="market",
+                     time_in_force="day", submitted_at=datetime(2026, 10, 19, 14, 0), status=status,
+                     strategy_id=strategy_id, ticker_id=ticker_id)
+    as_admin(bot_conn, "UPDATE strategies SET time_frame = '30Min' WHERE strategy = 'rsi_test'")
+
+    _, skipped = load_strategies(bot_conn, [RsiStrategy()], DELAYED_PROFILE)
+
+    assert skipped[0]["working_buys"] == 1
+
+def test_off_row_without_class_holding_positions_is_skipped(bot_conn):
+    """Skip and report an off row with no class while it holds positions: its sells can't run (6.5c D2, L-2)"""
+    register_strategy(bot_conn, "deleted_test", "15Min", "day")
+    as_admin(bot_conn, "UPDATE strategies SET mode = 'off' WHERE strategy = 'deleted_test'")
+    held_position(bot_conn, get_strategy_rows(bot_conn)["deleted_test"]["strategy_id"])
+
+    runnable, skipped = load_strategies(bot_conn, [], DELAYED_PROFILE)
+
+    assert [(skip["name"], skip["reason"], skip["open_positions"]) for skip in skipped] == [
+        ("deleted_test", "is in off mode in the strategies table but no strategy class has this name", 1)]
+
+def working_order(conn, strategy_id: int, number: int, side="buy", parent_order_id=None) -> int:
+    """Save one accepted order of the strategy (a bracket leg when parent_order_id is given); returns its order_id"""
+    return insert_order(conn, client_order_id=f"order-{number}", side=side, quantity=5, order_type="market",
+                        time_in_force="day", submitted_at=datetime(2026, 10, 19, 14, 0), status="accepted",
+                        strategy_id=strategy_id, ticker_id=get_or_create_ticker(conn, "AAPL", date(2026, 10, 19)),
+                        parent_order_id=parent_order_id)
+
+def test_off_row_without_class_with_a_working_buy_is_skipped(bot_conn):
+    """Skip and report an off row with no class while one of its buys still works: if it fills, its sells can't run"""
+    register_strategy(bot_conn, "deleted_test", "15Min", "day")
+    as_admin(bot_conn, "UPDATE strategies SET mode = 'off' WHERE strategy = 'deleted_test'")
+    working_order(bot_conn, get_strategy_rows(bot_conn)["deleted_test"]["strategy_id"], 1)
+
+    _, skipped = load_strategies(bot_conn, [], DELAYED_PROFILE)
+
+    assert [(skip["name"], skip["open_positions"], skip["working_buys"]) for skip in skipped] == [
+        ("deleted_test", 0, 1)]
+
+def test_off_row_without_class_holding_nothing_is_not_skipped(bot_conn):
+    """Leave an off row with no class alone while it holds nothing and has no buy working"""
+    register_strategy(bot_conn, "deleted_test", "15Min", "day")
+    as_admin(bot_conn, "UPDATE strategies SET mode = 'off' WHERE strategy = 'deleted_test'")
+
+    _, skipped = load_strategies(bot_conn, [], DELAYED_PROFILE)
+
+    assert skipped == []
+
+def test_working_sells_and_bracket_legs_are_not_counted_as_working_buys(bot_conn):
+    """Count only a strategy's own buy orders still working, not its sells or a buy's bracket legs"""
+    load_strategies(bot_conn, [RsiStrategy()], DELAYED_PROFILE)
+    strategy_id = get_strategy_rows(bot_conn)["rsi_test"]["strategy_id"]
+    parent = working_order(bot_conn, strategy_id, 1)
+    working_order(bot_conn, strategy_id, 2, side="sell", parent_order_id=parent)
+    working_order(bot_conn, strategy_id, 3, side="sell")
+    as_admin(bot_conn, "UPDATE strategies SET time_frame = '30Min' WHERE strategy = 'rsi_test'")
+
+    _, skipped = load_strategies(bot_conn, [RsiStrategy()], DELAYED_PROFILE)
+
+    assert skipped[0]["working_buys"] == 1
+
+def test_seeded_manual_row_holding_positions_is_never_skipped(bot_conn):
+    """Leave the manual and unknown seed rows alone even while they hold positions: they never have a class"""
+    held_position(bot_conn, get_strategy_rows(bot_conn)["manual"]["strategy_id"])
+    held_position(bot_conn, get_strategy_rows(bot_conn)["unknown"]["strategy_id"])
+
+    runnable, skipped = load_strategies(bot_conn, [], DELAYED_PROFILE)
+
+    assert skipped == []
+
+def test_skip_alert_names_working_buys():
+    """Warn about a skipped strategy's working buys: if one fills, its sells won't run"""
+    message = skip_alert([{"name": "rsi_test", "reason": "bad settings", "open_positions": 0, "working_buys": 2}])
+
+    assert ("- rsi_test: bad settings. It has 2 buy order(s) still working: if one fills, its sells won't run until "
+            "this is fixed.") in message
+
 def test_skip_alert_lists_every_skip_and_open_positions():
     """Build one message naming every skipped strategy and warning about open positions"""
     skipped = [{"name": "rsi_test", "reason": "TIME_FRAME is '15Min' in the class but '30Min' in the strategies table",
-                "open_positions": 2},
-               {"name": "broken_test", "reason": "bad settings", "open_positions": 0}]
+                "open_positions": 2, "working_buys": 0},
+               {"name": "broken_test", "reason": "bad settings", "open_positions": 0, "working_buys": 0}]
 
     message = skip_alert(skipped)
 

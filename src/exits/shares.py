@@ -18,11 +18,15 @@ class ShareBook:
     fails partway, a sell may be out that the count wasn't lowered for, so its count stays unknown (not zero) and
     nothing more of it is sold this cycle; its positions are left for the next sweep. A close that fails before
     anything was sent leaves the count right, so the ticker's other positions still close.
+
+    Once a count was needed, source says where it came from ("alpaca", "snapshot" or "none"; None before) and
+    problem why Alpaca's wasn't used, so the cycle can alert the change.
     """
 
     def __init__(self, broker, fallback: dict | None = None):
         self.broker, self.fallback = broker, fallback
         self.counts, self.spent, self._asked = None, set(), False
+        self.source, self.problem = None, None
 
     def unusable(self, ticker: str) -> str | None:
         """Return why the ticker can't be sold from the count this cycle: "spent", "broker_unavailable" (no
@@ -34,6 +38,11 @@ class ShareBook:
     def available(self, ticker: str) -> int | None:
         """Return the ticker's count (0 if Alpaca holds none), or None if it's unusable"""
         return None if self.unusable(ticker) else self.counts.get(ticker, 0)
+
+    def check(self) -> str:
+        """Read the counts if no sell asked for them yet (Alpaca once per cycle) and return where they came from"""
+        self._read()
+        return self.source
 
     def sending(self, ticker: str):
         """Mark a sell of the ticker as on its way: the ticker is spent until sold confirms how much went out"""
@@ -51,8 +60,14 @@ class ShareBook:
             self._asked = True
             try:
                 self.counts = dict(self.broker.get_positions())
+                self.source = "alpaca"
             except (BrokerUnavailable, *UNREADABLE_ERRORS) as error:
                 self.counts = None if self.fallback is None else dict(self.fallback)
+                self.source = "none" if self.fallback is None else "snapshot"
+                self.problem = f"{type(error).__name__}: {error}"
                 then = "no sells this cycle" if self.fallback is None else "selling from the snapshot's count"
-                trades_log.warning(f"No share counts from Alpaca ({type(error).__name__}: {error}); {then}")
+                trades_log.warning(f"No share counts from Alpaca ({self.problem}); {then}")
+            except Exception as error:
+                self.source, self.problem = "none", f"{type(error).__name__}: {error}"
+                raise
         return self.counts

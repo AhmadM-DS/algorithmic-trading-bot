@@ -97,3 +97,46 @@ def test_fallback_is_copied_so_selling_never_changes_the_snapshot():
     book.sold("AAPL", 7)
 
     assert (book.available("AAPL"), snapshot) == (0, {"AAPL": 7})
+
+def test_source_is_none_until_a_count_is_needed():
+    """Say nothing about the count's source before any sell asked for it"""
+    book = ShareBook(Positions({"AAPL": 10}), fallback={"AAPL": 7})
+
+    assert book.source is None
+
+def test_source_names_where_the_count_came_from():
+    """Name the count's source: Alpaca, the snapshot's fallback, or none, with Alpaca's problem kept for the alert"""
+    books = [ShareBook(Positions({"AAPL": 10})), ShareBook(Positions(error=DOWN), fallback={"AAPL": 7}),
+             ShareBook(Positions(error=DOWN))]
+
+    for book in books:
+        book.available("AAPL")
+
+    assert [book.source for book in books] == ["alpaca", "snapshot", "none"]
+    assert [book.problem for book in books] == [None, f"BrokerUnavailable: {DOWN}", f"BrokerUnavailable: {DOWN}"]
+
+def test_positions_answer_missing_a_field_falls_back_like_an_unreadable_one():
+    """Treat a KeyError from reading Alpaca's positions like any unreadable answer: the fallback count"""
+    book = ShareBook(Positions(error=KeyError("qty")), fallback={"AAPL": 7})
+
+    assert (book.available("AAPL"), book.source) == (7, "snapshot")
+
+def test_unexpected_error_reading_alpaca_still_names_no_count():
+    """Name the source "none" when reading Alpaca's positions hits a bug, so the missing count is still alerted"""
+    book = ShareBook(Positions(error=RuntimeError("boom")), fallback={"AAPL": 7})
+
+    try:
+        book.available("AAPL")
+    except RuntimeError:
+        pass
+
+    assert (book.source, book.problem, book.unusable("AAPL")) == ("none", "RuntimeError: boom", "broker_unavailable")
+
+def test_check_reads_alpaca_once_without_a_sell():
+    """Read Alpaca's counts when asked to check, even with no sell, and only once per cycle"""
+    broker = Positions({"AAPL": 10})
+    book = ShareBook(broker)
+
+    sources = (book.check(), book.check())
+
+    assert (sources, broker.calls) == (("alpaca", "alpaca"), 1)

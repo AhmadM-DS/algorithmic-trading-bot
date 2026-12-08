@@ -18,12 +18,12 @@ from config.constants import MARKET_DATA_PLAN, ORDERS_PROBE_SECONDS
 from data import data_now, latest_close
 from engine.due import is_due
 from engine.entry import EntryWatch
-from engine.errors import DataCheckWatch, ErrorWatch
+from engine.errors import DataCheckWatch, ErrorWatch, ShareCountWatch
 from engine.features import FeatureWatch
 from engine.keys import SignalKey, SnapshotKey, TimeFrameKey
 from engine.ordering import BUY_ORDERS
 from engine.orders import make_act, probe_orders, saved_in_full, sell_without_snapshot
-from engine.review import ReviewRun, review_candidates, sells_in_order
+from engine.review import ReviewRun, build_facts, review_candidates, sells_in_order
 from engine.saving import ORDER_WRITE, FailedWrites, SignalStamp
 from engine.strategies import StrategyRun, report_gaps, run_strategies
 from execution import settle_stuck_orders
@@ -74,6 +74,7 @@ class CycleState:
     step_watch: ChangeLog = field(default_factory=lambda: ChangeLog(health_log))
     entry_watch: EntryWatch = field(default_factory=EntryWatch)
     probe_watch: ChangeLog = field(default_factory=lambda: ChangeLog(db_log))
+    share_watch: ShareCountWatch = field(default_factory=ShareCountWatch)
     last_candle: dict = field(default_factory=dict)
     failed_writes: FailedWrites = field(default_factory=FailedWrites)
 
@@ -226,6 +227,8 @@ class _Cycle:
         state.failed_writes.new_cycle()
         failing_at_start = ORDER_WRITE in state.failed_writes
         self._trade()
+        self.step("share_count_alerts", self._report_share_count)
+        self.step("order_facts_check", self._check_order_facts)
         if failing_at_start and not state.failed_writes.added_this_cycle(ORDER_WRITE):
             self.step("orders_probe", lambda: probe_orders(inputs.connect, state.failed_writes, inputs.now,
                                                            state.probe_watch, cycle_conn=self.conn,
@@ -303,12 +306,23 @@ class _Cycle:
     def _after_exits(self, exits) -> RiskContext | None:
         """Return the snapshot for the cycle's buys after the sweep: an exit order saved in full clears "orders" and
         "order_answers"; one that couldn't be saved (database_down) blocks this cycle's buys; a close that hit a bug is
-        counted"""
+        counted, and so is one that failed on the database. A sweep that couldn't read the open positions counts one
+        error and is alerted critical once (closes already started wait on it), and once when it reads them again
+        (6.5c D7). A lost connection, reading positions or at a close, is left to the cycle's connection alert and
+        count."""
         if exits is None:
             return self.context
+        if exits.status == "database_down" and not exits.lost_connection:
+            self.tally.errors += 1
+            self.state.step_watch.failed("exits_read", "The exit sweep can't read open positions: the database didn't "
+                                         "answer. Positions whose close started, and day positions at the close, wait; "
+                                         "the bot retries every cycle.", self.alert)
+        elif exits.status == "done":
+            self.state.step_watch.recovered("exits_read", "The exit sweep reads open positions again.", self.alert)
         if any(result.order is not None and result.order.order_id is not None for result in exits.results):
             saved_in_full(self.state.failed_writes)
-        self.tally.errors += sum(result.status == "error" for result in exits.results)
+        counted = exits.results[:-1] if exits.lost_connection else exits.results
+        self.tally.errors += sum(result.status in ("error", "database_down") for result in counted)
         if any(result.status == "database_down" for result in exits.results):
             return self._buys_blocked()
         return self.context
@@ -325,7 +339,34 @@ class _Cycle:
                               calendar=inputs.calendar, profile=inputs.profile,
                               error_watch=self.state.error_watch, fetch_watch=self.state.fetch_watch,
                               check_watch=self.state.check_watch, alert=self.warn, urgent=self.alert,
-                              market_data_plan=self.inputs.market_data_plan)
+                              market_data_plan=self.inputs.market_data_plan,
+                              held_only=frozenset(sid for sid, mode in self.plan.modes.items() if mode == "off"))
+
+    def _check_order_facts(self):
+        """While the order facts are failing and no review tried them this cycle, build them with no tickers (database
+        reads only, Alpaca not asked), so their recovery doesn't wait for the next signal (6.5c D9); still failing
+        (a bug building them included, as in the review) counts one error and alerts nothing more"""
+        if (self.reviewed is not None and self.reviewed.facts_tried) or "order_facts" not in self.state.step_watch:
+            return
+        inputs = self.inputs
+        try:
+            build_facts(self.conn, inputs.data_client, inputs.now, inputs.calendar, [], inputs.profile)
+        except OrderFactsUnavailable:
+            self.tally.errors += 1
+            rollback_quietly(self.conn, "the order facts check")
+            return
+        self.state.step_watch.recovered("order_facts", "Order facts can be read again.", self.warn)
+
+    def _report_share_count(self):
+        """Alert where this cycle's share count came from when that changed (6.5c D8): the risk snapshot's on health,
+        none at all on critical; last, so a slow alert never delays a sell. While a count failure is open and no sell
+        read the counts, Alpaca is asked once here, so the recovery doesn't wait for the next sell."""
+        if self.book is None:
+            return
+        if self.state.share_watch.failing() and self.book.source is None:
+            self.book.check()
+        for urgent, message in self.state.share_watch.update(self.book.source, self.book.problem):
+            (self.alert if urgent else self.warn)(message)
 
     def _report_entry_model(self):
         """Alert the entry model starting or stopping failing, last so a slow alert never delays a sell"""

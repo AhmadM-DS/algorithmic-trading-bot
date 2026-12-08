@@ -14,11 +14,37 @@ import requests
 #Local Imports
 from config.constants import MARKET_DATA_PROFILES
 from cycle_samples import (CloseFails, CycleConnection, Flaky, Notes, Swinger, at, criticals, held_by_seller, inputs,
-                           priced, saved_signals, seen_before)
+                           priced, saved_signals, seen_before, skip_codes)
 from engine import CycleState, run_cycle
 from engine_samples import Buyer, FakeDataClient, Faulty, HalfHourBuyer, Recorder, Seller, TradingBroker, ny
 from exit_samples import bracket_position
 from risk_samples import FakeBroker, add_strategy, as_admin, open_position
+
+FACTS_SQL = "SELECT o.strategy_id, t.ticker, o.side FROM orders"
+"""The first statement building the order facts runs"""
+
+FACTS_DENIED = pyodbc.ProgrammingError("42000", "The SELECT permission was denied on the object 'orders'")
+"""Reading the order facts refused (not a lost connection)"""
+
+class RecordingSeller(Seller):
+    """Test-only strategy: Seller that records the tickers it ran on"""
+
+    def __init__(self):
+        self.seen = []
+
+    def generate_signal(self, ticker, candles, position):
+        self.seen.append(ticker)
+        return super().generate_signal(ticker, candles, position)
+
+class HeldBuyer(Buyer):
+    """Test-only strategy: Buyer under the name "seller" (an off strategy that signals a buy on its held ticker)"""
+    NAME = "seller"
+
+def failing_facts() -> CycleState:
+    """A cycle state that ran every test strategy on the 10:00 candle and whose order facts are already failing"""
+    state = seen_before()
+    state.step_watch.failing.add("order_facts")
+    return state
 
 def test_due_strategy_runs_and_the_cycle_reports_and_cleans_up(bot_conn):
     """Run a due shadow strategy, count its ticker, remember its candle, close the connection and resend once"""
@@ -316,8 +342,9 @@ def test_failed_price_state_record_alerts_once(bot_conn):
         run_cycle(inputs(CycleConnection(bot_conn, "INSERT INTO bot_events", denied), {"buyer": Buyer()},
                          data_client=data_client, notes=notes, now=at(time)), state)
 
-    recorded = [kind for kind, message in notes.sent if message.startswith("Couldn't record the latest-price")]
-    assert recorded == ["health"]
+    recorded = [(kind, message.endswith("It's checked again at the next buy signal.")) for kind, message in notes.sent
+                if message.startswith("Couldn't record the latest-price")]
+    assert recorded == [("health", True)]
 
 def test_errors_of_signals_before_a_failed_signals_step_are_counted(bot_conn, monkeypatch):
     """Count a sell that failed before the signals step itself failed: two errors, not one"""
@@ -474,3 +501,78 @@ def test_strategy_failing_on_a_ticker_it_holds_alerts_critical(bot_conn):
 
     assert [kind for kind, message in notes.sent if message.startswith("faulty failed on 1 ticker: MSFT")] == \
         ["critical"]
+
+
+def test_order_facts_recover_in_a_cycle_with_no_signal(bot_conn):
+    """Check the order facts again in a cycle with no signal while they're failing, so the recovery doesn't wait for
+    the next signal; a cycle where they still fail counts an error and alerts nothing more"""
+    add_strategy(bot_conn, name="buyer", mode="shadow")
+    notes, state = Notes(), seen_before()
+    ticks = (("10:15:30", CycleConnection(bot_conn, FACTS_SQL, FACTS_DENIED)),
+             ("10:16:30", CycleConnection(bot_conn, FACTS_SQL, FACTS_DENIED)),
+             ("10:17:30", CycleConnection(bot_conn)))
+
+    reports = [run_cycle(inputs(conn, {"buyer": Buyer()}, data_client=priced("AAPL"), notes=notes, now=at(time)),
+                         state) for time, conn in ticks]
+
+    facts = [kind for kind, message in notes.sent if message.startswith("Order facts")]
+    assert facts == ["health", "health"]
+    assert notes.sent[-1] == ("health", "Order facts can be read again.")
+    assert [report.errors for report in reports] == [1, 1, 0]
+
+def test_order_facts_not_failing_are_not_checked_without_a_signal(bot_conn):
+    """Read nothing extra in a cycle with no signal while the order facts work"""
+    conn = CycleConnection(bot_conn, FACTS_SQL, FACTS_DENIED)
+
+    report = run_cycle(inputs(conn, {}, now=at("10:16:30")), seen_before())
+
+    assert report.errors == 0
+
+def test_off_strategy_holding_a_position_runs_on_its_held_tickers_only_and_sells(bot_conn):
+    """Run an off strategy that still holds a position on its held tickers only (not the watchlist), so its sell
+    signal still closes the position (STR-10, 6.5c D2)"""
+    sample = held_by_seller(bot_conn, mode="off")
+    seller = RecordingSeller()
+    broker = TradingBroker(sample["orders"], positions={"AAPL": 10})
+
+    run_cycle(inputs(CycleConnection(bot_conn), {"seller": seller}, data_client=priced("AAPL", "MSFT"), broker=broker,
+                     watchlist=("MSFT",)), seen_before())
+
+    assert (seller.seen, broker.sells()) == (["AAPL"], [("AAPL", 10)])
+
+
+def test_order_facts_check_that_hits_a_bug_counts_an_error_and_alerts_nothing_more(bot_conn, monkeypatch):
+    """Handle a bug in the order facts check like the review does (the facts stay failing, one error), not as a new
+    failing step"""
+    def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("engine.review.build_order_facts", broken)
+    notes = Notes()
+
+    report = run_cycle(inputs(CycleConnection(bot_conn), {}, notes=notes, now=at("10:16:30")), failing_facts())
+
+    assert (report.errors, notes.sent) == (1, [])
+
+def test_order_facts_check_runs_after_a_failed_strategies_step(bot_conn, monkeypatch):
+    """Check the failing order facts even when the strategies step failed, so their recovery still comes"""
+    def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("engine.cycle.run_strategies", broken)
+    add_strategy(bot_conn, name="buyer", mode="shadow")
+    notes = Notes()
+
+    run_cycle(inputs(CycleConnection(bot_conn), {"buyer": Buyer()}, notes=notes), failing_facts())
+
+    assert ("health", "Order facts can be read again.") in notes.sent
+
+def test_off_strategy_with_a_held_ticker_buy_signal_saves_it_skipped_strategy_off(bot_conn):
+    """Save an off strategy's buy signal on a ticker it holds skipped as strategy_off, with no order sent"""
+    sample = held_by_seller(bot_conn, mode="off")
+    broker = TradingBroker(sample["orders"], positions={"AAPL": 10})
+
+    run_cycle(inputs(CycleConnection(bot_conn), {"seller": HeldBuyer()}, data_client=priced("AAPL"), broker=broker,
+                     watchlist=()), seen_before())
+
+    assert (skip_codes(bot_conn), broker.buys()) == ({"strategy_off"}, [])

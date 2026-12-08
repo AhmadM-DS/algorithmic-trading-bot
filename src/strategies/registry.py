@@ -6,7 +6,8 @@ Check every strategy at startup, register new ones and match each with its strat
 #Local Imports
 from logger import health_log
 from storage.events import insert_bot_event
-from storage.strategies import count_open_positions, get_strategy_rows, register_strategy
+from storage.strategies import (SEEDED_STRATEGIES, count_open_positions, count_working_buys, get_strategy_rows,
+                                register_strategy)
 
 STRATEGY_SKIPPED = "strategy_skipped"
 
@@ -29,13 +30,16 @@ def compare_with_row(strategy, row: dict) -> list:
                            f"but {row['default_holding_type']!r} in the strategies table")
     return differences
 
-def _skip(conn, name: str, reason: str, row: dict | None) -> dict:
-    """Log a skipped strategy, save its strategy_skipped event and return what the alert needs"""
+def _skip(conn, name: str, reason: str, row: dict | None, open_positions: int | None = None) -> dict:
+    """Log a skipped strategy, save its strategy_skipped event and return what the alert needs: its open positions
+    and its buys still working (one that fills opens a position no sell signal reaches, 6.5c D3)"""
     strategy_id = row["strategy_id"] if row else None
-    open_positions = count_open_positions(conn, strategy_id) if row else 0
+    if open_positions is None:
+        open_positions = count_open_positions(conn, strategy_id) if row else 0
+    working_buys = count_working_buys(conn, strategy_id) if row else 0
     insert_bot_event(conn, STRATEGY_SKIPPED, details=f"{name}: {reason}", strategy_id=strategy_id)
     health_log.warning(f"Skipped strategy {name}: {reason}")
-    return {"name": name, "reason": reason, "open_positions": open_positions}
+    return {"name": name, "reason": reason, "open_positions": open_positions, "working_buys": working_buys}
 
 def load_strategies(conn, strategies: list, profile: dict) -> tuple:
     """Return the strategies that can run and every one that has to sit out
@@ -49,7 +53,9 @@ def load_strategies(conn, strategies: list, profile: dict) -> tuple:
         (runnable, skipped). A strategy whose check_settings raises anything (strategies are plug-in code) is
         skipped with the error as its reason. runnable = {name: strategy} for every strategy that passed,
         in any mode: an off strategy still runs its sells, and changing a mode needs no
-        restart. skipped = a list of {"name", "reason", "open_positions"}.
+        restart. skipped = a list of {"name", "reason", "open_positions", "working_buys"}. A row no class has is
+        skipped when it's shadow or live, or off while it holds positions or has a buy working (its sells can't
+        run); the seeded manual and unknown rows never are.
     """
     rows = get_strategy_rows(conn)
     names = [strategy.NAME for strategy in strategies]
@@ -84,9 +90,12 @@ def load_strategies(conn, strategies: list, profile: dict) -> tuple:
         runnable[name] = strategy
 
     for name, row in rows.items():
-        if row["mode"] != "off" and name not in names:
+        if name in names or name in SEEDED_STRATEGIES:
+            continue
+        held = count_open_positions(conn, row["strategy_id"]) if row["mode"] == "off" else None
+        if row["mode"] != "off" or held or count_working_buys(conn, row["strategy_id"]):
             skipped.append(_skip(conn, name, f"is in {row['mode']} mode in the strategies table "
-                                             "but no strategy class has this name", row))
+                                             "but no strategy class has this name", row, held))
 
     health_log.info(f"Strategies loaded: {len(runnable)} can run ({sorted(runnable)}), {len(skipped)} skipped")
     return runnable, skipped
@@ -108,6 +117,9 @@ def skip_alert(skipped: list) -> str | None:
         if skip["open_positions"]:
             line += (f". It holds {skip['open_positions']} open position(s): "
                      f"its sells won't run until this is fixed.")
+        if skip["working_buys"]:
+            line += (f". It has {skip['working_buys']} buy order(s) still working: if one fills, its sells won't run "
+                     "until this is fixed.")
         lines.append(line)
     lines.append("Fix the strategy class or its strategies row, then restart.")
     return "\n".join(lines)

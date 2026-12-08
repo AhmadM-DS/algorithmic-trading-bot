@@ -12,6 +12,7 @@ import pytest
 
 #Local Imports
 from logger import mask
+from risk_samples import closed_position
 from storage.events import insert_bot_event
 from storage.strategies import count_open_positions, get_active_strategies, get_strategy_rows, register_strategy
 from storage.watchlist import get_or_create_ticker
@@ -82,6 +83,25 @@ def test_active_strategies_return_shadow_and_live_rows(bot_conn):
 
     assert [(row["strategy"], row["mode"]) for row in active] == [("ema_cross", "live"), ("rsi_reversal", "shadow")]
     assert active[0]["budget"] == 5000
+
+def test_off_strategy_is_returned_while_it_holds_positions(bot_conn):
+    """Return an off strategy while it holds open positions, so its sells still run (STR-10, 6.5c D2)"""
+    register_strategy(bot_conn, "vwap_bounce", "15Min", "day")
+    as_admin(bot_conn, "UPDATE strategies SET mode = 'off' WHERE strategy = 'vwap_bounce'")
+    open_position(bot_conn, get_strategy_rows(bot_conn)["vwap_bounce"]["strategy_id"])
+
+    active = get_active_strategies(bot_conn)
+
+    assert [(row["strategy"], row["mode"]) for row in active] == [("vwap_bounce", "off")]
+
+def test_off_strategy_holding_only_closed_positions_is_not_returned(bot_conn):
+    """Stop returning an off strategy once it holds nothing (its positions closed), so it stops running"""
+    register_strategy(bot_conn, "vwap_bounce", "15Min", "day")
+    as_admin(bot_conn, "UPDATE strategies SET mode = 'off' WHERE strategy = 'vwap_bounce'")
+    closed_position(bot_conn, get_strategy_rows(bot_conn)["vwap_bounce"]["strategy_id"], "1.5",
+                    datetime(2026, 11, 24, 15, 0))
+
+    assert get_active_strategies(bot_conn) == []
 
 def test_open_positions_are_counted_per_strategy(bot_conn):
     """Count only the given strategy's open positions"""

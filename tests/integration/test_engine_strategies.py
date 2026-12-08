@@ -12,7 +12,7 @@ import requests
 
 #Local Imports
 import engine.strategies as strategies_step
-from engine.errors import DataCheckWatch, ErrorWatch
+from engine.errors import DataCheckWatch, ErrorWatch, held_note
 from engine.strategies import run_strategies
 from engine_samples import (CALENDAR, LIVE_PROFILE, Buyer, Faulty, FakeDataClient, HalfHourBuyer, Recorder,
                             Scribbler, Seller, ShortBuyer, Wordy, alpaca_bars, ny)
@@ -25,18 +25,28 @@ NOW = ny("2026-11-25 10:20").to_pydatetime()
 """Mid-session: the 9:30, 9:45 and 10:00 candles are closed, 10:15 is still forming"""
 
 def run(conn, client, due, watchlist=("AAPL",), positions=None, error_watch=None, fetch_watch=None, alert=None,
-        check_watch=None, urgent=None):
+        check_watch=None, urgent=None, held_only=frozenset()):
     """Run the step at NOW with fresh watches unless given; commits are counted, never made"""
     counter = conn if isinstance(conn, CommitCounter) else CommitCounter(conn)
     return run_strategies(counter, client, due, watchlist=Watchlist(tuple(watchlist)),
                           positions=positions or {}, context=None, now=NOW,
                           calendar=CALENDAR, profile=LIVE_PROFILE, error_watch=error_watch or ErrorWatch(),
                           fetch_watch=fetch_watch or ChangeLog(api_log),
-                          check_watch=check_watch or DataCheckWatch(), alert=alert, urgent=urgent)
+                          check_watch=check_watch or DataCheckWatch(), alert=alert, urgent=urgent,
+                          held_only=held_only)
 
 class Fixed(Buyer):
     """Test-only strategy: faulty after its fix, buying everything"""
     NAME = "faulty"
+
+def tagged(lookback_only):
+    """Wrap lookback_only so each frame it returns knows its ticker (for a check that fails on some tickers)"""
+    def wrapper(candles, *args, **kwargs):
+        frames = lookback_only(candles, *args, **kwargs)
+        for ticker, frame in frames.items():
+            frame.attrs["ticker"] = ticker
+        return frames
+    return wrapper
 
 class Channels:
     """Collects what run_strategies sends to each sender"""
@@ -606,3 +616,83 @@ def test_data_check_failing_before_the_ticker_is_held_escalates_to_critical(bot_
 
     assert channels.starts(40) == (["15Min data checks failed on 1 ticker: MS"],
                                    ["15Min data checks still fail on MSFT, wh", "15Min data checks work again."])
+
+def note_for(*tickers) -> str:
+    """The sentence a failure on held tickers ends with (6.5c D10)"""
+    return held_note(set(tickers))
+
+def test_strategy_failing_on_a_held_ticker_says_its_sell_signals_stop(bot_conn):
+    """End a strategy's failure on a ticker it holds with the held note"""
+    channels, faulty_id = Channels(), add_strategy(bot_conn, name="faulty")
+
+    run(bot_conn, FakeDataClient("AAPL", "MSFT"), [(Faulty(), faulty_id)], watchlist=("AAPL",),
+        positions={(faulty_id, "MSFT"): 5}, **channels.senders())
+
+    assert [message.endswith(note_for("MSFT")) for message in channels.critical] == [True]
+
+def test_failed_fetch_of_a_time_frame_holding_a_position_names_the_held_tickers(bot_conn):
+    """End a fetch failure of a time frame whose strategies hold positions with the held note"""
+    channels, buyer_id = Channels(), add_strategy(bot_conn, name="buyer")
+    down = FakeDataClient("AAPL", error=requests.exceptions.ConnectionError("down"), fail={"15Min"})
+
+    run(bot_conn, down, [(Buyer(), buyer_id)], positions={(buyer_id, "AAPL"): 5}, **channels.senders())
+
+    assert [message.endswith(note_for("AAPL")) for message in channels.critical] == [True]
+
+def test_bug_in_a_time_frame_holding_a_position_names_the_held_tickers(bot_conn, monkeypatch):
+    """End a time frame's bug with the held note when its strategies hold positions"""
+    def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("engine.strategies.get_candles", broken)
+    channels, buyer_id = Channels(), add_strategy(bot_conn, name="buyer")
+
+    run(bot_conn, FakeDataClient("AAPL"), [(Buyer(), buyer_id)], positions={(buyer_id, "AAPL"): 5},
+        **channels.senders())
+
+    assert [message.endswith(note_for("AAPL")) for message in channels.critical] == [True]
+
+def test_data_check_failing_on_a_held_ticker_names_it(bot_conn, monkeypatch):
+    """End a data check failure on a held ticker with the held note"""
+    monkeypatch.setattr(strategies_step, "check_candles", lambda *args: 1 / 0)
+    channels, recorder_id = Channels(), add_strategy(bot_conn, name="recorder")
+
+    run(bot_conn, FakeDataClient("MSFT"), [(Recorder(), recorder_id)], watchlist=("MSFT",),
+        positions={(recorder_id, "MSFT"): 5}, **channels.senders())
+
+    assert [message.endswith(note_for("MSFT")) for message in channels.critical] == [True]
+
+def test_data_check_that_partly_clears_then_breaks_again_alerts_again(bot_conn, monkeypatch):
+    """Alert a ticker again when its data check breaks after working while another ticker kept failing"""
+    broken = {"AAPL", "MSFT"}
+
+    def check(frame, *args):
+        if frame.attrs.get("ticker") in broken:
+            raise ValueError("bad")
+        return real_check(frame, *args)
+
+    real_check = strategies_step.check_candles
+    monkeypatch.setattr(strategies_step, "check_candles", check)
+    monkeypatch.setattr(strategies_step, "lookback_only", tagged(strategies_step.lookback_only))
+    check_watch, recorder_id = DataCheckWatch(), add_strategy(bot_conn, name="recorder")
+    due = [(Recorder(), recorder_id)]
+    runs = []
+    for failing in ({"AAPL", "MSFT"}, {"MSFT"}, {"AAPL", "MSFT"}):
+        broken.clear()
+        broken.update(failing)
+        runs.append(run(bot_conn, FakeDataClient("AAPL", "MSFT"), due, watchlist=("AAPL", "MSFT"),
+                        check_watch=check_watch).alerts)
+
+    assert runs == [["15Min data checks failed on 2 tickers: AAPL (ValueError: bad), MSFT (ValueError: bad). Those "
+                     "tickers are skipped; the others still run."], [],
+                    ["15Min data checks failed on 1 ticker: AAPL (ValueError: bad). Those tickers are skipped; the "
+                     "others still run."]]
+
+def test_off_strategy_runs_on_its_held_tickers_while_a_live_one_runs_on_the_watchlist(bot_conn):
+    """Give an off strategy only the tickers it holds and a live one of the same time frame the watchlist, in one run"""
+    buyer_id, seller_id = add_strategy(bot_conn, name="buyer"), add_strategy(bot_conn, name="seller")
+
+    result = run(bot_conn, FakeDataClient("AAPL", "MSFT"), [(Buyer(), buyer_id), (Seller(), seller_id)],
+                 watchlist=("AAPL",), positions={(seller_id, "MSFT"): 5}, held_only=frozenset({seller_id}))
+
+    assert sorted((c.strategy, c.signal.ticker) for c in result.candidates) == [("buyer", "AAPL"), ("seller", "MSFT")]
