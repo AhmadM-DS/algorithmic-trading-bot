@@ -37,3 +37,9 @@ def test_api_usage_refuses_client_without_limiter():
 
     with pytest.raises(TypeError, match="rate limiter"):
         api_usage(BareClient())
+
+def test_data_client_limiter_takes_the_plans_limit():
+    """Build the data client's limiter with the market data plan's call limit (6.6 D4)"""
+    client = create_alpaca_shd_client("key", "secret", max_calls=150)
+
+    assert client._session.limiter.max_calls == 150

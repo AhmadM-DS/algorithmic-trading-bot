@@ -336,9 +336,12 @@ CREATE TABLE watchlist_history
     [source]             NVARCHAR(50) NOT NULL,
     selected             BIT          NOT NULL,
     ticker_id            INT          NOT NULL,
+    run_minute           SMALLINT     NOT NULL CONSTRAINT df_watchlist_history_run_minute DEFAULT 0,
+    screener_version     NVARCHAR(20) NULL,
     CONSTRAINT pk_watchlist_history PRIMARY KEY (watchlist_history_id),
     CONSTRAINT fk_watchlist_history_ticker_id FOREIGN KEY (ticker_id) REFERENCES tickers (ticker_id),
-    CONSTRAINT uq_watchlist_history_date_ticker_source UNIQUE ([date], ticker_id, [source])
+    CONSTRAINT ck_watchlist_history_run_minute CHECK (run_minute >= 0),
+    CONSTRAINT uq_watchlist_history_date_ticker_source_run UNIQUE ([date], ticker_id, [source], run_minute)
 );
 GO
 

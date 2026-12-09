@@ -5,13 +5,18 @@ Read and write the tickers and watchlist_history tables
 
 #Standard Library
 from datetime import date
+import re
 
 #Third Party Libraries
 from pyodbc import IntegrityError
 
 #Local Imports
-from logger import db_log
+from logger import db_log, health_log
 from storage.connections import is_duplicate_error
+from storage.events import SCREENED_EVENT
+
+SCREENER_VERSION_LENGTH = 20
+RUN_DETAIL = re.compile(r"\d{4}-\d{2}-\d{2} run (\d+):")
 
 def get_or_create_ticker(conn, ticker, today):
     """Return a ticker's id, creating the ticker if it doesn't exist yet
@@ -45,10 +50,10 @@ def get_or_create_ticker(conn, ticker, today):
         db_log.info(f"{ticker} succesfully created at {today}")
     return ticker_id
 
-def insert_watchlist_hit(conn, ticker, today, source, selected):
+def insert_watchlist_hit(conn, ticker, today, source, selected, *, run_minute: int, screener_version: str):
     """Save one screener hit to watchlist_history
 
-    Creates the ticker first if needed. A repeat of the same (date, ticker, source)
+    Creates the ticker first if needed. A repeat of the same (date, ticker, source, run_minute)
     is logged and skipped. Doesn't commit.
 
     Parameters:
@@ -57,6 +62,8 @@ def insert_watchlist_hit(conn, ticker, today, source, selected):
         today (date): The New York trading date of the hit
         source (str): Which screener found it, e.g. "biggest-gainers"
         selected (bool): True if the ticker made the final watchlist
+        run_minute (int): The run that found it, in minutes after the open (SCREEN_RUN_MINUTES)
+        screener_version (str): SCREENER_VERSION, the filters and source that picked it
 
     Returns:
         True if saved, False if it was a duplicate
@@ -69,9 +76,9 @@ def insert_watchlist_hit(conn, ticker, today, source, selected):
 
     try:
         cursor.execute(
-            "INSERT INTO watchlist_history ([date], [source], selected, ticker_id) "
-            "VALUES (?, ?, ?, ?)",
-            (today, source, selected, ticker_id)
+            "INSERT INTO watchlist_history ([date], [source], selected, ticker_id, run_minute, screener_version) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (today, source, selected, ticker_id, run_minute, screener_version)
         )
         db_log.debug(f"Added {ticker} to watchlist_history")
     except IntegrityError as e:
@@ -170,3 +177,45 @@ def set_ticker_active(conn, ticker: str, active: bool):
     if cursor.rowcount != 1:
         raise LookupError(f"Expected 1 ticker named {ticker!r}, updated {cursor.rowcount}")
     db_log.info(f"tickers: {ticker} is_active = {int(active)}")
+
+def screened_detail(day: date, run_minute: int, hits: int, screener_version: str, skipped: str = "") -> str:
+    """Return the watchlist_screened detail for one screener run; get_screened_runs reads its run back
+
+    Parameters:
+        day (date): The New York trading date
+        run_minute (int): The run, in minutes after the open
+        hits (int): How many hits it found
+        screener_version (str): SCREENER_VERSION
+        skipped (str): The candidates the screen skipped, by cause; empty for none
+
+    Returns:
+        Text like "2026-12-08 run 15: 3 hits, skipped yfinance 2, screener 1.0.0"
+    """
+    skipped_part = f", skipped {skipped}" if skipped else ""
+    return f"{day:%Y-%m-%d} run {run_minute}: {hits} hits{skipped_part}, screener {screener_version}"
+
+def get_screened_runs(conn, day: date) -> frozenset:
+    """Return the screener runs done on a day, read from its watchlist_screened rows (6.6 D2)
+
+    Parameters:
+        conn (Connection): An open database connection
+        day (date): The New York trading date
+
+    Returns:
+        A frozenset of run minutes; a detail that can't be read is logged and left out (that run screens again)
+    """
+    rows = conn.cursor().execute("SELECT details FROM bot_events WHERE event_type = ? AND details LIKE ?",
+                                 (SCREENED_EVENT, f"{day:%Y-%m-%d} run %")).fetchall()
+    runs = set()
+    for row in rows:
+        run = read_run(row.details)
+        if run is None:
+            health_log.warning(f"Couldn't read the watchlist_screened detail {row.details!r}; that run screens again")
+        else:
+            runs.add(run)
+    return frozenset(runs)
+
+def read_run(detail: str) -> int | None:
+    """Return the run a screened_detail names, or None for a detail that doesn't name one"""
+    match = RUN_DETAIL.match(detail)
+    return int(match.group(1)) if match else None

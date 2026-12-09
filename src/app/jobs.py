@@ -15,23 +15,27 @@ from app.clock import NEW_YORK, calendar_range, daily_due, ny_date
 from app.settings_check import unknown_priority_names
 from app.state import BotState, Services
 from audit import BATCH_STOPPING_CAUSES, CALENDAR_TRADING_DAYS, audit_time
-from config.constants import (AUDIT_QUIET_MINUTES_BEFORE_CLOSE, AUDIT_RETRY_MINUTES, CALENDAR_DAYS_AHEAD, MAX_TICKERS,
-                              MIN_TRADES_FOR_POPULAR, SCREENER_SOURCE)
-from data import is_market_open, session_times
+from config.constants import (AUDIT_QUIET_MINUTES_BEFORE_CLOSE, AUDIT_RETRY_MINUTES, CALENDAR_DAYS_AHEAD,
+                              ENABLED_HOLDING_TYPES, END_OF_DAY_CLOSE_MINUTES, LAST_BUY_MINUTES_BEFORE_CLOSE,
+                              MAX_OPEN_POSITIONS, MAX_TICKERS, MIN_TRADES_FOR_POPULAR, SCREEN_FAILED_SHARE_ALERT,
+                              SCREENER_SOURCE, YFINANCE_INFO_SECONDS, YFINANCE_TIMEOUT_SECONDS)
+from data import estimate_data_calls, fit_tickers, is_market_open, session_times
 from engine import ANSWER_WRITE, CycleInputs
 from execution import BrokerUnavailable
 from labels import label_alerts
+from ml import feature_candles
 from logger import db_log, health_log, routine_log
 from monitoring import (DIGEST_KINDS, SUMMARY_KINDS, asset_of, beat, digest_window, digests_sent, record_modes, rollup,
                         saved_modes, send_digests, send_summaries, summaries_sent, summary_due)
 from storage.connections import to_db_time
 from storage.events import insert_bot_event
 from strategies import load_strategies, skip_alert
-from watchlist import Watchlist, build_watchlist, restore_watchlist, sync_tradable
+from watchlist import Watchlist, build_watchlist, due_run, restore_watchlist, sync_tradable
 
 JOB_FAILED = "job_failed"
 JOB_RECOVERED = "job_recovered"
 DATABASE_FULL = "database_full"
+DATA_BUDGET_CAPPED = "data_budget_capped"
 
 class OrdersStillStuck(Exception):
     """Settling left bot orders stuck, so the audit waits: their fills would be recorded as manual"""
@@ -119,6 +123,43 @@ def _load_strategies(state: BotState, services: Services, now: datetime) -> bool
     state.runnable = runnable
     return True
 
+def _data_budget(state: BotState, services: Services, now: datetime) -> bool:
+    """Work out the watchlist's cap once the strategies load (APP-12); a failure leaves the list at MAX_TICKERS and
+    is tried again each tick, while the strategies run"""
+    if state.runnable is None or state.max_tickers is not None:
+        return False
+    state.max_tickers = _fit_data_budget(state, services, state.runnable)
+    return True
+
+def _candles_read(runnable: dict) -> dict:
+    """Return {time frame: candles each ticker reads} for the runnable strategies: the most any strategy on that time
+    frame needs, its own lookback or its features'"""
+    reads = {}
+    for strategy in runnable.values():
+        rows = max(strategy.LOOKBACK_WINDOW, feature_candles(strategy.ASSET_CLASS))
+        reads[strategy.TIME_FRAME] = max(reads.get(strategy.TIME_FRAME, 0), rows)
+    return reads
+
+def _fit_data_budget(state: BotState, services: Services, runnable: dict) -> int:
+    """Return the most watchlist tickers whose busiest minute fits the plan's data calls, with room for
+    MAX_OPEN_POSITIONS held tickers off the list (APP-12, 6.6 D4); a cap below MAX_TICKERS is saved in bot_events and
+    alerted critical at every start while it holds, never a stop"""
+    settings = state.settings
+    reads = _candles_read(runnable)
+    calls = estimate_data_calls(reads, MAX_TICKERS + MAX_OPEN_POSITIONS, settings.cycle_seconds)
+    fits = fit_tickers(reads, MAX_TICKERS, settings.cycle_seconds, settings.data_max_calls, held=MAX_OPEN_POSITIONS)
+    routine_log.info(f"Data API budget: the busiest minute makes {calls} of {settings.data_max_calls} calls at "
+                     f"{MAX_TICKERS} tickers and {MAX_OPEN_POSITIONS} held ({settings.market_data_plan} plan)")
+    if fits < MAX_TICKERS:
+        message = (f"Data API budget: {MAX_TICKERS} tickers and {MAX_OPEN_POSITIONS} held would make {calls} data "
+                   f"calls in the busiest minute, over the {settings.market_data_plan} plan's "
+                   f"{settings.data_max_calls}. The watchlist is capped at "
+                   f"{fits} tickers until the settings change (MAX_TICKERS, CYCLE_SECONDS, the strategies' time "
+                   "frames or MARKET_DATA_PLAN).")
+        record_event(services, DATA_BUDGET_CAPPED, message)
+        services.notify("critical", message)
+    return fits
+
 def _calendar(state: BotState, services: Services, now: datetime) -> bool:
     """Fetch the trading calendar when there's none, and again at the premarket time each day (APP-13 range)"""
     today = ny_date(now)
@@ -139,41 +180,131 @@ def _tradable(state: BotState, services: Services, now: datetime) -> bool:
         return False
     tradable = services.broker.get_tradable_tickers()
     with_connection(services, lambda conn: sync_tradable(conn, tradable, notify=services.notify))
-    state.done["tradable"] = ny_date(now)
+    state.tradable, state.done["tradable"] = tradable, ny_date(now)
     return True
 
-def _tradable_or_none(services: Services):
-    """Return Alpaca's tradable list for the watchlist, or None (filter skipped) when Alpaca doesn't answer"""
+def _tradable_or_none(state: BotState, services: Services, today):
+    """Return Alpaca's tradable list for the watchlist: today's synced one, else a fresh one, or None (filter skipped)
+    when Alpaca doesn't answer"""
+    if state.done.get("tradable") == today and state.tradable is not None:
+        return state.tradable
     try:
         return services.broker.get_tradable_tickers()
     except BrokerUnavailable as error:
         health_log.warning(f"Watchlist built without Alpaca's tradable list: {error}")
         return None
 
-def _watchlist(state: BotState, services: Services, now: datetime) -> bool:
-    """Build today's watchlist on the first open tick: restored from what was saved today (after a restart), else
-    screened and saved"""
-    today = ny_date(now)
-    if state.watchlist_day == today or not is_market_open(state.calendar, now):
+def _last_screen_time(state: BotState, now: datetime) -> datetime:
+    """Return when screening stops today: the latest of the enabled holding types' last buy times (a later screen
+    can't lead to a buy; a type with none screens until the close), but early enough that a whole screen (its time
+    limit and one lookup running past it) ends before the earliest end-of-day close, so it never delays the sweep"""
+    _, close = session_times(state.calendar, now)
+    buy_minutes = min((LAST_BUY_MINUTES_BEFORE_CLOSE.get(holding_type, 0) for holding_type in ENABLED_HOLDING_TYPES),
+                      default=0)
+    sweep_minutes = max((END_OF_DAY_CLOSE_MINUTES.get(holding_type, 0) for holding_type in ENABLED_HOLDING_TYPES),
+                        default=0)
+    longest_screen = timedelta(seconds=state.settings.screener_max_seconds
+                               + max(YFINANCE_TIMEOUT_SECONDS, YFINANCE_INFO_SECONDS))
+    return min(close - timedelta(minutes=buy_minutes), close - timedelta(minutes=sweep_minutes) - longest_screen)
+
+def _restore_today(state: BotState, services: Services, today, max_tickers: int):
+    """Start the day's list from what today's runs saved (the popular fill alone when none ran)"""
+    restored = with_connection(services, lambda conn: restore_watchlist(conn, today, MIN_TRADES_FOR_POPULAR,
+                                                                        max_tickers))
+    state.watchlist, state.watchlist_day = restored.watchlist, today
+    state.screen_runs, state.screen_retry_at, state.watchlist_sent = restored.runs, None, None
+
+def _screen_and_save(state: BotState, services: Services, today, run: int, max_tickers: int) -> str:
+    """Screen for one run, save its hits with the list they leave, and return what it skipped, for the message"""
+    screened = services.screen()
+    tradable = _tradable_or_none(state, services, today)
+    skipped = ", ".join([f"{cause} {count}" for cause, count in sorted(screened.skipped.items())]
+                        + (["tradable filter"] if tradable is None else []))
+
+    def build(conn):
+        built = build_watchlist(conn, list(screened.hits), today, SCREENER_SOURCE, MIN_TRADES_FOR_POPULAR,
+                                max_tickers, tradable, run_minute=run,
+                                screener_version=state.settings.screener_version, earlier=state.watchlist,
+                                skipped=skipped)
+        conn.commit()
+        return built
+
+    state.watchlist = with_connection(services, build)
+    state.screen_runs = state.screen_runs | {run}
+    _watch_screen_quality(state, services, run, screened)
+    return skipped
+
+def _watch_screen_quality(state: BotState, services: Services, run: int, screened):
+    """Alert health once when a saved run had more than SCREEN_FAILED_SHARE_ALERT of its checked candidates fail or
+    left some at its time limit (it still counts as done), and once when a run is clean again; a run with nothing
+    to check tells neither"""
+    if not screened.checked and not screened.late:
+        return
+    clean = screened.failed <= screened.checked * SCREEN_FAILED_SHARE_ALERT and not screened.late
+    state.watch.update("screen_quality", clean,
+                       f"Screener run {run}: {screened.failed} of {screened.checked} candidates checked failed and "
+                       f"{screened.late} ran out of time; the run counts as done, so its list may miss hits",
+                       "Screener runs are clean again: the last run checked its candidates",
+                       lambda message: services.notify("health", message))
+
+def _announce(state: BotState, services: Services, heading: str):
+    """Send the list to routine when it isn't the one last announced today"""
+    tickers = state.watchlist.tickers
+    if tickers == state.watchlist_sent:
+        return
+    services.notify("routine", f"{heading}: {len(tickers)} tickers: {', '.join(tickers) or 'none'}")
+    state.watchlist_sent = tickers
+
+def _trim(state: BotState, max_tickers: int) -> bool:
+    """Cut today's list to the data API budget's cap when it's longer (the strategies loaded after it was built)"""
+    if len(state.watchlist.tickers) <= max_tickers:
         return False
-    final = with_connection(services, lambda conn: restore_watchlist(conn, today, MIN_TRADES_FOR_POPULAR,
-                                                                     MAX_TICKERS))
-    if final is not None:
-        heading = f"Watchlist restored after a restart ({today})"
-    else:
-        hits, tradable = services.screen(), _tradable_or_none(services)
-
-        def build(conn):
-            built = build_watchlist(conn, hits, today, SCREENER_SOURCE, MIN_TRADES_FOR_POPULAR, MAX_TICKERS,
-                                    tradable)
-            conn.commit()
-            return built
-
-        final = with_connection(services, build)
-        heading = f"Watchlist for {today}"
-    state.watchlist, state.watchlist_day = final, today
-    services.notify("routine", f"{heading}: {len(final.tickers)} tickers: {', '.join(final.tickers) or 'none'}")
+    state.watchlist = Watchlist.of(list(state.watchlist.tickers[:max_tickers]), state.watchlist.hits())
     return True
+
+def _watchlist(state: BotState, services: Services, now: datetime) -> bool:
+    """Keep today's watchlist while the market is open (6.6 D1-D3): restored from what today's runs saved, then
+    screened at each SCREEN_RUN_MINUTES (missed runs as one screen); a failed screen leaves the popular fill, is
+    raised to be alerted, and waits SCREEN_RETRY_MINUTES; nothing is screened from _last_screen_time; a list longer
+    than the data API budget's cap is cut to it; only a tick with no retry waiting and no screen failed since the
+    last one that worked counts as working (alert on change)"""
+    today = ny_date(now)
+    if not is_market_open(state.calendar, now):
+        return False
+    settings = state.settings
+    max_tickers = MAX_TICKERS if state.max_tickers is None else state.max_tickers
+    did = False
+    heading = f"Watchlist for {today}"
+    if state.watchlist_day != today:
+        _restore_today(state, services, today, max_tickers)
+        did = True
+        if state.screen_runs:
+            heading = f"Watchlist restored after a restart ({today})"
+    if _trim(state, max_tickers):
+        did = True
+        heading = f"Watchlist for {today} cut to {max_tickers} tickers by the data API budget"
+    opened, _ = session_times(state.calendar, now)
+    run = due_run(settings.screen_run_minutes, state.screen_runs, opened, now,
+                  stop_at=_last_screen_time(state, now), retry_at=state.screen_retry_at)
+    if run is not None:
+        first = not state.screen_runs
+        try:
+            skipped = _screen_and_save(state, services, today, run, max_tickers)
+        except Exception:
+            state.screen_retry_at, state.screen_failed = now + timedelta(minutes=settings.screen_retry_minutes), True
+            try:
+                _announce(state, services, heading if state.screen_runs
+                          else f"Watchlist for {today}, popular fill only until the screener works")
+            except Exception as error:
+                health_log.error(f"Couldn't announce the watchlist: {type(error).__name__}: {error}")
+            raise
+        state.screen_retry_at, state.screen_failed = None, False
+        did = True
+        heading = f"Watchlist for {today}" if first else f"Watchlist for {today} updated by the {run}-minute screen"
+        if skipped:
+            heading += f" (skipped {skipped})"
+    _announce(state, services, heading)
+    return did and state.screen_retry_at is None and not state.screen_failed
 
 def _open_status(state: BotState, services: Services, now: datetime) -> bool:
     """Send the market-open message once, on the day's first open tick"""
@@ -459,11 +590,16 @@ STRATEGIES = Job("strategies", _load_strategies, "Couldn't load the strategies",
 CALENDAR = Job("calendar", _calendar, "Couldn't fetch the trading calendar",
                "With no calendar at all no cycle runs (exits included); tried again each tick.",
                "The trading calendar is back: cycles run on it.")
+DATA_BUDGET = Job("data_budget", _data_budget, "Couldn't work out the data API budget",
+                  "Strategies run; the watchlist isn't capped below MAX_TICKERS and the rate limiter still guards "
+                  "(tried again each tick).", "The data API budget is worked out: the watchlist cap applies.",
+                  channel="health")
 TRADABLE = Job("tradable", _tradable, "Couldn't sync the tradable tickers with Alpaca",
                "Yesterday's list stays; tried again each tick.", "Tradable tickers are synced again.")
 WATCHLIST = Job("watchlist", _watchlist, "Couldn't build the watchlist",
-                "Strategies see only the tickers they hold until it works (tried again each tick).",
-                "The watchlist is built: strategies see their full list again.")
+                "Strategies see the popular fill (once it could be read) and the tickers they hold; a failed screen "
+                "is tried again after SCREEN_RETRY_MINUTES, until the last buy time.",
+                "The watchlist is built: strategies see their full list again.", channel="health")
 OPEN_STATUS = Job("open_status", _open_status, "Couldn't send the market-open message", "Tried again each tick.",
                   "The market-open message went out.")
 CYCLE = Job("cycle", _cycle, "The trading cycle failed", "Tried again on the next tick.",
@@ -521,9 +657,9 @@ def run_job(state: BotState, services: Services, job: Job, now: datetime) -> boo
     return ran
 
 def tick(state: BotState, services: Services, now: datetime):
-    """Run one tick: strategies, calendar and tradable sync first; with a calendar, the cycle (before the watchlist,
-    so a slow screener never delays exits), watchlist, open status, close status, the end-of-day audit, the shadow
-    labeler, the audit reminders, the hourly digests and the daily summaries; then the strategy mode changes, the
+    """Run one tick: strategies, the data API budget, calendar and tradable sync first; with a calendar, the cycle
+    (before the watchlist, so a slow screener never delays exits), watchlist, open status, close status, the
+    end-of-day audit, the shadow labeler, the audit reminders, the hourly digests and the daily summaries; then the strategy mode changes, the
     failed-message report, a resend of failed messages when the cycle didn't run (it resends its own), the nightly
     heartbeat archive, and the heartbeat (every tick, after the cycle)
 
@@ -532,7 +668,7 @@ def tick(state: BotState, services: Services, now: datetime):
         services (Services): Clients and functions
         now (datetime): The tick's time, timezone-aware
     """
-    for job in (STRATEGIES, CALENDAR, TRADABLE):
+    for job in (STRATEGIES, DATA_BUDGET, CALENDAR, TRADABLE):
         run_job(state, services, job, now)
     cycled = False
     if state.calendar is not None:

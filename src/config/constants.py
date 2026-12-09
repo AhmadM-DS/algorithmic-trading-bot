@@ -23,6 +23,10 @@ RISK_FRACTION = 0.25
 INITIAL_CAPITAL = 10000
 TRADING_INTERVAL = 15
 RELATIVE_VOLUME_LOOKBACK_DAYS = 10
+RELATIVE_VOLUME_INTERVAL = "5m"
+FMP_TIMEOUT_SECONDS = 10
+YFINANCE_TIMEOUT_SECONDS = 10
+YFINANCE_INFO_SECONDS = 120
 MAX_RETRIES = 3
 RETRY_BACKOFF_SECONDS = 2
 MAX_TICKERS = 20
@@ -100,6 +104,7 @@ MARKET_CLOSE_TIME = "16:00"
 CLOSING_STATUS_TIME = "16:01"
 
 MAX_CALLS = 180
+ALPACA_PAGE_ROWS = 10_000
 WINDOW_SECONDS = 60
 RATE_LIMIT_ALERT_THRESHOLD = 20
 RATE_LIMIT_ALERT_COOLDOWN_SECONDS = 300
@@ -132,9 +137,9 @@ MIN_MASK_CHARS = 6
 MARKET_DATA_PLAN = "delayed"
 MARKET_DATA_PROFILES = {
     "delayed": {"feed": "sip", "lag_minutes": 15, "min_time_frame_minutes": 15, "price_feed": "iex",
-                "max_price_age_seconds": 120},
+                "max_price_age_seconds": 120, "data_max_calls": 180},
     "live": {"feed": "sip", "lag_minutes": 0,  "min_time_frame_minutes": 1, "price_feed": "sip",
-             "max_price_age_seconds": 60},
+             "max_price_age_seconds": 60, "data_max_calls": 9000},
 }
 PRICE_ADJUSTMENT = "split"
 SEED_TOLERANCE = 0.01
@@ -151,6 +156,11 @@ DATA_HEALTH_THRESHOLDS = {
 
 MIN_TRADES_FOR_POPULAR = 3
 SCREENER_SOURCE = "biggest-gainers"
+SCREENER_VERSION = "1.0.0"
+SCREEN_RUN_MINUTES = (0, 15)
+SCREEN_RETRY_MINUTES = 15
+SCREENER_MAX_SECONDS = 30
+SCREEN_FAILED_SHARE_ALERT = 0.5
 
 RISK_PARAMETERS = {
     "position_fraction": {"provider": "static", "value": 0.20, "min": 0.05, "max": 0.25, "max_daily_change": 0.05},

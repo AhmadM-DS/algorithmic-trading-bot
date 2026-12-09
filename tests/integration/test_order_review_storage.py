@@ -198,13 +198,15 @@ def test_empty_tradable_list_changes_nothing(bot_conn):
 
 def test_new_screener_hit_alpaca_cant_trade_stays_off_the_watchlist(bot_conn):
     final = build_watchlist(bot_conn, ["ZZZQ", "KTTA"], date(2026, 11, 9), "biggest-gainers", 3, 20,
-                            tradable={"KTTA"})
+                            tradable={"KTTA"}, run_minute=0,
+                    screener_version="1.0.0")
 
     assert "ZZZQ" not in final.tickers and "KTTA" in final.tickers
 
 def test_new_untradable_screener_hit_is_marked_off_right_away(bot_conn):
     """Save a never-seen hit Alpaca can't trade with is_active = 0 the same day, not at tomorrow's sync"""
-    build_watchlist(bot_conn, ["ZZZQ", "KTTA"], date(2026, 11, 9), "biggest-gainers", 3, 20, tradable={"KTTA"})
+    build_watchlist(bot_conn, ["ZZZQ", "KTTA"], date(2026, 11, 9), "biggest-gainers", 3, 20, tradable={"KTTA"},
+                    run_minute=0, screener_version="1.0.0")
 
     states = dict(bot_conn.execute("SELECT ticker, is_active FROM tickers WHERE ticker IN ('ZZZQ', 'KTTA')").fetchall())
     details = [row.details for row in events(bot_conn, "ticker_not_tradable")]
@@ -214,6 +216,7 @@ def test_hit_already_marked_off_gets_no_second_event(bot_conn):
     ticker_id(bot_conn, "ZZZQ")
     set_ticker_active(bot_conn, "ZZZQ", False)
 
-    build_watchlist(bot_conn, ["ZZZQ"], date(2026, 11, 9), "biggest-gainers", 3, 20, tradable=set())
+    build_watchlist(bot_conn, ["ZZZQ"], date(2026, 11, 9), "biggest-gainers", 3, 20, tradable=set(), run_minute=0,
+                    screener_version="1.0.0")
 
     assert events(bot_conn, "ticker_not_tradable") == []

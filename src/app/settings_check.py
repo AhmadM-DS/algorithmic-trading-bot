@@ -7,6 +7,7 @@ Check the app-wide settings once at startup: a bad one falls back to a safe valu
 from dataclasses import dataclass, field
 from datetime import datetime, time
 import math
+import re
 
 #Local Imports
 from config import constants
@@ -14,6 +15,7 @@ from config.constants import MARKET_DATA_PROFILES, ORDERS_PROBE_MAX_SECONDS
 from engine.ordering import BUY_ORDERS
 from logger import health_log
 from ml import ENTRY_MODELS, PassAll
+from storage.watchlist import SCREENER_VERSION_LENGTH
 
 FALLBACKS = {"BUY_ORDER": BUY_ORDERS[0], "STRATEGY_PRIORITY": (), "MARKET_DATA_PLAN": "delayed", "CYCLE_SECONDS": 60,
              "PREMARKET_JOB_TIME": "09:00", "NOTIFY_FAILED_REPORT_TIME": "16:30", "OVERRUN_ALERT_COUNT": 3,
@@ -21,7 +23,10 @@ FALLBACKS = {"BUY_ORDER": BUY_ORDERS[0], "STRATEGY_PRIORITY": (), "MARKET_DATA_P
              "HEALTH_RAW_DAYS": 14, "DB_FULL_ALERT_PCT": 80, "DB_FULL_CLEAR_PCT": 75,
              "HEALTH_QUERY_SECONDS": 10, "WATCHDOG_START": "09:00", "WATCHDOG_END": "16:30",
              "WATCHDOG_STALE_MINUTES": 5, "ORDERS_PROBE_SECONDS": 5, "DIGEST_MINUTES": 60,
-             "SUMMARY_LATEST_TIME": "18:00"}
+             "SUMMARY_LATEST_TIME": "18:00", "SCREEN_RUN_MINUTES": (0, 15), "SCREEN_RETRY_MINUTES": 15,
+             "SCREENER_MAX_SECONDS": 30, "SCREENER_VERSION": "1.0.0"}
+DATA_MAX_CALLS_FALLBACK = constants.MAX_CALLS
+VERSION_FORMAT = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 MINUTES_PER_DAY = 24 * 60
 DIGEST_MIN_MINUTES = 5
 TIME_FORMAT = "%H:%M"
@@ -47,6 +52,11 @@ class AppSettings:
     orders_probe_seconds: int = 5
     digest_minutes: int = 60
     summary_latest_time: time = time(18, 0)
+    screen_run_minutes: tuple = (0, 15)
+    screen_retry_minutes: int = 15
+    screener_max_seconds: int = 30
+    screener_version: str = "1.0.0"
+    data_max_calls: int = DATA_MAX_CALLS_FALLBACK
 
 @dataclass(frozen=True)
 class WatchdogSettings:
@@ -73,6 +83,16 @@ def _is_number(value) -> bool:
     """Return True for a finite int or float that isn't a bool"""
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
+def _is_run_minutes(value) -> bool:
+    """Return True for a non-empty list or tuple of distinct whole minutes of a day (0 to MINUTES_PER_DAY - 1)"""
+    return (isinstance(value, (list, tuple)) and len(value) > 0
+            and all(_is_int(run) and 0 <= run < MINUTES_PER_DAY for run in value) and len(set(value)) == len(value))
+
+def _is_version(value) -> bool:
+    """Return True for a three-part version like 1.0.0 that fits the screener_version column"""
+    return (isinstance(value, str) and len(value) <= SCREENER_VERSION_LENGTH
+            and VERSION_FORMAT.fullmatch(value) is not None)
+
 def _parse_time(value) -> time | None:
     """Return value as a time when it's text like "09:00", else None"""
     if not isinstance(value, str):
@@ -89,16 +109,18 @@ class _Checker:
         self.raw = raw
         self.problems = []
 
-    def pick(self, name: str, is_good, expected: str):
-        """Return the setting when is_good accepts it, else its fallback (with the problem noted)"""
+    def pick(self, name: str, is_good, expected: str, fallback=None):
+        """Return the setting when is_good accepts it, else its fallback (FALLBACKS unless given), with the problem
+        noted"""
+        fallback = FALLBACKS[name] if fallback is None else fallback
         if name not in self.raw:
-            self.problems.append(f"{name} is missing; using {FALLBACKS[name]!r}")
-            return FALLBACKS[name]
+            self.problems.append(f"{name} is missing; using {fallback!r}")
+            return fallback
         value = self.raw[name]
         if is_good(value):
             return value
-        self.problems.append(f"{name} {value!r} isn't {expected}; using {FALLBACKS[name]!r}")
-        return FALLBACKS[name]
+        self.problems.append(f"{name} {value!r} isn't {expected}; using {fallback!r}")
+        return fallback
 
     def priority(self) -> tuple:
         """Return STRATEGY_PRIORITY without repeats or entries that aren't text, noting each one dropped"""
@@ -164,6 +186,18 @@ def check_app_settings(raw: dict, profiles: dict = MARKET_DATA_PROFILES, entry_m
                                 and MINUTES_PER_DAY % value == 0,
                                 f"a whole number of {DIGEST_MIN_MINUTES} or more that splits a day evenly")
     latest = check.pick("SUMMARY_LATEST_TIME", lambda value: _parse_time(value) is not None, "a time as HH:MM")
+    runs = check.pick("SCREEN_RUN_MINUTES", _is_run_minutes, "a list of different whole minutes from 0 to 1439")
+    retry = check.pick("SCREEN_RETRY_MINUTES", lambda value: _is_int(value) and value >= 1,
+                       "a whole number of 1 or more")
+    max_seconds = check.pick("SCREENER_MAX_SECONDS", lambda value: _is_int(value) and 1 <= value < cycle_seconds,
+                             f"a whole number from 1 to under CYCLE_SECONDS ({cycle_seconds})",
+                             fallback=min(FALLBACKS["SCREENER_MAX_SECONDS"], max(1, cycle_seconds // 2)))
+    version = check.pick("SCREENER_VERSION", _is_version, "a three-part version like '1.0.0'")
+    data_max_calls = profiles[plan].get("data_max_calls")
+    if not (_is_int(data_max_calls) and data_max_calls >= 1):
+        check.problems.append(f"MARKET_DATA_PROFILES[{plan!r}] data_max_calls {data_max_calls!r} isn't a whole number "
+                              f"of 1 or more; using {DATA_MAX_CALLS_FALLBACK}")
+        data_max_calls = DATA_MAX_CALLS_FALLBACK
     settings = AppSettings(buy_order=buy_order, strategy_priority=priority, market_data_plan=plan,
                            profile=profiles[plan], cycle_seconds=cycle_seconds,
                            premarket_job_time=_parse_time(premarket), failed_report_time=_parse_time(report),
@@ -171,7 +205,9 @@ def check_app_settings(raw: dict, profiles: dict = MARKET_DATA_PROFILES, entry_m
                            health_rollup_time=_parse_time(rollup), health_raw_days=raw_days,
                            db_full_alert_pct=full_pct, db_full_clear_pct=clear_pct,
                            health_query_seconds=query_seconds, orders_probe_seconds=probe_seconds,
-                           digest_minutes=digest_minutes, summary_latest_time=_parse_time(latest))
+                           digest_minutes=digest_minutes, summary_latest_time=_parse_time(latest),
+                           screen_run_minutes=tuple(runs), screen_retry_minutes=retry, screener_max_seconds=max_seconds,
+                           screener_version=version, data_max_calls=data_max_calls)
     return settings, check.problems
 
 def check_watchdog_settings(raw: dict) -> tuple:

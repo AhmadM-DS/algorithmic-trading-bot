@@ -49,7 +49,12 @@ class BotState:
     """What the bot keeps between ticks (APP-4); safe to lose: a restart rebuilds each part from the database and
     Alpaca
 
-    runnable, calendar and watchlist are None until they first load; done maps a once-a-day job to the New York
+    runnable, calendar and watchlist are None until they first load; screen_runs are the screener runs done on
+    watchlist_day (minutes after the open), screen_retry_at when a failed run may screen again (None after one that
+    worked), screen_failed whether a screen failed since the last one that worked (across days, so a restore alone
+    never reports the watchlist working again), watchlist_sent the list last announced, and max_tickers the most tickers the data API budget allows (None
+    until the strategies load, then MAX_TICKERS or less, APP-12); tradable is Alpaca's tradable list from the
+    day's sync (the day is done["tradable"]), reused by each screen; done maps a once-a-day job to the New York
     date it last ran; open_day is the New York date the bot last saw the market open; audit_ran_at is when the
     end-of-day audit last ran cleanly (None since startup, so it runs on the first tick with a calendar);
     audit_retry_at is when to try again after a try that didn't finish (None when the last one did); labels_ran_at
@@ -66,6 +71,12 @@ class BotState:
     calendar_day: date | None = None
     watchlist: Watchlist | None = None
     watchlist_day: date | None = None
+    screen_runs: frozenset = frozenset()
+    screen_retry_at: datetime | None = None
+    screen_failed: bool = False
+    watchlist_sent: tuple | None = None
+    max_tickers: int | None = None
+    tradable: set | None = None
     open_day: date | None = None
     done: dict = field(default_factory=dict)
     watch: ChangeLog = field(default_factory=lambda: ChangeLog(health_log))

@@ -5,7 +5,8 @@ import pandas as pd
 import pytest
 
 from data.candles import (COLUMNS, split_by_ticker, regular_hours_only, build_candles, regular_hours_volume,
-                          request_start, build_request, get_candles, lookback_only, trading_days_needed)
+                          request_start, build_request, get_candles, lookback_only, rows_fetched,
+                          trading_days_needed)
 
 def alpaca_frame(rows):
     """Build a DataFrame shaped like Alpaca's BarSet.df from (symbol, timestamp, close) tuples"""
@@ -328,3 +329,12 @@ def test_lookback_only_keeps_an_empty_ticker_empty():
                         WEEKDAYS_2026)
 
     assert out["ZZZZ"].empty and list(out["ZZZZ"].columns) == COLUMNS
+
+@pytest.mark.parametrize("time_frame, candles, rows", [
+    ("15Min", 100, [320]),
+    ("1Hour", 10, [96]),
+    ("1Day", 50, [51, 1632]),
+])
+def test_rows_fetched_count_whole_days_with_extended_hours(time_frame, candles, rows):
+    """Count each request's rows per ticker: whole days of 4:00-20:00 bars, and 1Day's 30Min volume source too"""
+    assert rows_fetched(time_frame, candles) == rows

@@ -28,8 +28,8 @@ SECRET_EFFECTS = {"DB_PASSWORD": "the database can't be reached; every database 
                                        "log (the rest); the token is read at startup, so restart the process once "
                                        "it's set",
                   "DISCORD_CRITICAL_HOOK": "critical alerts have no fallback when the bot token fails",
-                  "FMP_API_KEY": "the screener can't run; the watchlist retries each tick and strategies see only "
-                                 "the tickers they hold"}
+                  "FMP_API_KEY": "the screener can't run; strategies see the popular fill and the tickers they "
+                                 "hold, and the screen is tried again every SCREEN_RETRY_MINUTES"}
 
 def process_secrets(process: str, trading_mode: str) -> tuple:
     """Return the secrets a process reads: its mode's Alpaca keys, then its own (PROCESS_SECRETS)
