@@ -17,9 +17,14 @@ import fill_stream
 import logger
 import main
 from app import Booted, Environment, StreamUpkeep
+from app.settings_check import AppSettings
+from config.constants import DEFAULT_FILTERS
 
 DEV = Environment(name="dev", trading_mode="paper", settings_file=".env.dev")
 PROD_LIVE = Environment(name="prod", trading_mode="live", settings_file=".env")
+SETTINGS = AppSettings(buy_order="strategy_priority", strategy_priority=(), market_data_plan="delayed", profile={},
+                       cycle_seconds=60, premarket_job_time=None, failed_report_time=None, overrun_alert_count=3,
+                       calendar_margin_days=10, screener_max_seconds=25, data_max_calls=150)
 
 class Boot:
     """Stands in for app.boot: keeps what it got and returns a Booted for env, or None (a stop during the wait)"""
@@ -32,7 +37,7 @@ class Boot:
         self.calls.append((process, argv, options))
         if self.stopped:
             return None
-        return Booted(env=self.env, settings="settings", health_reader="reader", git_commit="c" * 40,
+        return Booted(env=self.env, settings=SETTINGS, health_reader="reader", git_commit="c" * 40,
                       api_key="fake-key", secret_key="fake-secret")
 
 class Recorder:
@@ -81,7 +86,18 @@ def test_bot_builds_paper_clients_with_the_booted_keys():
     fakes = run_main(Boot())
 
     assert fakes["build_trading"].calls == [((), {"api_key": "fake-key", "secret_key": "fake-secret", "paper": True})]
-    assert fakes["build_data"].calls == [((), {"api_key": "fake-key", "secret_key": "fake-secret"})]
+    assert fakes["build_data"].calls == [((), {"api_key": "fake-key", "secret_key": "fake-secret", "max_calls": 150})]
+
+def test_bot_screens_with_the_default_filters_and_the_time_limit(monkeypatch):
+    """Screen with DEFAULT_FILTERS and SCREENER_MAX_SECONDS from the checked settings (6.6 D3)"""
+    calls = []
+    monkeypatch.setattr(main, "screen", lambda filters, max_seconds: calls.append((filters, max_seconds)))
+    fakes = run_main(Boot())
+    (services, _), _ = fakes["run"].calls[0]
+
+    services.screen()
+
+    assert calls == [(DEFAULT_FILTERS, 25)]
 
 def test_bot_boots_with_its_installed_stop_flag_and_strategy_problems():
     """Hand boot the argv, the stop flag the handlers were installed on, and the strategy problems"""
@@ -100,7 +116,7 @@ def test_bot_runs_with_the_booted_settings_commit_and_trading_mode():
     (services, settings), options = fakes["run"].calls[0]
     assert (services.trading_client, services.data_client, services.trading_mode, services.git_commit) == (
         "trading client", "data client", "PAPER", "c" * 40)
-    assert (settings, options) == ("settings", {"health_reader": "reader", "stop": fakes["flags"][0]})
+    assert (settings, options) == (SETTINGS, {"health_reader": "reader", "stop": fakes["flags"][0]})
 
 def test_live_bot_builds_live_clients():
     """Build live clients (paper=False) with trading mode LIVE"""
@@ -143,7 +159,7 @@ def test_fill_stream_runs_its_upkeep_with_the_booted_reader_and_its_client():
 
     upkeep = Stream.last.upkeep
     assert isinstance(upkeep, StreamUpkeep)
-    assert (upkeep.health_reader, upkeep.clients, upkeep.settings) == ("reader", ("trading client",), "settings")
+    assert (upkeep.health_reader, upkeep.clients, upkeep.settings) == ("reader", ("trading client",), SETTINGS)
 
 def test_live_fill_stream_uses_the_live_account():
     """Build the live broker and stream (paper=False) for a live run"""

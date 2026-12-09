@@ -13,8 +13,8 @@ from app import Services, StopFlag, boot, build_strategies, install_stop_handler
 from config.constants import DEFAULT_FILTERS
 from execution import AlpacaBroker
 from logger import install_excepthook
-from screener import get_tickers
 from strategies import ALL
+from watchlist import screen
 
 PROCESS = "bot"
 
@@ -37,10 +37,13 @@ def _run(argv: list, *, start=boot, build_trading=create_alpaca_trading_client, 
     if booted is None:
         return
     trading_client = build_trading(api_key=booted.api_key, secret_key=booted.secret_key, paper=booted.paper)
-    data_client = build_data(api_key=booted.api_key, secret_key=booted.secret_key)
+    data_client = build_data(api_key=booted.api_key, secret_key=booted.secret_key,
+                             max_calls=booted.settings.data_max_calls)
+    max_seconds = booted.settings.screener_max_seconds
     services = Services(trading_client=trading_client, data_client=data_client, broker=AlpacaBroker(trading_client),
                         strategies=strategies, git_commit=booted.git_commit,
-                        trading_mode=booted.env.trading_mode.upper(), screen=lambda: get_tickers(DEFAULT_FILTERS))
+                        trading_mode=booted.env.trading_mode.upper(),
+                        screen=lambda: screen(DEFAULT_FILTERS, max_seconds))
     run(services, booted.settings, health_reader=booted.health_reader, stop=stop)
 
 if __name__ == "__main__":

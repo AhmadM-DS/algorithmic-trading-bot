@@ -13,6 +13,7 @@ from cycle_samples import CycleConnection, Notes
 from engine_samples import CALENDAR, Buyer, ny
 from labels import LabelRun
 from monitoring import HealthReading
+from watchlist import Screened
 
 WEDNESDAY = date(2026, 11, 25)
 
@@ -123,13 +124,20 @@ class Connector:
             raise self.errors.pop(0)
         return self.conn
 
+def screened(screen):
+    """Wrap a fake screen so a plain list of hits it returns comes back as a Screened, as watchlist.screen's does"""
+    def run():
+        result = screen()
+        return result if isinstance(result, Screened) else Screened(tuple(result))
+    return run
+
 def services(conn, *, notes=None, broker=None, calendar=None, cycle=None, screen=None, strategies=None,
              connect=None, settle=None, catch_up=None, reports=None, retries=None, audit=None,
              reminders=None, unsettled=None, label=None) -> Services:
     """Services wired to the test database and fakes"""
     return Services(trading_client=object(), data_client=object(), broker=broker or AppBroker(),
                     strategies=[Buyer()] if strategies is None else strategies, git_commit="c" * 40,
-                    trading_mode="PAPER", screen=screen or (lambda: ["AAPL", "MSFT"]),
+                    trading_mode="PAPER", screen=screened(screen or (lambda: ["AAPL", "MSFT"])),
                     connect=connect or Connector(conn), notify=(notes or Notes()).send,
                     settle=settle or (lambda conn, broker, now: []),
                     catch_up=catch_up or (lambda conn, broker, now: None),

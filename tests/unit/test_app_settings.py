@@ -6,6 +6,9 @@ Unit tests for the startup settings check: every bad app-wide setting falls back
 #Standard Library
 from datetime import time
 
+#Third Party Libraries
+import pytest
+
 #Local Imports
 from app.settings_check import (FALLBACKS, check_app_settings, check_watchdog_settings, configured,
                                 unknown_priority_names)
@@ -17,7 +20,9 @@ GOOD = {"BUY_ORDER": "strategy_priority", "STRATEGY_PRIORITY": ["momentum", "ict
         "CYCLE_SECONDS": 30, "PREMARKET_JOB_TIME": "08:45", "NOTIFY_FAILED_REPORT_TIME": "16:30",
         "OVERRUN_ALERT_COUNT": 2, "CALENDAR_MARGIN_DAYS": 5, "ENTRY_MODEL": "pass_all", "HEALTH_ROLLUP_TIME": "02:30",
         "HEALTH_RAW_DAYS": 7, "DB_FULL_ALERT_PCT": 90, "DB_FULL_CLEAR_PCT": 85, "HEALTH_QUERY_SECONDS": 20,
-        "ORDERS_PROBE_SECONDS": 3, "DIGEST_MINUTES": 30, "SUMMARY_LATEST_TIME": "18:30"}
+        "ORDERS_PROBE_SECONDS": 3, "DIGEST_MINUTES": 30, "SUMMARY_LATEST_TIME": "18:30",
+        "SCREEN_RUN_MINUTES": [0, 20], "SCREEN_RETRY_MINUTES": 10, "SCREENER_MAX_SECONDS": 20,
+        "SCREENER_VERSION": "1.2.0"}
 
 def with_value(name, value) -> dict:
     """GOOD with one setting changed"""
@@ -327,3 +332,76 @@ def test_configured_watchdog_settings_pass_the_check():
     _, problems = check_watchdog_settings(configured())
 
     assert problems == []
+
+def test_screener_settings_are_kept_when_good():
+    """Keep the screener's runs, retry wait, time limit and version as set (6.6 D6)"""
+
+    settings, _ = check_app_settings(GOOD)
+
+    assert (settings.screen_run_minutes, settings.screen_retry_minutes, settings.screener_max_seconds,
+            settings.screener_version) == ((0, 20), 10, 20, "1.2.0")
+
+@pytest.mark.parametrize("runs", [[], [0, 0], [-1, 15], "0,15", [0, 1.5], [True], None, [0, 1440]])
+def test_bad_screen_run_minutes_fall_back(runs):
+    """Fall back to (0, 15) for runs that aren't distinct whole minutes of a day"""
+
+    settings, problems = check_app_settings(with_value("SCREEN_RUN_MINUTES", runs))
+
+    assert (settings.screen_run_minutes, len(problems)) == ((0, 15), 1)
+    assert problems[0].startswith("SCREEN_RUN_MINUTES")
+
+@pytest.mark.parametrize("value", [0, -5, True, "15", 2.5])
+def test_bad_screen_retry_minutes_fall_back(value):
+    """Fall back to 15 for a retry wait that isn't a whole number of 1 or more"""
+
+    settings, problems = check_app_settings(with_value("SCREEN_RETRY_MINUTES", value))
+
+    assert (settings.screen_retry_minutes, len(problems)) == (15, 1)
+    assert problems[0].startswith("SCREEN_RETRY_MINUTES")
+
+@pytest.mark.parametrize("value", [0, -5, True, "15", 2.5, 30])
+def test_screener_time_limit_not_under_the_cycle_falls_back_to_half_a_cycle(value):
+    """Fall back to 15 with 30-second cycles for a time limit that isn't a whole number under CYCLE_SECONDS"""
+
+    settings, problems = check_app_settings(with_value("SCREENER_MAX_SECONDS", value))
+
+    assert (settings.screener_max_seconds, len(problems)) == (15, 1)
+    assert problems[0] == (f"SCREENER_MAX_SECONDS {value!r} isn't a whole number from 1 to under CYCLE_SECONDS (30); "
+                           "using 15")
+
+def test_screener_time_limit_falls_back_to_30_with_minute_cycles():
+    """Fall back to the usual 30 seconds when the cycle is long enough for it"""
+
+    settings, _ = check_app_settings({**GOOD, "CYCLE_SECONDS": 60, "SCREENER_MAX_SECONDS": 0})
+
+    assert settings.screener_max_seconds == 30
+
+@pytest.mark.parametrize("version", ["1.0", "1.0.0.0", "v1.0.0", 1, None, "a.b.c", "1234567890.1234567890.1",
+                                     "١.0.0"])
+def test_screener_version_that_isnt_three_parts_falls_back(version):
+    """Fall back to "1.0.0" for a SCREENER_VERSION that isn't major.minor.patch"""
+
+    settings, problems = check_app_settings(with_value("SCREENER_VERSION", version))
+
+    assert (settings.screener_version, len(problems)) == ("1.0.0", 1)
+
+def test_data_max_calls_comes_from_the_chosen_plan():
+    """Take the data API's call limit from the chosen plan's profile, so the plan switch sets it (6.6 D4)"""
+    profiles = {"delayed": {**MARKET_DATA_PROFILES["delayed"], "data_max_calls": 150},
+                "live": {**MARKET_DATA_PROFILES["live"], "data_max_calls": 8000}}
+
+    settings, problems = check_app_settings(GOOD, profiles=profiles)
+
+    assert (settings.data_max_calls, problems) == (8000, [])
+
+@pytest.mark.parametrize("limit", [None, 0, True, "200", 1.5])
+def test_bad_data_max_calls_falls_back_to_the_strictest(limit):
+    """Use 180, under the free plan's 200, for a data_max_calls that's missing or not a whole number of 1 or more"""
+    live = {key: value for key, value in MARKET_DATA_PROFILES["live"].items() if key != "data_max_calls"}
+    if limit is not None:
+        live["data_max_calls"] = limit
+
+    settings, problems = check_app_settings(GOOD, profiles={**MARKET_DATA_PROFILES, "live": live})
+
+    assert (settings.data_max_calls, len(problems)) == (180, 1)
+    assert problems[0].startswith("MARKET_DATA_PROFILES['live'] data_max_calls")

@@ -18,6 +18,7 @@ LIFECYCLE_EVENTS = (BOT_STARTED, BOT_STOPPED, BOT_CRASHED)
 SETTINGS_PROBLEM = "settings_problem"
 DIGEST_SENT = "digest_sent"
 MODE_CHANGED = "mode_changed"
+SCREENED_EVENT = "watchlist_screened"
 
 @dataclass(frozen=True)
 class LifecycleEvent:

@@ -30,6 +30,7 @@ BUILD_FILES = [SQL_DIR / "migrations" / "001_initial_schema.sql",
                SQL_DIR / "migrations" / "016_reader_hides_pnl_feature.sql",
                SQL_DIR / "migrations" / "017_bot_events_process.sql",
                SQL_DIR / "migrations" / "018_label_exit.sql",
+               SQL_DIR / "migrations" / "019_watchlist_runs.sql",
                SQL_DIR / "views.sql"]
 
 # Never read from .env: this database gets dropped on every run.

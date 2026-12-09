@@ -119,8 +119,8 @@ def test_each_other_missing_secret_says_what_happens_without_it(use_secrets):
     assert effects == ["Discord messages go out only through the critical webhook (critical) or the log (the rest); "
                        "the token is read at startup, so restart the process once it's set",
                        "critical alerts have no fallback when the bot token fails",
-                       "the screener can't run; the watchlist retries each tick and strategies see only the tickers "
-                       "they hold"]
+                       "the screener can't run; strategies see the popular fill and the tickers they hold, and the "
+                       "screen is tried again every SCREEN_RETRY_MINUTES"]
 
 def test_keys_found_at_once_are_returned_without_waiting(use_secrets):
     """Return the values in order with no sleep and no alert when the store has them"""

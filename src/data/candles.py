@@ -14,12 +14,14 @@ from alpaca.data.requests import StockBarsRequest
 
 #Local Imports
 from logger import api_log
-from data.time_frames import kind, to_alpaca, data_now, is_closed, to_minutes
+from data.time_frames import kind, fetch_as, to_alpaca, data_now, is_closed, to_minutes
 from data.market_calendar import NEW_YORK
 from config.constants import MARKET_OPEN_TIME, PRICE_ADJUSTMENT
 
 COLUMNS = ["timestamp", "open", "high", "low", "close", "volume"]
 AGGREGATE = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+EXTENDED_SESSION_MINUTES = 16 * 60
+VOLUME_SOURCE = {"1Day": "30Min"}
 
 def trading_days_needed(time_frame: str, lookback: int) -> int:
     """Return how many trading days `lookback` closed candles span, plus one candle's worth as a margin
@@ -37,6 +39,29 @@ def trading_days_needed(time_frame: str, lookback: int) -> int:
     minutes = to_minutes(time_frame)
     session_minutes = to_minutes("1Day")
     return math.ceil(lookback * minutes / session_minutes) + math.ceil(minutes / session_minutes)
+
+def rows_fetched(time_frame: str, candles: int) -> list:
+    """Return the rows one ticker gets back from each request get_candles makes for `candles` candles
+
+    A request covers whole trading days from midnight, so intraday bars come for the whole extended session
+    (4:00 to 20:00 New York, EXTENDED_SESSION_MINUTES); a built kind fetches its source; 1Day also fetches its
+    VOLUME_SOURCE. The data API budget counts pages from these (APP-12).
+
+    Parameters:
+        time_frame (str): A key in TIME_FRAMES
+        candles (int): The candles wanted, the larger of the lookback and the preferred count
+
+    Returns:
+        One row count per request, in the order get_candles makes them
+
+    Raises:
+        ValueError if time_frame isn't in TIME_FRAMES
+    """
+    days = trading_days_needed(time_frame, candles)
+    fetched = [fetch_as(time_frame)] + ([VOLUME_SOURCE[time_frame]] if time_frame in VOLUME_SOURCE else [])
+    day_minutes = {frame: to_minutes("1Day") if kind(frame) == "session" else EXTENDED_SESSION_MINUTES
+                   for frame in fetched}
+    return [math.ceil(days * day_minutes[frame] / to_minutes(frame)) for frame in fetched]
 
 def request_start(as_of: datetime, time_frame: str, lookback: int, calendar: dict,
                   preferred: int = 0) -> pd.Timestamp:
@@ -236,8 +261,8 @@ def get_candles(data_client, tickers: list, time_frame: str, lookback: int, prof
     as_of = data_now(now, profile)
     start = request_start(as_of, time_frame, lookback, calendar, preferred)
     frames = _in_hours(fetch(data_client, tickers, time_frame, start, as_of, profile), time_frame, calendar)
-    if time_frame == "1Day":
-        source = fetch(data_client, tickers, "30Min", start, as_of, profile)
+    if time_frame in VOLUME_SOURCE:
+        source = fetch(data_client, tickers, VOLUME_SOURCE[time_frame], start, as_of, profile)
         frames = {t: regular_hours_volume(f, regular_hours_only(source[t], calendar)) for t, f in frames.items()}
     candles = {t: closed_only(f, time_frame, as_of, calendar).tail(max(lookback, preferred)).reset_index(drop=True)
                for t, f in frames.items()}

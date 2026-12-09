@@ -1,9 +1,11 @@
 """
 data
-Market data: the trading calendar, closed candles, latest prices, the data clock and data quality checks
+Market data: the trading calendar, the data API budget, closed candles, latest prices, the data clock and data
+quality checks
 """
 
 #Local Imports
+from data.budget import estimate_data_calls, fit_tickers
 from data.candles import COLUMNS, get_candles, get_candles_between, lookback_only, trading_days_needed
 from data.market_calendar import (NEW_YORK, get_calendar, is_market_open, last_trading_day, session_times,
                                   trading_days_between)
