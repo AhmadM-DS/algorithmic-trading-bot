@@ -42,8 +42,9 @@ def _pair(sizes) -> tuple:
     return sizes
 
 class HealthReader:
-    """Reads one process's health; each reading fails on its own (None) and is logged once when it starts failing
-    and once when it works again. read never raises
+    """Reads one process's health; read never raises
+
+    Each reading fails on its own (None) and is logged once when it starts failing and once when it works again.
     """
     def __init__(self, process: str, disk_path: str, system, database_size, api_usage):
         if process not in PROCESSES:
@@ -100,29 +101,34 @@ class HealthReader:
         )
 
 class EmptyReader:
-    """Stands in for a HealthReader that couldn't start: every reading is empty, so heartbeats still prove the
-    process runs"""
+    """Stands in for a HealthReader that couldn't start: every reading is empty, but heartbeats still go out"""
 
     def __init__(self, process: str):
         self.process = process
 
     def read(self, conn, clients) -> HealthReading:
-        """Return a HealthReading with every value empty (api_calls 0)"""
+        """Return a HealthReading with every value empty
+
+        Parameters:
+            conn (Connection | None): Not read
+            clients (iterable): Not read
+
+        Returns:
+            A HealthReading with api_calls 0 and every other value None
+        """
         return HealthReading(process=self.process, cpu_pct=None, memory_pct=None, disk_pct=None, api_calls=0,
                              rate_limit_remaining=None, db_used_mb=None, db_max_mb=None)
 
 def start(process: str, disk_path: str = HEALTH_DISK_PATH, system=psutil, database_size=read_database_size,
           api_usage=read_api_usage) -> HealthReader:
-    """Return a health reader for one process, with CPU primed; called once at startup, never on import
-
-    psutil's first non-blocking CPU reading is always 0.0, so this makes that first call here.
+    """Return a health reader for one process, with CPU primed
 
     Parameters:
         process (str): One of PROCESSES ("bot", "fill_stream")
         disk_path (str): The disk to read, HEALTH_DISK_PATH by default
-        system: psutil or a fake
-        database_size: storage.health.database_size or a fake
-        api_usage: alpaca_client.api_usage or a fake
+        system (module): psutil, or anything with its cpu_percent, virtual_memory and disk_usage
+        database_size (callable): Reads the database's (used_mb, max_mb), like storage.health.database_size
+        api_usage (callable): Reads one client's ApiUsage, like alpaca_client.api_usage
 
     Returns:
         A HealthReader

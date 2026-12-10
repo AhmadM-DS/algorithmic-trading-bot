@@ -53,7 +53,6 @@ class Notifier:
 
     A critical part its channel refuses on its own (403, 404, another 4xx: a lost permission or a wrong channel) goes
     once to the health channel, marked with why; one refused there too stays waiting. A critical is never dropped.
-    Parts are split small enough that both markers fit.
     """
     def __init__(self, environment: str | None = None, token: str | None = None, routes: dict | None = None,
                  http_post=requests.post, sleep=time.sleep, failed_log: FailedLog | None = None, clock=_utc_now):
@@ -109,8 +108,7 @@ class Notifier:
             return 0
 
     def report_failed(self) -> int:
-        """Send one critical line saying how many of the day's parts went unsent (waiting or dropped) and how many
-        critical ones are still waiting, then rotate the day's file
+        """Send one critical line on the day's unsent parts and the critical ones still waiting, then rotate the file
 
         Critical parts still waiting are carried into the new file (with their first failure time), so they're resent
         after the day ends; other kinds stay in the day's file. A line that can't be posted is saved to the new file;
@@ -154,8 +152,7 @@ class Notifier:
         return True
 
     def _hold(self, asset, text, parts):
-        """Log a critical message that has no channel or token and save its parts for resending, leaving out any
-        already waiting in the file (warn once); when the file can't be checked, every part is saved"""
+        """Log and save a critical message with no channel or token, leaving out parts already waiting (warn once)"""
         self.problems.failed(UNPOSTED, f"Discord critical alerts have no channel or token in {self.environment!r}; "
                                        "each is logged here and saved for resending once a restart brings them")
         health_log.info(f"Discord critical not posted (no channel or token): {text}")
@@ -193,8 +190,7 @@ class Notifier:
         return fallback_failure
 
     def _reroute(self, kind, asset, text):
-        """Send a kind or asset the table can't route to health, marked, and warn once per route. Critical keeps its
-        kind: without a channel it's saved, never sent to health"""
+        """Send what the table can't route to health, marked (warn once); a critical is saved, never sent there"""
         if kind == CRITICAL or resolve(self.table, kind, asset).known:
             return kind, asset, text
         self.problems.failed(("unrouted", kind, asset), f"No Discord route for kind {kind!r}, asset {asset!r} in "

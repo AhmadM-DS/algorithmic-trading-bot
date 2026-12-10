@@ -49,7 +49,7 @@ def label_shadow_buys(conn, data_client, calendar: dict, now: datetime, *, profi
     A buy that can never be simulated is marked skipped. Each trading day's tickers come in one candle request. A
     buy with no label yet waits for the next run, and is marked given up once it's older than retry_days. A buy
     that fails (its day's request refused or unreadable, its candles unreadable, its save refused) is rolled back
-    and counted under its cause in LabelRun.failures (label_alerts turns them into alerts); the others go on.
+    and counted under its cause in LabelRun.failures; the others go on.
 
     Parameters:
         conn (Connection): An open database connection; this function commits
@@ -67,7 +67,7 @@ def label_shadow_buys(conn, data_client, calendar: dict, now: datetime, *, profi
         The LabelRun
 
     Raises:
-        An Alpaca outage (unreachable, 429, 5xx) or a lost database connection, so the job retries the run
+        An Alpaca outage (unreachable, 429, 5xx) or a lost database connection
     """
     close_minutes = END_OF_DAY_CLOSE_MINUTES if close_minutes is None else close_minutes
     rules = {"calendar": calendar, "asset_classes": asset_classes, "close_minutes": close_minutes}
@@ -89,8 +89,9 @@ def label_shadow_buys(conn, data_client, calendar: dict, now: datetime, *, profi
     return run
 
 def label_alerts(run: LabelRun, watch: ChangeLog) -> list:
-    """Return the alerts for one run: each cause that started failing (naming its buys) and each that's gone; a
-    cause still failing gives none
+    """Return the alerts for one run: each cause that started failing (naming its buys) and each that's gone
+
+    A cause still failing gives none.
 
     Parameters:
         run (LabelRun): What label_shadow_buys returned
@@ -118,8 +119,7 @@ def label_alerts(run: LabelRun, watch: ChangeLog) -> list:
 
 def _day_candles(data_client, day, buys: list, calendar: dict, now: datetime, as_of: datetime, profile: dict,
                  time_frame: str) -> tuple:
-    """Return (the day's candles per ticker, None), or ({}, the error) when only that day's request failed; an
-    Alpaca outage is raised"""
+    """Return (candles per ticker, None), or ({}, the error) when only that day's request failed; raise an outage"""
     session = calendar.get(day)
     start = pd.Timestamp(min(buy.generated_at for buy in buys)).floor(f"{to_minutes(time_frame)}min")
     if session is None or start >= as_of:
@@ -142,9 +142,7 @@ def _is_outage(error: Exception) -> bool:
 
 def _label(conn, buy: ShadowBuy, candles: pd.DataFrame, error: Exception | None, now: datetime, run: LabelRun,
            simulate_one):
-    """Save one buy's label (simulate_one(buy, candles), rules.simulate with the run's settings), or leave it
-    waiting, or give it up once it's expired; a failure (the day's error, unreadable candles, a refused save) is
-    counted under its cause"""
+    """Save one buy's label, leave it waiting or give it up once expired; count a failure under its cause"""
     simulated = None
     if error is None:
         try:

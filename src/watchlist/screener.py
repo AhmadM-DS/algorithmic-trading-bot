@@ -10,12 +10,12 @@ from zoneinfo import ZoneInfo
 import math
 import time
 
-#Third Party Library
+#Third Party Libraries
 import pandas as pd
 import requests
 import yfinance as yf
 
-#Local imports
+#Local Imports
 import credentials
 from config.constants import (FMP_TIMEOUT_SECONDS, MAX_RETRIES, RELATIVE_VOLUME_INTERVAL,
                               RELATIVE_VOLUME_LOOKBACK_DAYS, RETRY_BACKOFF_SECONDS, YFINANCE_TIMEOUT_SECONDS)
@@ -60,19 +60,7 @@ class Screened:
         return self.skipped.get(OUT_OF_TIME, 0)
 
 def _get(endpoint: str, max_seconds: float, clock) -> object:
-    """Return FMP's parsed JSON answer from a `stable` endpoint, or None when it didn't answer within max_seconds
-
-    Timeouts, connection errors and 429 / 5xx answers are tried again after a backoff wait while time is left; each
-    try's timeout is cut to the time left. Other 4xx answers aren't tried again: retrying won't fix them.
-
-    Parameters:
-        endpoint (str): The endpoint under BASE_URL
-        max_seconds (float): The whole call's time limit, tries and waits included
-        clock (callable): Seconds on a steady clock
-
-    Returns:
-        The parsed JSON, or None
-    """
+    """Return FMP's parsed JSON from an endpoint, or None when it didn't answer within max_seconds, retries included"""
     fmp_api_key = credentials.require("FMP_API_KEY")
     url = f"{BASE_URL}/{endpoint}"
     deadline = clock() + max_seconds
@@ -155,7 +143,7 @@ def relative_volume_from(history: pd.DataFrame, today: date, lookback_days: int)
     return ratio if ratio is not None and math.isfinite(ratio) else None
 
 def get_relative_volume(symbol: str) -> float | None:
-    """Return the ticker's relative volume at this time of day (relative_volume_from), from yfinance's intraday bars
+    """Return the ticker's relative volume at this time of day, from yfinance's intraday bars
 
     Parameters:
         symbol (str): The ticker symbol
@@ -189,11 +177,7 @@ def _is_number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 def _candidate(entry, filters: dict) -> tuple:
-    """Return (symbol, passes the price and change filters) for one FMP entry
-
-    Raises:
-        ValueError (or another of READ_ERRORS) when the entry can't be read or its symbol doesn't fit the ticker column
-    """
+    """Return (symbol, passes the price and change filters) for one FMP entry; raise one of READ_ERRORS if unreadable"""
     symbol, price, change = entry["symbol"], entry["price"], entry["changesPercentage"]
     if not isinstance(symbol, str) or not symbol or not fits_ticker(symbol):
         raise ValueError(f"symbol {symbol!r}")
@@ -202,9 +186,7 @@ def _candidate(entry, filters: dict) -> tuple:
     return symbol, filters["price_min"] <= price <= filters["price_max"] and change > filters["change_min"]
 
 def _check(symbol: str, filters: dict, relative_volume, float_shares, late) -> bool | None:
-    """Return whether a candidate passes the relative volume and float filters, or None when the time ran out after
-    the volume lookup (the float lookup has no timeout of its own, so it isn't started late); raises when a lookup
-    fails"""
+    """Return whether a candidate passes the volume and float filters, None if time ran out; raise on a failed lookup"""
     volume = relative_volume(symbol)
     if volume is None or volume <= filters["relative_volume_min"]:
         return False
@@ -224,7 +206,9 @@ def screen(filters: dict, max_seconds: float, *, gainers=get_gainers, relative_v
         filters (dict): price_min, price_max, change_min, relative_volume_min, float_min, float_max
             (DEFAULT_FILTERS)
         max_seconds (float): SCREENER_MAX_SECONDS
-        gainers, relative_volume, float_shares (callable): FMP and yfinance lookups; tests pass fakes
+        gainers (callable): FMP's gainers lookup
+        relative_volume (callable): yfinance's relative volume lookup
+        float_shares (callable): yfinance's float lookup
         clock (callable): Seconds on a steady clock
 
     Returns:

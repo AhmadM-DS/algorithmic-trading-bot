@@ -1,8 +1,9 @@
 """
 logger.py
-Create a general logging structure.
+Set up the log files and hide every secret value in what they write
 """
 
+#Standard Library
 import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -11,6 +12,8 @@ import threading
 import time
 import traceback
 import os
+
+#Local Imports
 from config.constants import MIN_MASK_CHARS
 from config.settings import MASK_ENV_VARS
 
@@ -27,8 +30,10 @@ formatter.converter = time.gmtime
 MASK = "********"
 
 class MaskedValues:
-    """The secret values redact() hides, longest first so a value is hidden whole before a part of it; never shows
-    them"""
+    """The secret values redact() hides; never shows them
+
+    Longest first, so a value is hidden whole before a part of it.
+    """
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -36,7 +41,11 @@ class MaskedValues:
         self.ordered = ()
 
     def add(self, value: str):
-        """Hide value from now on"""
+        """Hide value from now on
+
+        Parameters:
+            value (str): The secret
+        """
         with self._lock:
             self._values = self._values | {value}
             self.ordered = tuple(sorted(self._values, key=len, reverse=True))
@@ -49,10 +58,9 @@ class MaskedValues:
 _masked = MaskedValues()
 
 def mask(value: str) -> bool:
-    """Hide value in every log line and Discord message from now on; credentials calls it for each secret it reads
+    """Hide value in every log line and Discord message from now on
 
-    A value shorter than MIN_MASK_CHARS (blank included) is left out: hiding it would hide ordinary letters
-    everywhere. The caller warns.
+    A value shorter than MIN_MASK_CHARS (blank included) isn't hidden; the caller warns.
 
     Parameters:
         value (str): The secret
@@ -66,6 +74,14 @@ def mask(value: str) -> bool:
     return True
 
 def redact(text):
+    """Return text with every masked value and MASK_ENV_VARS value replaced by MASK
+
+    Parameters:
+        text (str): Any text
+
+    Returns:
+        The text with each secret hidden
+    """
     for value in _masked.ordered:
         if value in text:
             text = text.replace(value, MASK)
@@ -76,7 +92,17 @@ def redact(text):
     return text
 
 class RedactFilter(logging.Filter):
+    """Hide every masked value in a log record's message, traceback and stack"""
+
     def filter(self, record):
+        """Hide the masked values in one record
+
+        Parameters:
+            record (LogRecord): The record about to be written
+
+        Returns:
+            True, so the record is always written
+        """
         message = record.getMessage()
         record.args = None
         record.msg = redact(message)
@@ -110,8 +136,7 @@ def _write_uncaught_in_thread(args):
     write_uncaught(args.exc_type, args.exc_value, args.exc_traceback)
 
 def install_excepthook():
-    """Mask every traceback Python writes to stderr for an exception nothing caught, in any thread; each entry point
-    calls it first"""
+    """Mask every traceback Python writes to stderr for an exception nothing caught, in any thread"""
     sys.excepthook = write_uncaught
     threading.excepthook = _write_uncaught_in_thread
 
@@ -124,6 +149,16 @@ error_handler.addFilter(mask_filter)
 logging.getLogger().addHandler(error_handler)
 
 def get_logger(name):
+    """Return a logger that writes to logs/<name>.log and the console, with every masked value hidden
+
+    Handlers are added only the first time a name is asked for.
+
+    Parameters:
+        name (str): The log's name, e.g. "trades"
+
+    Returns:
+        The logging.Logger
+    """
     logger = logging.getLogger(name)
 
     if not logger.handlers:
@@ -143,7 +178,6 @@ def get_logger(name):
     
     return logger
 
-#Create loggers
 trades_log = get_logger("trades")
 signals_log = get_logger("signals")
 audit_log = get_logger("audit")
@@ -159,17 +193,21 @@ class ChangeLog:
         self.log = log
         self.failing = set()
         self.urgent = set()
-        """The failures whose alerts went to critical, kept by the caller (engine.strategies)"""
+        """The failures whose alerts went to critical, kept by the caller"""
 
     def __contains__(self, key) -> bool:
         return key in self.failing
 
     def failed(self, key, message: str, notify=None) -> bool:
-        """Log message as a warning if key wasn't failing yet, and hand it to notify then; return True when this
-        call logged
+        """Log message as a warning if key wasn't failing yet, and hand it to notify then
 
-        notify sends the message on (an alert, or a list the caller sends from); it must never raise, since the key
-        is already marked failing when it's called.
+        Parameters:
+            key (Hashable): What failed
+            message (str): The message
+            notify (callable | None): Sends the message on; it must never raise, since key is already marked failing
+
+        Returns:
+            True when this call logged
         """
         if key in self.failing:
             return False
@@ -180,8 +218,16 @@ class ChangeLog:
         return True
 
     def recovered(self, key, message: str, notify=None) -> bool:
-        """Log message as info if key was failing, and hand it to notify then (it must never raise); return True
-        when this call logged"""
+        """Log message as info if key was failing, and hand it to notify then
+
+        Parameters:
+            key (Hashable): What recovered
+            message (str): The message
+            notify (callable | None): Sends the message on; it must never raise
+
+        Returns:
+            True when this call logged
+        """
         if key not in self.failing:
             return False
         self.log.info(message)
@@ -191,15 +237,17 @@ class ChangeLog:
         return True
 
     def update(self, key, ok: bool, broken: str, back: str, notify=None) -> bool:
-        """Record one check of key: failed with the broken message when not ok, recovered with the back message when
-        ok; return True when this call logged
+        """Record one check of key: failed with the broken message when not ok, recovered with the back one when ok
 
         Parameters:
-            key: What was checked
+            key (Hashable): What was checked
             ok (bool): Whether it works now
             broken (str): The message when it starts failing
             back (str): The message when it works again
             notify (callable | None): Sends the message on; it must never raise
+
+        Returns:
+            True when this call logged
         """
         return self.recovered(key, back, notify) if ok else self.failed(key, broken, notify)
 
@@ -208,5 +256,9 @@ class ChangeLog:
         self.failing.clear()
 
     def forget(self, key):
-        """Forget one failure without logging (its problem stopped coming up), so it's logged again the next time"""
+        """Forget one failure without logging, so it's logged again the next time
+
+        Parameters:
+            key (Hashable): The failure whose problem stopped coming up
+        """
         self.failing.discard(key)

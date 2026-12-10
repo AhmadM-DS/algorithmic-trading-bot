@@ -1,7 +1,6 @@
 """
 budget.py
-The data API budget: how many data calls the busiest minute makes, and the most tickers that fit the market
-data plan's limit
+The data API budget: the busiest minute's data calls, and the most tickers that fit the plan's limit
 """
 
 #Standard Library
@@ -38,8 +37,9 @@ def estimate_data_calls(time_frames: dict, tickers: int, cycle_seconds: int, pag
 
 def fit_tickers(time_frames: dict, max_tickers: int, cycle_seconds: int, limit: int, held: int = 0,
                 page_rows: int = ALPACA_PAGE_ROWS) -> int:
-    """Return the most watchlist tickers, up to max_tickers, whose busiest minute stays within limit, with room for
-    held tickers off the list
+    """Return the most watchlist tickers, up to max_tickers, whose busiest minute stays within limit
+
+    Room is kept for held tickers off the list.
 
     Parameters:
         time_frames (dict): {time frame: candles each ticker reads}

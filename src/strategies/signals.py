@@ -33,7 +33,7 @@ class Signal:
     features: dict
 
     def __post_init__(self):
-        """Reject a signal the signals table can't hold, which means a bug in the strategy
+        """Reject a signal the signals table can't hold
 
         A sell is never lost to a bad candle or a long text: one with a missing or bad entry price is kept with
         entry_price None, and a reason longer than its column is cut to fit (both logged).

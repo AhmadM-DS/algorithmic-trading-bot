@@ -39,9 +39,11 @@ class OrdersStillStuck(Exception):
 
 @dataclass(frozen=True)
 class Job:
-    """One step of a tick: run(state, services, now) returns True when it did its work (False when not due), and
-    raises when it couldn't; its failure and recovery go to channel (health for a job whose failure blocks no sell
-    and loses no trade record)"""
+    """One step of a tick: run(state, services, now) returns True when it did its work (False when not due)
+
+    It raises when it couldn't; its failure and recovery go to channel (health for a job whose failure blocks no sell
+    and loses no trade record).
+    """
     key: str
     run: object
     broken: str
@@ -69,8 +71,7 @@ def with_connection(services: Services, action):
             db_log.warning(f"Couldn't close a job's connection: {type(error).__name__}: {error}")
 
 def record_event(services, event_type: str, details: str | None, *, process: str | None = None) -> bool:
-    """Save one bot_events row on its own connection; a failure (the database may be the problem) is only logged,
-    with its traceback
+    """Save one bot_events row on its own connection; a failure is only logged, with its traceback
 
     Parameters:
         services (Services | Reporter): Where the connection comes from
@@ -98,8 +99,7 @@ def _today_watchlist(state: BotState, now: datetime) -> Watchlist:
     return state.watchlist if state.watchlist_day == ny_date(now) else Watchlist()
 
 def _load_strategies(state: BotState, services: Services, now: datetime) -> bool:
-    """Load the strategies once: register new ones, skip and alert the ones that can't run (critical when one holds
-    open positions or has a buy still working, health otherwise)"""
+    """Load the strategies once; alert each skipped one (critical when it holds positions or a working buy)"""
     if state.runnable is not None:
         return False
 
@@ -127,8 +127,7 @@ def _data_budget(state: BotState, services: Services, now: datetime) -> bool:
     return True
 
 def _candles_read(runnable: dict) -> dict:
-    """Return {time frame: candles each ticker reads} for the runnable strategies: the most any strategy on that time
-    frame needs, its own lookback or its features'"""
+    """Return {time frame: the most candles any runnable strategy on it reads, for its lookback or its features}"""
     reads = {}
     for strategy in runnable.values():
         rows = max(strategy.LOOKBACK_WINDOW, feature_candles(strategy.ASSET_CLASS))
@@ -136,8 +135,7 @@ def _candles_read(runnable: dict) -> dict:
     return reads
 
 def _fit_data_budget(state: BotState, services: Services, runnable: dict) -> int:
-    """Return the most watchlist tickers whose busiest minute fits the plan's data calls, with room for held tickers;
-    a cap below MAX_TICKERS is saved in bot_events and alerted critical, never a stop"""
+    """Return the most tickers that fit the plan's data calls; a lower cap is saved and alerted, never a stop"""
     settings = state.settings
     reads = _candles_read(runnable)
     calls = estimate_data_calls(reads, MAX_TICKERS + MAX_OPEN_POSITIONS, settings.cycle_seconds)
@@ -178,8 +176,7 @@ def _tradable(state: BotState, services: Services, now: datetime) -> bool:
     return True
 
 def _tradable_or_none(state: BotState, services: Services, today):
-    """Return Alpaca's tradable list for the watchlist: today's synced one, else a fresh one, or None (filter skipped)
-    when Alpaca doesn't answer"""
+    """Return today's synced tradable list, else a fresh one, or None (filter skipped) when Alpaca doesn't answer"""
     if state.done.get("tradable") == today and state.tradable is not None:
         return state.tradable
     try:
@@ -189,9 +186,7 @@ def _tradable_or_none(state: BotState, services: Services, today):
         return None
 
 def _last_screen_time(state: BotState, now: datetime) -> datetime:
-    """Return when screening stops today: the latest of the enabled holding types' last buy times (a later screen
-    can't lead to a buy; a type with none screens until the close), but early enough that a whole screen (its time
-    limit and one lookup running past it) ends before the earliest end-of-day close, so it never delays the sweep"""
+    """Return when screening stops today: the last buy time, early enough to never delay the end-of-day close"""
     _, close = session_times(state.calendar, now)
     buy_minutes = min((LAST_BUY_MINUTES_BEFORE_CLOSE.get(holding_type, 0) for holding_type in ENABLED_HOLDING_TYPES),
                       default=0)
@@ -229,9 +224,7 @@ def _screen_and_save(state: BotState, services: Services, today, run: int, max_t
     return skipped
 
 def _watch_screen_quality(state: BotState, services: Services, run: int, screened):
-    """Alert health once when a saved run had more than SCREEN_FAILED_SHARE_ALERT of its checked candidates fail or
-    left some at its time limit (it still counts as done), and once when a run is clean again; a run with nothing
-    to check tells neither"""
+    """Alert health once when a saved run had too many failed or late candidates, and once when one is clean again"""
     if not screened.checked and not screened.late:
         return
     clean = screened.failed <= screened.checked * SCREEN_FAILED_SHARE_ALERT and not screened.late
@@ -257,8 +250,7 @@ def _trim(state: BotState, max_tickers: int) -> bool:
     return True
 
 def _watchlist(state: BotState, services: Services, now: datetime) -> bool:
-    """Keep today's watchlist while the market is open: restored from today's runs, then screened at each
-    SCREEN_RUN_MINUTES; a failed screen is raised and tried again after SCREEN_RETRY_MINUTES"""
+    """Keep today's watchlist while the market is open; a failed screen is raised and tried again later"""
     today = ny_date(now)
     if not is_market_open(state.calendar, now):
         return False
@@ -325,8 +317,7 @@ def _alert_failed_writes(state: BotState, services: Services):
         state.write_watch.recovered(name, f"`{name}` saves work again; they no longer block buys.", alert)
 
 def _cycle(state: BotState, services: Services, now: datetime) -> bool:
-    """Run one trading cycle while the market is open, with the startup-checked settings; then alert the saves that
-    started or stopped failing, even when the cycle raised"""
+    """Run one trading cycle while the market is open, then alert the saves that started or stopped failing, always"""
     if not is_market_open(state.calendar, now):
         return False
     settings = state.settings
@@ -369,9 +360,7 @@ def _critical(services: Services):
     return lambda message: services.notify("critical", message)
 
 def _audit_due(state: BotState, now: datetime) -> bool:
-    """Return True on the first tick since startup, once after today's audit time, and at the retry time after an
-    outage; never from AUDIT_QUIET_MINUTES_BEFORE_CLOSE before a close until its audit time, so exits go out on time
-    and the day's late fills are in"""
+    """Return True when the audit is due: at startup, after the audit time, at a retry; never just before a close"""
     _, close_at = session_times(state.calendar, now)
     ready_at = audit_time(state.calendar, now)
     if close_at is not None and close_at - timedelta(minutes=AUDIT_QUIET_MINUTES_BEFORE_CLOSE) <= now < ready_at:
@@ -383,8 +372,7 @@ def _audit_due(state: BotState, now: datetime) -> bool:
     return ready_at is not None and state.audit_ran_at < ready_at <= now
 
 def _audit(state: BotState, services: Services, now: datetime) -> bool:
-    """Settle stuck orders and catch up missed fills, then audit every day that needs it; either failing skips it,
-    and a batch Alpaca or the database stopped is tried again after AUDIT_RETRY_MINUTES"""
+    """Settle stuck orders, catch up fills, then audit each day that needs it; a failure skips it, retried later"""
     if not _audit_due(state, now):
         return False
     state.audit_retry_at = now
@@ -405,9 +393,7 @@ def _audit(state: BotState, services: Services, now: datetime) -> bool:
     return True
 
 def _labels_due(state: BotState, now: datetime) -> bool:
-    """Return True on the first tick since startup, once after today's audit time, and at the retry time after a
-    run that failed; never while the market is open (a long run would delay the cycle and its end-of-day close) or
-    before the strategies load (every buy's asset class would be unknown)"""
+    """Return True when the labeler is due, a failed run included; never while open or before the strategies load"""
     if state.runnable is None or is_market_open(state.calendar, now):
         return False
     if state.labels_retry_at is not None:
@@ -418,8 +404,7 @@ def _labels_due(state: BotState, now: datetime) -> bool:
     return ready_at is not None and state.labels_ran_at < ready_at <= now
 
 def _labels(state: BotState, services: Services, now: datetime) -> bool:
-    """Label the shadow buys that have none yet (labels.label_shadow_buys); a run that fails is tried again after
-    AUDIT_RETRY_MINUTES, not on every tick"""
+    """Label the shadow buys that have none yet; a run that fails is tried again after AUDIT_RETRY_MINUTES"""
     if not _labels_due(state, now):
         return False
     state.labels_retry_at = now + timedelta(minutes=AUDIT_RETRY_MINUTES)
@@ -437,8 +422,7 @@ def _asset_classes(state: BotState) -> dict:
     return {name: strategy.ASSET_CLASS for name, strategy in state.runnable.items()}
 
 def _digests(state: BotState, services: Services, now: datetime) -> bool:
-    """Send the trades and shadowing digests of each window that's due, never a saved one twice; a failed run is
-    raised and forgets what it remembered, so the next one reads bot_events again"""
+    """Send each due window's digests, never a saved one twice; a failed run is raised and forgets its memory"""
     if state.runnable is None:
         return False
     before, minutes = state.digests_sent, state.settings.digest_minutes
@@ -464,8 +448,7 @@ def _finished_today(ran_at: datetime | None, state: BotState, now: datetime) -> 
     return ran_at is not None and ready_at is not None and ran_at >= ready_at
 
 def _summaries(state: BotState, services: Services, now: datetime) -> bool:
-    """Send the daily trades and shadow summaries after the close, never a saved one twice; a failed run is raised
-    and forgets what it remembered, so the next one reads bot_events again"""
+    """Send the daily summaries after the close, never one twice; a failed run is raised and forgets its memory"""
     _, close_at = session_times(state.calendar, now)
     if state.runnable is None or close_at is None or now < close_at:
         return False
@@ -493,8 +476,7 @@ def _summaries(state: BotState, services: Services, now: datetime) -> bool:
     return state.summaries_sent != before
 
 def _modes(state: BotState, services: Services, now: datetime) -> bool:
-    """Save and announce each strategy's mode change since the last saved one; a failed run is raised and forgets
-    what it remembered, so the next one reads bot_events again"""
+    """Save and announce each strategy's mode change; a failed run is raised and forgets what it remembered"""
     before = state.modes
 
     def record(conn):
@@ -523,8 +505,7 @@ def _resend(state: BotState, services: Services, now: datetime) -> bool:
     return True
 
 def _alert_database_full(state: BotState, services: Services, reading):
-    """Alert health once when the database reaches DB_FULL_ALERT_PCT of its limit and once when it's under
-    DB_FULL_CLEAR_PCT again"""
+    """Alert health once at DB_FULL_ALERT_PCT of the database's limit, and once under DB_FULL_CLEAR_PCT again"""
     used_mb, max_mb = reading.db_used_mb, reading.db_max_mb
     if used_mb is None or not max_mb:
         return
@@ -640,11 +621,10 @@ def run_job(state: BotState, services: Services, job: Job, now: datetime) -> boo
     return ran
 
 def tick(state: BotState, services: Services, now: datetime):
-    """Run one tick: strategies, the data API budget, calendar and tradable sync first; with a calendar, the cycle
-    (before the watchlist, so a slow screener never delays exits), watchlist, open status, close status, the
-    end-of-day audit, the shadow labeler, the audit reminders, the hourly digests and the daily summaries; then the strategy mode changes, the
-    failed-message report, a resend of failed messages when the cycle didn't run (it resends its own), the nightly
-    heartbeat archive, and the heartbeat (every tick, after the cycle)
+    """Run one tick: every job in order, each behind run_job
+
+    The cycle runs before the watchlist, so a slow screener never delays exits; the heartbeat runs every tick, after
+    the cycle.
 
     Parameters:
         state (BotState): What the bot remembers; updated in place

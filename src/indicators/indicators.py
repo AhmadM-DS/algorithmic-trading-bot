@@ -3,7 +3,7 @@ indicators.py
 Technical indicators calculated from a ticker's candles
 """
 
-#Third Party Imports
+#Third Party Libraries
 import pandas as pd
 import numpy as np
 import math
@@ -15,7 +15,7 @@ WINDOW_COUNTS = {"sma": 1, "ema": 1, "rsi": 1, "average_volume": 1, "volatility"
 
 def _check_window(window, name: str) -> None:
     """Raise ValueError unless window is a whole number of 1 or more"""
-    if (not isinstance(window, int) 
+    if (not isinstance(window, int)
         or isinstance(window, bool)
         or window < 1):
         raise ValueError(f"Invalid {name} {window!r}. Expected a whole number of 1 or more")
@@ -42,8 +42,8 @@ def _ema_candles(alpha: float, window: int, tolerance: float) -> int:
 def candles_needed(indicator: tuple, tolerance: float) -> int:
     """Return how many candles an indicator needs before its values can be trusted
 
-    SMA-style indicators need their window. EMA-style ones (EMA, RSI, MACD) also wait
-    until their starting guess (seed) has a weight of tolerance or less.
+    SMA-style indicators need their window; EMA-style ones (EMA, RSI, MACD) also wait until their starting guess
+    (seed) has a weight of tolerance or less.
 
     Parameters:
         indicator (tuple): An INDICATORS entry, e.g. ("rsi", 14) or ("macd", 12, 26, 9)
@@ -85,11 +85,11 @@ def candles_needed(indicator: tuple, tolerance: float) -> int:
 
 def calculate_sma(candles: pd.DataFrame, window: int) -> pd.Series:
     """Return the simple moving average of each candle's close
-    
-    Parameters: 
+
+    Parameters:
         candles (pd.DataFrame): Closed candles, oldest first, with a close column
         window (int): Number of candles in each average
-    
+
     Returns:
         A Series on the candles' index; the first window - 1 values are NaN
 
@@ -103,11 +103,11 @@ def calculate_sma(candles: pd.DataFrame, window: int) -> pd.Series:
 
 def calculate_ema(candles: pd.DataFrame, window: int) -> pd.Series:
     """Return the exponential moving average of each candle's close
-    
-    Parameters: 
+
+    Parameters:
         candles (pd.DataFrame): Closed candles, oldest first, with a close column
         window (int): Smoothing span; the newest close is weighted 2 / (window + 1)
-    
+
     Returns:
         A Series on the candles' index; the first window - 1 values are NaN
 

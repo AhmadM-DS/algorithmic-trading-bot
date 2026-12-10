@@ -1,7 +1,6 @@
 """
 watch.py
-Remember between cycles: share mismatches (first seen, last alert, failed checks) and the end-of-day audit
-(last reminder, outages)
+Remember between cycles: share mismatches and the end-of-day audit's reminders and outages
 """
 
 #Standard Library
@@ -12,7 +11,7 @@ from zoneinfo import ZoneInfo
 from data import NEW_YORK
 
 class ReconciliationWatch:
-    """What reconciliation remembers between cycles; the engine keeps one for as long as it runs
+    """What reconciliation remembers between cycles
 
     Lost on a restart, which only restarts the clocks: a mismatch not recorded yet waits the full time again, and
     recorded mismatches are read back from bot_events, so none is saved twice.
@@ -98,7 +97,7 @@ class ReconciliationWatch:
         return was_alerted
 
 class AuditWatch:
-    """What the end-of-day audit remembers between runs; the engine keeps one for as long as it runs
+    """What the end-of-day audit remembers between runs
 
     Lost on a restart, which only means one reminder goes out at once and an outage alert can repeat; open failures
     are read back from audit_log. Outages are kept per cause ("alpaca", "database", "unexpected"), so a new cause

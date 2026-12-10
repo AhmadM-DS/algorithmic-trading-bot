@@ -20,9 +20,8 @@ STOP_SIGNALS = ("SIGINT", "SIGTERM", "SIGBREAK")
 class StopFlag:
     """Set by Ctrl+C or a stop signal, so the current step finishes instead of being cut off mid-way
 
-    Python's default Ctrl+C raises wherever the code is, e.g. between sending an order and saving its row. A second
-    request quits at once, for when a step hangs, but only force_after_seconds after the first: a quick double press
-    could cut a close between cancelling its stop and target and sending the sell.
+    A second request quits at once, but only force_after_seconds after the first, so a double press can't cut a close
+    between its cancels and its sell.
     """
 
     def __init__(self, exit=sys.exit, clock=time.monotonic, force_after_seconds: float = FORCE_STOP_AFTER_SECONDS):
@@ -32,8 +31,10 @@ class StopFlag:
         self._first_at = None
 
     def request(self, reason: str):
-        """Ask the loop to stop after the current step; a later request quits at once once force_after_seconds
-        have passed since the first (an earlier one is ignored and logged)
+        """Ask the loop to stop after the current step
+
+        A later request quits at once once force_after_seconds have passed since the first; an earlier one is ignored
+        and logged.
 
         Parameters:
             reason (str): What asked, e.g. "SIGINT"
@@ -56,7 +57,7 @@ def install_stop_handlers(stop: StopFlag, signal_module=signal):
 
     Parameters:
         stop (StopFlag): The flag the loop checks
-        signal_module: The signal module or a fake
+        signal_module (module): The signal module
     """
     for name in STOP_SIGNALS:
         number = getattr(signal_module, name, None)

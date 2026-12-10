@@ -30,14 +30,18 @@ CLIENT_ORDER_ID_LENGTH = 128
 LEG_EXIT_REASONS = {"stop": "stop_loss", "limit": "take_profit"}
 
 class AnswerNotSaved(pyodbc.Error):
-    """What Alpaca answered couldn't be saved after something was done there (an order sent: its answer, legs,
-    rejection or "unknown"; legs cancelled by a close): the database may not match Alpaca. Carries the original
-    error's arguments"""
+    """What Alpaca answered couldn't be saved after something was done there: the database may not match Alpaca
+
+    Raised after an order was sent (its answer, legs, rejection or "unknown") or legs were cancelled by a close.
+    Carries the original error's arguments.
+    """
 
 @contextmanager
 def saving_the_answer():
-    """Raise a data error from a save after something was done at Alpaca (an order sent, legs cancelled) as
-    AnswerNotSaved; a lost connection is raised as it is"""
+    """Raise a data error from a save after something was done at Alpaca as AnswerNotSaved
+
+    A lost connection is raised as it is.
+    """
     try:
         yield
     except pyodbc.Error as error:
@@ -120,8 +124,6 @@ def exit_prices_valid(price: Decimal, stop_price: Decimal, target_price: Decimal
 def bracket_prices_valid(price, stop_price, target_price) -> bool:
     """Check a buy's bracket the way it will be sent: stop and target rounded to the tick, against the price
 
-    The one rule for the pre-order review and for place_order, so the two can't disagree.
-
     Parameters:
         price (float | Decimal): The price the buy is sent at
         stop_price (float | Decimal | None): The strategy's stop-loss price
@@ -171,16 +173,7 @@ def _lookup(broker, client_order_id: str):
         return None
 
 def _submit_with_retries(submit, broker, client_order_id: str, waits: list, sleep):
-    """Send the order, retrying with the same client_order_id until Alpaca answers
-
-    Before each retry, asks Alpaca whether an earlier send got through, so an order is never placed twice.
-
-    Returns:
-        Alpaca's version of the order (a BrokerOrder), or None if every try failed
-
-    Raises:
-        OrderRejected if Alpaca refused the order
-    """
+    """Send until Alpaca answers, never placing it twice; None if every try failed, OrderRejected if Alpaca refuses"""
     for attempt, wait in enumerate([None, *waits], start=1):
         if wait is not None:
             sleep(wait)
@@ -236,7 +229,7 @@ def place_order(request: OrderRequest, conn, broker, now: datetime | None = None
         broker (AlpacaBroker): The broker to send through
         now (datetime | None): The UTC time to save the order with; the clock if None
         waits (list): Seconds to wait before each retry
-        sleep (callable): How to wait; tests pass one that doesn't
+        sleep (callable): How to wait
 
     Returns:
         An OrderResult whose status is Alpaca's status (e.g. "accepted"), "rejected", "unknown" (no answer
@@ -302,7 +295,7 @@ def place_order(request: OrderRequest, conn, broker, now: datetime | None = None
                        alpaca_order_id=answer.alpaca_order_id)
 
 def unsettled_orders(conn, now: datetime, stuck_seconds: int = STUCK_ORDER_SECONDS) -> list:
-    """Return the orders still stuck at "submitting" or "unknown", e.g. ones a settle left because Alpaca didn't answer
+    """Return the orders still stuck at "submitting" or "unknown"
 
     Parameters:
         conn (Connection): An open database connection
@@ -318,9 +311,9 @@ def settle_stuck_orders(conn, broker, now: datetime | None = None,
                         stuck_seconds: int = STUCK_ORDER_SECONDS) -> list:
     """Look up orders left at "submitting" or "unknown" and copy Alpaca's version onto them
 
-    Called once per cycle. An order Alpaca has gets its ID, status and legs saved; one Alpaca never got
-    becomes "not_sent". If Alpaca can't be asked, the order stays as it is for the next cycle.
-    Settling an "unknown" order sends one alert, closing the alert place_order sent.
+    An order Alpaca has gets its ID, status and legs saved; one Alpaca never got becomes "not_sent". If Alpaca can't
+    be asked, the order stays as it is for the next cycle. Settling an "unknown" order sends one alert, closing the
+    alert place_order sent.
 
     Parameters:
         conn (Connection): An open database connection; this function commits after each order

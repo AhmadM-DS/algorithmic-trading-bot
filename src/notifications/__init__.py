@@ -21,22 +21,21 @@ _notifier = Notifier()
 
 def configure(environment: str, token: str | None, routes: dict, *, process: str, save_failed: bool = True,
               log_dir: Path = LOG_DIR, http_post=requests.post, sleep=time.sleep) -> list:
-    """Set up routing for this process; called once at startup, never on import
+    """Set up routing for this process
 
-    Bad entries are left out and the rest still work. Each problem is logged and returned; the caller alerts them
-    (with its other startup problems) and records them in bot_events. Parts that can't be posted are saved to
-    <log_dir>/notifications_failed_<process>.log for retry_failed.
+    Bad entries are left out and the rest still work; each problem is logged and returned for the caller to
+    alert and record. Parts that can't be posted
+    are saved to <log_dir>/notifications_failed_<process>.log for retry_failed.
 
     Parameters:
         environment (str): "live", "paper" or "dev"
         token (str | None): The Discord bot token; None or empty logs every message and saves critical ones
         routes (dict): DISCORD_ROUTES
         process (str): One of PROCESSES ("bot", "fill_stream"); an unknown one saves no failed messages
-        save_failed (bool): False for a process that saves no failed messages by design (the watchdog alerts again
-            at its next check); process isn't checked then
+        save_failed (bool): False for a process that saves no failed messages; process isn't checked then
         log_dir (Path): Folder for the failed-message file
-        http_post: requests.post or a fake
-        sleep: time.sleep or a fake
+        http_post (callable): How to post, like requests.post
+        sleep (callable): How to wait
 
     Returns:
         A list of problem strings, empty when the whole table is good

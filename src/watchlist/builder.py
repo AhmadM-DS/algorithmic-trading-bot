@@ -16,18 +16,29 @@ from watchlist.tradable import TICKER_NOT_TRADABLE
 
 @dataclass(frozen=True)
 class Watchlist:
-    """One day's watchlist: its tickers, screener hits first, and which of them the screener found (the rest are the
-    popular fill)"""
+    """One day's watchlist: its tickers, screener hits first, and which of them the screener found"""
     tickers: tuple = ()
     screened: frozenset = frozenset()
 
     @classmethod
     def of(cls, tickers: list, hits: list) -> "Watchlist":
-        """Return the watchlist of these tickers, screened where they're among the hits"""
+        """Return the watchlist of these tickers, screened where they're among the hits
+
+        Parameters:
+            tickers (list): The list's tickers, in order
+            hits (list): The screener hits
+
+        Returns:
+            The Watchlist
+        """
         return cls(tuple(tickers), frozenset(hits) & frozenset(tickers))
 
     def hits(self) -> list:
-        """Return the screener hits on the list, in their order on it"""
+        """Return the screener hits on the list
+
+        Returns:
+            The hits, in their order on the list
+        """
         return [ticker for ticker in self.tickers if ticker in self.screened]
 
 @dataclass(frozen=True)
@@ -40,7 +51,7 @@ class Restored:
 def combine(screened: list, popular: list, inactive: set, max_tickers: int) -> list:
     """Return the final watchlist from screener hits and popular tickers
 
-    Screener hits come first so they always get a slot. No repeats, nothing inactive.
+    Screener hits come first. No repeats, nothing inactive.
 
     Parameters:
         screened (list): Today's screener hits
@@ -58,11 +69,7 @@ def combine(screened: list, popular: list, inactive: set, max_tickers: int) -> l
     return final[:max_tickers]
 
 def _switch_off_untradable(conn, tickers: list):
-    """Set is_active = 0 at once for screener hits Alpaca can't trade that are still marked tradable
-
-    A hit seen for the first time is saved with the default is_active = 1, so without this its flag would be
-    wrong until the next day's sync.
-    """
+    """Set is_active = 0 at once for screener hits Alpaca can't trade that are still marked tradable"""
     states = get_ticker_states(conn)
     for ticker in tickers:
         if states.get(ticker):
@@ -76,7 +83,7 @@ def build_watchlist(conn, screened: list, today, source: str, min_trades: int, m
 
     The earlier runs' hits keep their places; this run's new hits come next, then popular tickers up to the cap.
     Only screener hits are saved to watchlist_history, never popular fills. A hit Alpaca can't trade is left out and
-    set inactive. Run tradable.sync_tradable first. Doesn't commit; the caller commits and sends the Discord message.
+    set inactive. Run sync_tradable first. Doesn't commit.
 
     Parameters:
         conn (Connection): An open database connection
@@ -114,8 +121,8 @@ def restore_watchlist(conn, today, min_trades: int, max_tickers: int) -> Restore
     """Rebuild today's watchlist from what today's runs saved, and say which runs are done
 
     Today's selected hits, each once in the order first saved, then the popular fill from days before today, so the
-    list matches the one the last run left (screening again later in the day would find other gainers). With
-    nothing saved today it's the popular fill alone, and no runs are done.
+    list matches the one the last run left. With nothing saved today it's the popular fill alone, and no runs are
+    done.
 
     Parameters:
         conn (Connection): An open database connection

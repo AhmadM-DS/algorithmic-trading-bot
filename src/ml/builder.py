@@ -33,24 +33,35 @@ BAD_NAMES = f"{STRATEGY_PREFIX}(names)"
 
 @dataclass(frozen=True)
 class FeatureSet:
-    """The features of one signal: what each name tried came out as (a float, None when it's missing, or the error
-    that stopped it), and the FEATURE_VERSION that calculated them (None when they weren't built)"""
+    """The features of one signal: each name's float, None or error, and the FEATURE_VERSION (None if not built)"""
     outcomes: dict = field(default_factory=dict)
     version: str | None = None
 
     @property
     def values(self) -> dict:
-        """Return {name: float}, what gets saved"""
+        """Return what gets saved
+
+        Returns:
+            {name: float}
+        """
         return {name: value for name, value in self.outcomes.items() if isinstance(value, float)}
 
     @property
     def problems(self) -> dict:
-        """Return {name: error} of what couldn't be calculated"""
+        """Return what couldn't be calculated
+
+        Returns:
+            {name: error}
+        """
         return {name: error for name, error in self.outcomes.items() if isinstance(error, Exception)}
 
     @property
     def complete(self) -> bool:
-        """Return whether every feature there is was tried, so one that isn't here no longer exists"""
+        """Check whether every feature there is was tried, so one that isn't here no longer exists
+
+        Returns:
+            True when every feature was tried
+        """
         return self.version is not None and not {NO_FEATURE_LIST, NOT_A_DICT} & set(self.problems)
 
 def build_features(signal: Signal, inputs: MarketInputs) -> FeatureSet:

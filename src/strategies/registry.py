@@ -43,18 +43,18 @@ def _skip(conn, name: str, reason: str, row: dict | None, open_positions: int | 
 def load_strategies(conn, strategies: list, profile: dict) -> tuple:
     """Return the strategies that can run and every one that has to sit out
 
+    A strategy whose check_settings raises anything is skipped with the error as its reason. A row no class has is
+    skipped when it's shadow or live, or off while it holds positions or has a buy working (its sells can't run); the
+    seeded manual and unknown rows never are.
+
     Parameters:
         conn (Connection): An open database connection
         strategies (list): One instance of every strategy class
         profile (dict): The market data profile from get_market_data_profile
 
     Returns:
-        (runnable, skipped). A strategy whose check_settings raises anything (strategies are plug-in code) is
-        skipped with the error as its reason. runnable = {name: strategy} for every strategy that passed,
-        in any mode: an off strategy still runs its sells, and changing a mode needs no
-        restart. skipped = a list of {"name", "reason", "open_positions", "working_buys"}. A row no class has is
-        skipped when it's shadow or live, or off while it holds positions or has a buy working (its sells can't
-        run); the seeded manual and unknown rows never are.
+        (runnable, skipped): runnable = {name: strategy} for every strategy that passed, in any mode (an off
+        strategy still runs its sells); skipped = a list of {"name", "reason", "open_positions", "working_buys"}
     """
     rows = get_strategy_rows(conn)
     names = [strategy.NAME for strategy in strategies]

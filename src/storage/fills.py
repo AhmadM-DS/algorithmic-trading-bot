@@ -21,8 +21,14 @@ FINAL_STATUSES = ("filled", "canceled", "expired", "rejected", "replaced")
 BOT_STATUSES = ("submitting", "unknown", "not_sent")
 
 def fits_ticker(symbol) -> bool:
-    """Return True if a symbol fits the ticker columns; an option's longer symbol (OCC format) or an empty one
-    doesn't"""
+    """Check whether a symbol fits the ticker columns
+
+    Parameters:
+        symbol (str | None): The symbol Alpaca sent
+
+    Returns:
+        False for an empty symbol or an option's longer one (OCC format)
+    """
     return bool(symbol) and len(symbol) <= TICKER_LENGTH
 
 def save_broker_event(conn, *, event_type: str, alpaca_order_id: str | None, client_order_id: str | None,
@@ -121,9 +127,8 @@ def update_order_from_broker(conn, order_id: int, alpaca_order_id: str, status: 
                              filled_price: Decimal | None):
     """Copy Alpaca's latest version onto an order, never moving it backwards
 
-    The stream and the catch-up can deliver events out of order, so a final status (filled, canceled,
-    expired, rejected, replaced) is never overwritten, filled_quantity never goes down, and a missing
-    price keeps the saved one. Doesn't commit.
+    A final status (filled, canceled, expired, rejected, replaced) is never overwritten, filled_quantity never
+    goes down, and a missing price keeps the saved one. Doesn't commit.
 
     Parameters:
         conn (Connection): An open database connection
@@ -264,8 +269,7 @@ def insert_position(conn, *, strategy_id: int, ticker_id: int, signal_id: int | 
 def add_to_position(conn, position_id: int, quantity: int, price: Decimal):
     """Add a later partial fill to a position's entry quantity and average entry price
 
-    The average is weighted by shares: (old shares x old average + new shares x new price) / all shares.
-    Both SET lines read the row as it was before the update. Doesn't commit.
+    The average is weighted by shares. Doesn't commit.
 
     Parameters:
         conn (Connection): An open database connection

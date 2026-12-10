@@ -53,14 +53,15 @@ def close_time(buy: ShadowBuy, calendar: dict, close_minutes: dict) -> datetime 
     return session["close"].to_pydatetime() - timedelta(minutes=close_minutes[buy.holding_type])
 
 def skip_reason(buy: ShadowBuy, *, calendar: dict, asset_classes: dict, close_minutes: dict) -> str | None:
-    """Return why a buy can never be labeled, or None when it may be (a strategy not loaded or a day not in the
-    calendar may change, so they're never a reason)
+    """Return why a buy can never be labeled, or None when it may be
+
+    A strategy not loaded or a day not in the calendar is never a reason: either may change.
 
     Parameters:
         buy (ShadowBuy): The shadow buy
         calendar (dict): Trading days from market_calendar.get_calendar
         asset_classes (dict): {strategy name: its ASSET_CLASS} for the strategies the bot loaded
-        close_minutes (dict): END_OF_DAY_CLOSE_MINUTES (the exit rule is chosen by holding type)
+        close_minutes (dict): END_OF_DAY_CLOSE_MINUTES
 
     Returns:
         The reason, or None
@@ -78,8 +79,9 @@ def skip_reason(buy: ShadowBuy, *, calendar: dict, asset_classes: dict, close_mi
 
 def simulate(buy: ShadowBuy, candles: pd.DataFrame, *, calendar: dict, as_of: datetime, asset_classes: dict,
              close_minutes: dict, time_frame: str, cost_per_share: float) -> SimulatedLabel | None:
-    """Return the buy's label: the P/L of its simulated trade after costs, at its shadow size (0 counts as 1 share),
-    with how that trade ended
+    """Return the buy's label: its simulated trade's P/L after costs, with how that trade ended
+
+    The trade is sized at the buy's shadow size; 0 counts as 1 share.
 
     Parameters:
         buy (ShadowBuy): The shadow buy

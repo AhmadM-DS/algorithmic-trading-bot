@@ -1,7 +1,6 @@
 """
 seam.py
-The one place that reads secrets: from the store SECRETS_SOURCE names, kept once found, masked in every log line and
-alert
+The one place that reads secrets: kept once found, masked in every log line and alert
 """
 
 #Local Imports
@@ -34,7 +33,11 @@ class NoStore:
     where = NOT_CONFIGURED
 
     def read(self, name: str) -> None:
-        """Return None: nothing is stored here"""
+        """Return None: nothing is stored here
+
+        Parameters:
+            name (str): The secret's name
+        """
         return None
 
 NO_STORE = NoStore()
@@ -42,10 +45,8 @@ NO_STORE = NoStore()
 class Credentials:
     """Reads secrets from one store; a found value is kept and masked, a missing one is asked for again next time
 
-    A missing or blank secret and any error from the store (unreachable, locked, a Windows credential error the
-    keyring library doesn't wrap, a bug) all read as None, logged once until the secret is found; a store error also
-    logs its traceback. A store is swappable code, so nothing it raises may crash startup or drop an alert, and the
-    seam never needs to know which library a store uses.
+    A missing or blank secret and any error from the store read as None, logged once until the secret is found; a
+    store error also logs its traceback. Never raises for the store.
     """
 
     def __init__(self, store=NO_STORE):
@@ -59,7 +60,17 @@ class Credentials:
         return self.store.where
 
     def get(self, name: str) -> str | None:
-        """Return the secret, or None when it's missing, blank or the store can't be read"""
+        """Return the secret, or None when it's missing, blank or the store can't be read
+
+        Parameters:
+            name (str): One of SECRET_NAMES
+
+        Returns:
+            The value (masked from now on), or None
+
+        Raises:
+            ValueError if name isn't one of SECRET_NAMES
+        """
         if name not in SECRET_NAMES:
             raise ValueError(f"Unknown secret {name!r}. Expected one of {list(SECRET_NAMES)}")
         if name in self.found:
@@ -81,7 +92,17 @@ class Credentials:
         return value
 
     def require(self, name: str) -> str:
-        """Return the secret, or raise MissingSecret when get() can't find it"""
+        """Return the secret for a caller that can't go on without it
+
+        Parameters:
+            name (str): One of SECRET_NAMES
+
+        Returns:
+            The value (masked from now on)
+
+        Raises:
+            MissingSecret if get() can't find it
+        """
         value = self.get(name)
         if value is None:
             raise MissingSecret(f"{name} isn't in {self.where} (no entry, or the store can't be reached). Set it "
@@ -97,9 +118,7 @@ class Credentials:
 _current = Credentials()
 
 def configure(environment: str, source: str):
-    """Point the seam at one environment's secrets; called first in each process, never on import
-
-    Forgets every value kept from an earlier configure.
+    """Point the seam at one environment's secrets, forgetting every value kept from an earlier configure
 
     Parameters:
         environment (str): "dev", "test" or "prod"; picks the service noctis-<environment>
@@ -142,9 +161,17 @@ def require(name: str) -> str:
     return _current.require(name)
 
 def is_configured() -> bool:
-    """Return True once configure has pointed the seam at a store"""
+    """Check whether configure has pointed the seam at a store
+
+    Returns:
+        True once it has
+    """
     return _current.store is not NO_STORE
 
 def where() -> str:
-    """Return where secrets are read from, e.g. "the keyring (service 'noctis-dev')", for messages"""
+    """Return where secrets are read from, for messages (never a value)
+
+    Returns:
+        e.g. "the keyring (service 'noctis-dev')"
+    """
     return _current.where

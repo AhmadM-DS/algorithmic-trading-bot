@@ -1,6 +1,6 @@
 """
 constants.py
-Global constants for the trading bot.
+Global constants for the trading bot
 """
 
 #Standard Library
@@ -22,7 +22,6 @@ YFINANCE_INFO_SECONDS = 120
 MAX_RETRIES = 3
 RETRY_BACKOFF_SECONDS = 2
 MAX_TICKERS = 20
-#Temporarily in constants.py until system logging is finished
 UNATTENDED_UPGRADES_LOG_PATH = "/var/log/unattended-upgrades/unattended-upgrades.log"
 
 DISCORD_MENTION = "<@375084779256676353>"

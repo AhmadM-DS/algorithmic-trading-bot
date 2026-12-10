@@ -1,3 +1,9 @@
+"""
+risk
+Size every buy and check it against the hard limits; sells are never blocked
+"""
+
+#Local Imports
 from audit.shares import ShareCounts
 from risk.context import BrokerPosition, OpenPosition, PendingBuy, RecentExit, RiskContext, RiskEvent, StrategyState
 from risk.decisions import Decision, RiskRequest

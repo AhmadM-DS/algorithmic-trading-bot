@@ -30,8 +30,8 @@ class LatestTrade:
 def get_latest_trades(data_client, tickers: list, feed: str) -> dict:
     """Return the most recent trade of each ticker from one feed, in one request
 
-    On the delayed plan the feed is "iex": real time, but only IEX's trades, so a thin ticker may have none
-    for minutes. A ticker with no trade at all isn't in the result.
+    On the delayed plan the feed is "iex": real time, but only IEX's trades, so a thin ticker may have none for
+    minutes. A ticker with no trade at all, or whose trade can't be read (logged), isn't in the result.
 
     Parameters:
         data_client (StockHistoricalDataClient): Alpaca data client from alpaca_client.py
@@ -40,8 +40,6 @@ def get_latest_trades(data_client, tickers: list, feed: str) -> dict:
 
     Returns:
         {ticker: LatestTrade}; empty if tickers is empty
-
-    A ticker whose trade can't be read is left out (logged), so only its buy is stale.
 
     Raises:
         PriceUnavailable if Alpaca can't be asked, or its answer can't be read at all

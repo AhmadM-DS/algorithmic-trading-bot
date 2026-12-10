@@ -18,9 +18,8 @@ class FeatureWatch(StrategyFailures):
     def update(self, candidates: list, tickers: dict) -> list:
         """Record the features of one cycle's signals and return the messages to alert
 
-        Called after the signals were handled, so an alert never delays a sell, and a cycle that loses its connection
-        first records nothing and alerts next time. A feature closes when the same strategy and ticker tries it again
-        without an error, or silently when a complete build no longer has it or the ticker leaves the strategy's list.
+        A feature closes when the same strategy and ticker tries it again without an error, or silently when a
+        complete build no longer has it or the ticker leaves the strategy's list.
 
         Parameters:
             candidates (list): The cycle's Candidates

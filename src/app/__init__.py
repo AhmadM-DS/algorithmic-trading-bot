@@ -1,7 +1,6 @@
 """
 app
-Run a Noctis process: boot it (its environment, secrets and startup record), check the settings, then tick on the
-schedule until asked to stop
+Run a Noctis process: boot it, check its settings, then tick on the schedule until asked to stop
 """
 
 #Local Imports

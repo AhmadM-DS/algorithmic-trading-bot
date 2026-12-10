@@ -1,7 +1,6 @@
 """
 boot.py
-Start a Noctis process the same way for the bot and the fill stream: its environment, the secrets it needs, the
-startup record, then the wait for its Alpaca keys
+Start a Noctis process the same way for the bot and the fill stream, up to having its Alpaca keys
 """
 
 #Standard Library
@@ -43,7 +42,7 @@ def process_secrets(process: str, trading_mode: str) -> tuple:
     return credentials.alpaca_key_names(trading_mode) + PROCESS_SECRETS[process]
 
 def secrets_for(trading_mode: str) -> tuple:
-    """Return every secret any process needs in one trading mode, once each (what scripts/set_secrets.py asks for)
+    """Return every secret any process needs in one trading mode, once each
 
     Parameters:
         trading_mode (str): "paper" or "live"
@@ -103,7 +102,7 @@ def wait_for_secrets(names: tuple, *, process: str, stopped, notify=send, sleep=
         process (str): One of PROCESSES, for the messages
         stopped (callable): Returns True once a stop was asked for
         notify (callable): Sends (kind, message) like notifications.send
-        sleep (callable): time.sleep or a fake
+        sleep (callable): How to wait
         retry_seconds (float): Seconds between checks
         poll_seconds (float): How often a stop request is looked at while waiting
 
@@ -143,8 +142,9 @@ class Booted:
 
 def boot(process: str, argv: list, *, stop=None, extra_problems=(), enter=enter_environment, start=start_process,
          commit=read_git_commit, record_stop=stop_process) -> Booted | None:
-    """Start a process: enter its environment (refusing on an identity problem), record the start with every problem
-    found, then wait for its Alpaca keys
+    """Start a process: enter its environment, record the start with every problem found, then wait for its Alpaca keys
+
+    An identity problem refuses to start.
 
     The problems handed to start_process are the caller's (e.g. a strategy class that couldn't be built), then the
     settings file's, then one per missing secret.
@@ -154,10 +154,10 @@ def boot(process: str, argv: list, *, stop=None, extra_problems=(), enter=enter_
         argv (list): The command-line arguments after the program name
         stop (StopFlag | None): The bot's stop flag, checked while waiting; None (the fill stream) waits until found
         extra_problems (iterable): The caller's problems found before this
-        enter (callable): enter_environment or a fake
-        start (callable): start_process or a fake
-        commit (callable): read_git_commit or a fake
-        record_stop (callable): stop_process or a fake
+        enter (callable): Enters the environment, like enter_environment
+        start (callable): Records the start, like start_process
+        commit (callable): Reads the git commit, like read_git_commit
+        record_stop (callable): Records a stop, like stop_process
 
     Returns:
         The Booted process, or None only when stop was given and asked for during the wait (bot_stopped recorded)

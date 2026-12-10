@@ -16,8 +16,7 @@ MODEL_VERSION_LENGTH = 20
 
 @dataclass(frozen=True)
 class Verdict:
-    """The entry slot's answer for one buy: whether it passes, the model's probability of a win, and which model
-    answered (None when the slot failed, with the error)"""
+    """The entry slot's answer for one buy: passed, the probability of a win, which model answered, and any error"""
     passed: bool
     probability: float | None
     model_version: str | None
@@ -29,7 +28,15 @@ class PassAll:
     VERSION = "1.0.0"
 
     def predict(self, signal: Signal, features: dict) -> tuple:
-        """Return (True, None) for every signal"""
+        """Pass every signal with no probability
+
+        Parameters:
+            signal (Signal): The buy
+            features (dict): Its features
+
+        Returns:
+            (True, None)
+        """
         return True, None
 
 ENTRY_MODELS = {PassAll.NAME: PassAll}
@@ -38,9 +45,8 @@ ENTRY_MODELS = {PassAll.NAME: PassAll}
 def screen_entry(signal: Signal, features: FeatureSet, entry_model) -> Verdict:
     """Ask the entry model about one buy
 
-    Only buys are ever asked (the engine scores each one just before its review). Never raises: a model that raises,
-    or answers what can't be saved, passes the buy with no probability or model_version, and the error is on the
-    Verdict for the engine to alert.
+    Only buys are ever asked. Never raises: a model that raises, or answers what can't be saved, passes the buy with
+    no probability or model_version, and the error is on the Verdict.
 
     Parameters:
         signal (Signal): The strategy's buy

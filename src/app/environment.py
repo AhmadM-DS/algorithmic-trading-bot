@@ -1,7 +1,6 @@
 """
 environment.py
-Pick the environment (dev / test / prod), load its settings file, point credentials at its secrets, and refuse to
-start on an identity problem: the only deliberate stops at startup
+Pick and load the environment (dev / test / prod), and refuse to start on an identity problem
 """
 
 #Standard Library
@@ -30,9 +29,10 @@ FILE_ONLY_SETTINGS = ("TRADING_MODE", "SECRETS_SOURCE") + DATABASE_SETTINGS
 ENV_FLAG = "--env"
 
 class IdentityError(Exception):
-    """Raised when it isn't clear (or isn't safe) which environment, account or database the process would run
-    against; the process refuses to start. trading_mode is the mode the settings file named, when it was read before
-    the problem (None otherwise), so the refusal alert finds its Discord channel"""
+    """Raised when it isn't clear (or safe) which environment, account or database the process would run against
+
+    trading_mode is the mode the settings file named, when it was read before the problem (None otherwise).
+    """
 
     def __init__(self, message: str, trading_mode: str | None = None):
         super().__init__(message)
@@ -67,7 +67,7 @@ def pick_environment(argv: list, environ=os.environ) -> str:
 
     Parameters:
         argv (list): The command-line arguments after the program name
-        environ (dict): os.environ or a fake
+        environ (dict): The environment variables
 
     Returns:
         The name trimmed and lowercased; empty for a bare --env (loading refuses it)
@@ -117,7 +117,7 @@ def load_environment(name: str, *, root: Path = REPO_DIR, environ=os.environ,
 
     Identity problems raise IdentityError, before anything connects: an unknown name, its settings file missing,
     TRADING_MODE not paper / live, an unknown SECRETS_SOURCE, or dev / test not on paper against a dev database
-    server. Credentials are configured before the dev / test check, so its refusal alert can read the bot token.
+    server. Credentials are configured before the dev / test check.
     Anything else is a problem in the result and the process runs on: a secret left in the settings file (not
     loaded, masked; remove it) or a missing database setting.
 
@@ -127,8 +127,8 @@ def load_environment(name: str, *, root: Path = REPO_DIR, environ=os.environ,
     Parameters:
         name (str): From pick_environment
         root (Path): The folder holding the settings files (the repository)
-        environ (dict): os.environ or a fake; the settings file's values replace what's there
-        configure (callable): credentials.configure or a fake
+        environ (dict): The environment variables; the settings file's values replace what's there
+        configure (callable): Points credentials at a store, like credentials.configure
 
     Returns:
         The Environment
@@ -162,15 +162,16 @@ def load_environment(name: str, *, root: Path = REPO_DIR, environ=os.environ,
     return Environment(name=name, trading_mode=trading_mode, settings_file=file_name, problems=tuple(problems))
 
 def refuse(process: str, error: IdentityError, *, notify=partial(send, "critical"), exit=sys.exit):
-    """Stop a process that failed an identity check: log, one critical alert (through the bot, when its token can be
-    read), then exit with REFUSED_EXIT_CODE, which systemd doesn't restart; nothing is written to the database
+    """Stop a process that failed an identity check: log, alert once, then exit with REFUSED_EXIT_CODE
+
+    The alert goes through the bot when its token can be read. Nothing is written to the database.
 
     Parameters:
         process (str): One of PROCESSES
         error (IdentityError): What failed
         notify (callable): Sends one critical message and returns whether it was posted; when it wasn't, the log
             says it's the only record
-        exit (callable): sys.exit or a fake
+        exit (callable): How to exit, like sys.exit
     """
     message = (f"Noctis {process} refused to start: {error}. Nothing was written to the database; fix the setting and "
                "start it again.")
@@ -197,9 +198,7 @@ def refusal_channel(name: str, error: IdentityError) -> str:
     return error.trading_mode or "live"
 
 def _prepare_refusal_alert(process: str, name: str, error: IdentityError, configure, configure_notifications):
-    """Set up a known environment's refusal alert: credentials at REFUSAL_SECRETS_SOURCE when the refusal came before
-    its own store was set, then notifications at its Discord channels with the bot token from that store (saving
-    nothing). An unknown name is left alone; a failure is logged and the refusal goes on, only logged"""
+    """Set up a known environment's refusal alert from its store's bot token; a failure is only logged"""
     if name not in ENVIRONMENT_FILES:
         return
     try:
@@ -224,12 +223,12 @@ def enter_environment(process: str, argv: list, *, environ=os.environ, load=load
     Parameters:
         process (str): One of PROCESSES
         argv (list): The command-line arguments after the program name
-        environ (dict): os.environ or a fake, for NOCTIS_ENV
-        load (callable): load_environment or a fake
-        configure (callable): credentials.configure or a fake, for the refusal alert's store
-        configure_notifications (callable): notifications.configure or a fake, for the refusal alert's channel
+        environ (dict): The environment variables, for NOCTIS_ENV
+        load (callable): Loads the environment, like load_environment
+        configure (callable): Points credentials at a store, for the refusal alert
+        configure_notifications (callable): Sets up notifications, for the refusal alert's channel
         notify (callable): Sends the refusal's critical message
-        exit (callable): sys.exit or a fake
+        exit (callable): How to exit, like sys.exit
 
     Returns:
         The loaded Environment, also kept as this process's entered environment
@@ -246,5 +245,9 @@ def enter_environment(process: str, argv: list, *, environ=os.environ, load=load
     return env
 
 def entered() -> bool:
-    """Return True once this process's environment passed its identity checks (enter_environment returned it)"""
+    """Check whether this process's environment passed its identity checks
+
+    Returns:
+        True once enter_environment returned it
+    """
     return _current is not None

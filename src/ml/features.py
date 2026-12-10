@@ -33,8 +33,10 @@ MARKET = MARKET_TICKER.lower()
 
 @dataclass(frozen=True)
 class Feature:
-    """One feature: the function that calculates it, how many closed candles it reads (0 when none), and whether it
-    reads the signal (called with (signal, inputs); otherwise with (inputs) only, so the exit slot can reuse it)"""
+    """One feature: its function, the closed candles it reads (0 when none), and whether it reads the signal
+
+    A feature that reads the signal is called with (signal, inputs); the others with (inputs) only.
+    """
     function: Callable
     candles: int
     reads_signal: bool = False
@@ -221,7 +223,7 @@ def missing_candles(inputs: MarketInputs, window: int) -> int | None:
         window (int): The candle-count window it describes, e.g. return_20's
 
     Returns:
-        The count; None with fewer than window + 1 candles, so the span it covers is always the same
+        The count; None with fewer than window + 1 candles
     """
     if len(inputs.candles) < window + 1:
         return None

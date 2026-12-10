@@ -34,11 +34,13 @@ FETCH_ERRORS = (APIError, requests.exceptions.RequestException, *UNREADABLE_ERRO
 
 @dataclass
 class StrategyRun:
-    """What one cycle's strategy run produced, for the rest of the cycle and its report; alerts holds every alert
-    it sent (each is sent through send as it's raised, so a step that ends early can't lose one); fetched is
-    {strategy: its tickers} for each strategy that ran; market is {time frame: whether its fetch brought the market's
-    candles}, for each time frame whose fetch worked; in_snapshot is {strategy: whether the risk snapshot has it}, for
-    each strategy that ran with a snapshot (both alerted after the sells, by report_gaps)"""
+    """What one cycle's strategy run produced, for the rest of the cycle and its report
+
+    alerts holds every alert it sent (each is sent as it's raised, so a step that ends early can't lose one); fetched
+    is {strategy: its tickers} for each strategy that ran; market is {time frame: whether its fetch brought the
+    market's candles}, for each time frame whose fetch worked; in_snapshot is {strategy: whether the risk snapshot has
+    it}, for each strategy that ran with a snapshot.
+    """
     candidates: list = field(default_factory=list)
     fetched: dict = field(default_factory=dict)
     market: dict = field(default_factory=dict)
@@ -51,14 +53,23 @@ class StrategyRun:
     send_urgent: object = None
 
     def alert(self, message: str):
-        """Send an alert now and keep it in alerts"""
+        """Send an alert now and keep it in alerts
+
+        Parameters:
+            message (str): The alert
+        """
         self.alerts.append(message)
         if self.send is not None:
             self.send(message)
 
     def urgent(self, message: str):
-        """Send an alert that stops a held position's sell signal now (through send when there's no urgent sender)
-        and keep it in alerts"""
+        """Send an alert that stops a held position's sell signal now and keep it in alerts
+
+        Without an urgent sender it goes through send.
+
+        Parameters:
+            message (str): The alert
+        """
         if self.send_urgent is None:
             self.alert(message)
             return
@@ -66,7 +77,14 @@ class StrategyRun:
         self.send_urgent(message)
 
     def channel(self, blocks_sell: bool):
-        """Return urgent for an alert that stops a held position's sell signal, else alert"""
+        """Return the sender for an alert
+
+        Parameters:
+            blocks_sell (bool): Whether the alert stops a held position's sell signal
+
+        Returns:
+            urgent if it does, else alert
+        """
         return self.urgent if blocks_sell else self.alert
 
 def _tickers(strategy_id: int, watchlist: Watchlist, positions: dict, held_only: frozenset) -> set:
@@ -81,8 +99,7 @@ def _held(group: list, positions: dict) -> set:
 
 def _route(urgent: set, group, was_open: bool, messages: list, blocks_sell: bool, result: StrategyRun,
            escalation: str):
-    """Send a watch's messages about one group of failures to urgent once any of them stops a held position's sell
-    signal, until the group recovers; else to alert"""
+    """Send a group's messages to urgent once any stops a held position's sell, until it recovers; else to alert"""
     if not was_open:
         urgent.discard(group)
     if blocks_sell and group not in urgent:
@@ -99,16 +116,14 @@ def _still_failing(message: str) -> str:
     return f"Still failing, and a position is now held, so its sell signals stop: {message}"
 
 def _watch(watch: ChangeLog, key, ok: bool, message: str, blocks_sell: bool, result: StrategyRun) -> bool:
-    """Record one check of a time frame's key in the fetch watch and route its alert; return True when this call
-    logged"""
+    """Record one check of a time frame's key in the fetch watch and route its alert; True when this call logged"""
     was_open, messages = key in watch, []
     logged = watch.update(key, ok, message, message, messages.append)
     _route(watch.urgent, key, was_open, messages, blocks_sell and not ok, result, _still_failing(message))
     return logged
 
 def _market_candles(candles: dict, wanted: list, time_frame: str, result: StrategyRun) -> pd.DataFrame | None:
-    """Return the market's candles from this fetch, or None, and note in result whether they came; nothing is noted
-    when the fetch didn't ask for them"""
+    """Return the market's candles from this fetch, or None, noting in result whether they came (if asked for)"""
     if ml.MARKET_TICKER not in wanted:
         return None
     market = candles.get(ml.MARKET_TICKER)
@@ -117,9 +132,9 @@ def _market_candles(candles: dict, wanted: list, time_frame: str, result: Strate
     return market if came else None
 
 def report_gaps(run: StrategyRun, fetch_watch: ChangeLog, snapshot_watch: ChangeLog, alert):
-    """Alert once when a time frame's fetch brings no market candles, or a running strategy isn't in the risk
-    snapshot, and once when that ends; called after the sells, so a slow alert never delays one. What this run didn't
-    learn (a failed fetch, no snapshot) stays as it was.
+    """Alert once when a fetch brings no market candles or a running strategy isn't in the snapshot, once when it ends
+
+    What this run didn't learn (a failed fetch, no snapshot) stays as it was.
 
     Parameters:
         run (StrategyRun): This cycle's strategy run
@@ -140,8 +155,7 @@ def report_gaps(run: StrategyRun, fetch_watch: ChangeLog, snapshot_watch: Change
                            alert)
 
 def _bot_inputs(context: RiskContext | None, strategy_id: int, name: str, result: StrategyRun) -> ml.BotInputs | None:
-    """Return one strategy's bot numbers from the risk snapshot, noting in result whether the snapshot has it (one
-    error when it doesn't); None without a snapshot (the cycle alerts that) or when it isn't in it"""
+    """Return one strategy's bot numbers from the snapshot, noting whether it's there; None without it"""
     if context is None:
         return None
     try:
@@ -156,8 +170,7 @@ def _bot_inputs(context: RiskContext | None, strategy_id: int, name: str, result
                         strategy_daily_pnl=dict(state.daily_pnl), strategy_budget=state.effective_budget)
 
 def _source(ticker: str, watchlist: Watchlist) -> str:
-    """Return how the ticker got on the strategy's list, in ml's words: a screener hit, the popular fill, or only a
-    position"""
+    """Return how the ticker got on the strategy's list: a screener hit, the popular fill, or only a position"""
     if ticker in watchlist.screened:
         return "screened"
     return "popular" if ticker in watchlist.tickers else "held"
@@ -165,11 +178,7 @@ def _source(ticker: str, watchlist: Watchlist) -> str:
 def _check_data(conn, candles: dict, time_frame: str, now: datetime, calendar: dict, profile: dict,
                 result: StrategyRun, watch: ChangeLog, check_watch: DataCheckWatch, market_data_plan: str,
                 held: set) -> set:
-    """Grade each ticker's candles, save the rows DATA_HEALTH_SAVE asks for in one commit, count them in result,
-    and return the tickers with no candles (or whose check raised: they're counted bad and as an error)
-
-    A failed save drops the rows and counts one error; a lost connection is raised so the cycle ends.
-    """
+    """Grade and save the data checks in one commit, dropped as one error if it fails; return the tickers to skip"""
     stamp = pd.Timestamp(now)
     as_of = data_now(stamp, profile)
     rows, empty, broken = [], set(), {}
@@ -291,8 +300,7 @@ def _run_time_frame(conn, data_client, time_frame: str, group: list, names: str,
                     calendar: dict, profile: dict, error_watch: ErrorWatch,
                     fetch_watch: ChangeLog, check_watch: DataCheckWatch, result: StrategyRun,
                     market_data_plan: str, held_only: frozenset) -> bool:
-    """Fetch one time frame's candles (and the market's, for the features), check them, and run its due strategies
-    on them; adds to result and returns whether the strategies ran (False when the fetch failed)"""
+    """Fetch, check and run one time frame's due strategies; return False when the fetch failed"""
     tickers_of = {strategy_id: _tickers(strategy_id, watchlist, positions, held_only) for _, strategy_id in group}
     tickers = sorted(set().union(*tickers_of.values()))
     held = _held(group, positions)

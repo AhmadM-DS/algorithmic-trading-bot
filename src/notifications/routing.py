@@ -17,8 +17,11 @@ _MISSING = object()
 
 @dataclass(frozen=True)
 class Route:
-    """Where one message goes: known is False for a kind or asset the table can't route (a bug to fix);
-    channel_id is None while that channel isn't set up yet"""
+    """Where one message goes
+
+    known is False for a kind or asset the table can't route (a bug to fix); channel_id is None while that channel
+    isn't set up yet.
+    """
     channel_id: str | None
     known: bool
 

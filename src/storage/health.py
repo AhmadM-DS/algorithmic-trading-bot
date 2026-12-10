@@ -18,8 +18,8 @@ from data import NEW_YORK
 def insert_data_health(conn, ticker, row):
     """Insert one data_health row from quality.check_candles
 
-    Gets or creates the ticker first (first_seen = the New York date of checked_at).
-    No duplicate handling: the table has no UNIQUE constraint. The caller commits.
+    Creates the ticker first if needed (first_seen = the New York date of checked_at). A repeat is saved again.
+    Doesn't commit.
 
     Parameters:
         conn (Connection): An open database connection
@@ -42,7 +42,9 @@ HEALTH_STATUS_COLUMNS = ("process", "recorded_at", "cpu_pct", "memory_pct", "dis
                          "db_max_mb")
 
 def insert_health_status(conn, row: dict):
-    """Insert one heartbeat row; the caller commits
+    """Insert one heartbeat row
+
+    Doesn't commit.
 
     Parameters:
         conn (Connection): An open database connection
@@ -79,11 +81,9 @@ ROLLUP_WAIT = timedelta(hours=1)
 in an hour that isn't archived yet"""
 
 def rollup_hours(conn, now) -> int:
-    """Roll every UTC hour of heartbeats that ended over ROLLUP_WAIT ago and isn't in health_status_hourly yet into
-    one row per process and hour; the caller commits
+    """Roll each UTC hour of heartbeats into one row per process and hour
 
-    Any age counts, so a night the job didn't run is caught up; the hour now is in and the one before are never
-    touched.
+    Only hours that ended over ROLLUP_WAIT ago and aren't in health_status_hourly yet, of any age. Doesn't commit.
 
     Parameters:
         conn (Connection): An open database connection
@@ -114,8 +114,9 @@ def rollup_hours(conn, now) -> int:
     return cursor.rowcount
 
 def delete_rolled_up(conn, older_than) -> int:
-    """Delete raw heartbeats older than a cutoff, but only those whose hour is already in health_status_hourly, so
-    nothing is lost before it's archived; the caller commits
+    """Delete raw heartbeats older than a cutoff whose hour is already in health_status_hourly
+
+    Doesn't commit.
 
     Parameters:
         conn (Connection): An open database connection
@@ -137,8 +138,7 @@ def delete_rolled_up(conn, older_than) -> int:
 def database_size(conn) -> tuple:
     """Return the space the database's data files use and the most it may grow to, in MB
 
-    Only data files count (not the log), as Azure's size limit does. The max comes from the server, never a fixed
-    number, so a tier change moves it by itself.
+    Only data files count, not the log. The max is the server's.
 
     Parameters:
         conn (Connection): An open database connection

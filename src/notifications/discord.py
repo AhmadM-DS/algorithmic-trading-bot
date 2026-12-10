@@ -21,8 +21,10 @@ class PostFailure:
 
     @property
     def outage(self) -> bool:
-        """True when Discord is down or unusable (network error, 401 bad token, 429, 5xx), which should stop a batch;
-        False when only this message was refused (another 4xx)"""
+        """Whether Discord is down or unusable (network error, 401 bad token, 429, 5xx), which should stop a batch
+
+        False when only this message was refused (another 4xx).
+        """
         return self.status is None or self.status in (401, 429) or self.status >= 500
 
     def __str__(self) -> str:
@@ -74,16 +76,16 @@ def post_message(http_post, url: str, content: str, *, headers: dict | None, tim
     """Post one part to a Discord channel
 
     On a 429 it waits Discord's retry_after and tries once more, but only when the wait is at most
-    max_retry_seconds, so a long rate limit never stalls the caller. Only user mentions ping (never @everyone).
+    max_retry_seconds. Only user mentions ping (never @everyone).
 
     Parameters:
-        http_post: requests.post or a fake with the same arguments
+        http_post (callable): How to post, like requests.post
         url (str): The channel's messages URL
         content (str): One part, already redacted and within Discord's limit
         headers (dict | None): The bot's Authorization header
         timeout (float): Seconds to wait for Discord's answer
         max_retry_seconds (float): The longest retry_after worth waiting for
-        sleep: time.sleep or a fake
+        sleep (callable): How to wait
 
     Returns:
         None when posted, otherwise a PostFailure

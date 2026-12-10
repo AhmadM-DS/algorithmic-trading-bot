@@ -1,6 +1,6 @@
 """
 credentials
-Read every secret through one seam: configure(environment, source) once per process, then get(name) or require(name)
+Read every secret through one seam: configure once per process, then get or require
 """
 
 #Local Imports

@@ -24,10 +24,9 @@ class OpenOrder:
 class OrderFacts:
     """Everything the pre-order review knows at one moment, built once per cycle outside the checks
 
-    session_open / session_close are today's regular hours from the trading calendar (None on a day the market
-    is closed). price_feed and max_price_age_seconds come from the market data profile. latest_trades holds a
-    price only for tickers that had a trade; prices_available is None when no price was asked for, False when
-    the request failed. A backtest builds this from its simulation and runs the same checks.
+    session_open / session_close are today's regular hours (None on a day the market is closed). latest_trades
+    holds a price only for tickers that had a trade; prices_available is None when no price was asked for, False
+    when the request failed.
     """
     as_of: datetime
     session_open: datetime | None
@@ -48,11 +47,19 @@ class OrderFacts:
                              "must both be set or both be None")
 
     def market_open(self) -> bool:
-        """Return True between today's open and close, by the real clock"""
+        """Check whether the market is open, by the real clock
+
+        Returns:
+            True between today's open and close
+        """
         return self.session_open is not None and self.session_open <= self.as_of < self.session_close
 
     def minutes_to_close(self) -> float | None:
-        """Return the minutes left until today's close (negative after it), or None on a closed day"""
+        """Return the minutes left until today's close
+
+        Returns:
+            The minutes (negative after the close), or None on a closed day
+        """
         if self.session_close is None:
             return None
         return (self.session_close - self.as_of).total_seconds() / 60
@@ -71,5 +78,12 @@ class OrderFacts:
         return any(o.strategy_id == strategy_id and o.ticker == ticker and o.side == side for o in self.open_orders)
 
     def latest_trade(self, ticker: str) -> TradePrice | None:
-        """Return a ticker's latest trade, or None if it had none (or prices couldn't be read)"""
+        """Return a ticker's latest trade
+
+        Parameters:
+            ticker (str): The ticker
+
+        Returns:
+            The TradePrice, or None if it had none (or prices couldn't be read)
+        """
         return self.latest_trades.get(ticker)

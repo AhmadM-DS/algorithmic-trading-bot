@@ -39,31 +39,66 @@ class FailedWrites(set):
         self._this_cycle.clear()
 
     def added_this_cycle(self, name) -> bool:
-        """Whether name was added since the cycle began"""
+        """Check whether name was added since the cycle began
+
+        Parameters:
+            name (str): A save's name
+
+        Returns:
+            True if it was
+        """
         return name in self._this_cycle
 
     def add(self, name):
+        """Add a failing save, remembered as added this cycle
+
+        Parameters:
+            name (str): The save's name
+        """
         super().add(name)
         self._this_cycle.add(name)
 
     def update(self, *others):
+        """Add every name in others, each remembered as added this cycle"""
         for names in others:
             for name in names:
                 self.add(name)
 
     def discard(self, name):
+        """Clear a save unless it was added this cycle
+
+        Parameters:
+            name (str): The save's name
+        """
         if name not in self._this_cycle:
             super().discard(name)
 
     def difference_update(self, *others):
+        """Clear every name in others except those added this cycle"""
         super().difference_update(*(set(names) - self._this_cycle for names in others))
 
     def remove(self, name):
+        """Clear a save unless it was added this cycle
+
+        Parameters:
+            name (str): The save's name
+
+        Raises:
+            KeyError if name isn't failing
+        """
         if name not in self:
             raise KeyError(name)
         self.discard(name)
 
     def pop(self):
+        """Clear and return one save that wasn't added this cycle
+
+        Returns:
+            The save's name
+
+        Raises:
+            KeyError if every name was added this cycle
+        """
         for name in self:
             if name not in self._this_cycle:
                 super().discard(name)
@@ -71,12 +106,19 @@ class FailedWrites(set):
         raise KeyError("pop from FailedWrites with no name it may clear")
 
     def clear(self):
+        """Clear every save not added this cycle"""
         self.difference_update(set(self))
 
     def intersection_update(self, *others):
+        """Keep only names in every one of others, and those added this cycle"""
         self.difference_update(set(self) - set(self).intersection(*others))
 
     def symmetric_difference_update(self, other):
+        """Clear names in other (unless added this cycle) and add the rest of other
+
+        Parameters:
+            other (iterable): Names to toggle
+        """
         other = set(other)
         leaving, joining = other & self, other - self
         self.difference_update(leaving)
@@ -184,8 +226,7 @@ def _insert(conn, candidate: Candidate, quantity: int, skip_reasons: tuple, stam
     return signal_id
 
 class _Step:
-    """The save step running now, by its failed_writes name (calling it names the next one), and the steps that
-    wrote a row"""
+    """The save step running now, by its failed_writes name, and the steps that wrote a row"""
 
     def __init__(self):
         self.name = "signals"

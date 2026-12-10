@@ -52,7 +52,15 @@ def digest_window(calendar: dict, now: datetime, sent_until: datetime | None, mi
     return (start, end) if end > start else None
 
 def counted(number: int, word: str) -> str:
-    """Return "1 buy" or "2 buys" """
+    """Return a count with its word, plural when it isn't 1
+
+    Parameters:
+        number (int): The count
+        word (str): The singular word, e.g. "buy"
+
+    Returns:
+        e.g. "1 buy" or "2 buys"
+    """
     return f"{number} {word}" if number == 1 else f"{number} {word}s"
 
 def _heading(kind: str, window: tuple) -> str:
@@ -172,8 +180,9 @@ def send_each(kind: str, messages: dict, notify):
             health_log.exception(f"The {asset} {kind} message wasn't sent: {message}")
 
 def each_kind(conn, kinds, run):
-    """Run run(kind) for each kind; one that raises is rolled back and logged and the others still run, then the
-    first error is raised so the job's failure is alerted
+    """Run run(kind) for each kind; one that raises is rolled back and logged and the others still run
+
+    Then the first error is raised.
 
     Parameters:
         conn (Connection): The connection run uses

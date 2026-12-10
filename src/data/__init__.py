@@ -1,7 +1,6 @@
 """
 data
-Market data: the trading calendar, the data API budget, closed candles, latest prices, the data clock and data
-quality checks
+Market data: closed candles, latest prices and the trading calendar, checked for quality and kept within the plan
 """
 
 #Local Imports

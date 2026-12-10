@@ -1,8 +1,6 @@
 """
 monitoring
-The bot's own health: start a reader once at startup, then save one heartbeat each tick; time each trading cycle;
-archive old heartbeats by the hour; work out why a process restarted; send the hourly digests and the daily
-summaries; record strategy mode changes
+The bot's own health: heartbeats, cycle timing, restart reasons, mode changes, and the digests and summaries it sends
 """
 
 #Local Imports

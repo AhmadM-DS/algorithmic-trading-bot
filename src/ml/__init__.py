@@ -1,7 +1,6 @@
 """
 ml
-Machine learning: the shared feature builder that live trading, backtests and training all use, and the entry slot
-every buy passes through
+Machine learning: the features saved with each signal and the entry slot every buy passes through
 """
 
 #Local Imports

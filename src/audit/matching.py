@@ -38,7 +38,11 @@ class Fill:
     price: Decimal
 
     def as_details(self) -> dict:
-        """Return the fill's numbers as text, for a failure's JSON details"""
+        """Return the fill's numbers as text, for a failure's JSON details
+
+        Returns:
+            {name: text}
+        """
         return {"side": self.side, "quantity": str(self.quantity), "price": str(self.price)}
 
 @dataclass(frozen=True)
@@ -91,7 +95,14 @@ def day_window(audit_date: date) -> tuple:
     return (start.astimezone(timezone.utc).replace(tzinfo=None), end.astimezone(timezone.utc).replace(tzinfo=None))
 
 def is_fill_activity(activity: dict) -> bool:
-    """Return True for a FILL activity (a trade), False for the rest (fees, deposits, dividends, splits)"""
+    """Check whether an activity is a FILL (a trade), not a fee, deposit, dividend or split
+
+    Parameters:
+        activity (dict): One of Alpaca's activities
+
+    Returns:
+        True for a FILL
+    """
     return activity.get("activity_type") == "FILL"
 
 def _activity_time(activity: dict) -> datetime:
@@ -116,8 +127,9 @@ def _ticker(symbol) -> str | None:
     return symbol if fits_ticker(symbol) else None
 
 def activity_day(activity: dict) -> date | None:
-    """Return the New York day an activity belongs to, from its transaction time, its date or its ID's
-    YYYYMMDD prefix, whichever can be read first
+    """Return the New York day an activity belongs to
+
+    From its transaction time, its date or its ID's YYYYMMDD prefix, whichever can be read first.
 
     Parameters:
         activity (dict): One item from AlpacaBroker.get_activities, readable or not

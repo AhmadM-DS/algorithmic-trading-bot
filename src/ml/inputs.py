@@ -1,7 +1,6 @@
 """
 inputs.py
-Hold MarketInputs: everything known about a ticker, the market and the bot when a decision is made, which a
-feature may be calculated from
+Hold MarketInputs: everything known about a ticker, the market and the bot when a decision is made
 """
 
 #Standard Library
@@ -20,9 +19,11 @@ WATCHLIST_SOURCES = ("screened", "popular", "held")
 
 @dataclass(frozen=True)
 class BotInputs:
-    """The bot's state when a decision is made, from the cycle's risk snapshot: every open position and unfilled
-    buy, and the deciding strategy's mode, open positions, realized P/L today ({holding type: P/L}, a type with
-    nothing closed left out) and the budget it trades with"""
+    """The bot's state when a decision is made, from the cycle's risk snapshot
+
+    Every open position and unfilled buy, and the deciding strategy's mode, open positions, realized P/L today
+    ({holding type: P/L}, a type with nothing closed left out) and the budget it trades with.
+    """
     open_positions: int
     strategy_mode: str
     strategy_open_positions: int
@@ -31,13 +32,11 @@ class BotInputs:
 
 @dataclass(frozen=True)
 class MarketInputs:
-    """The decision-time inputs that aren't the signal, so the exit slot can reuse every feature that reads only
-    these; live trading and backtests build the same thing
+    """The decision-time inputs that aren't the signal
 
     holding_type is the signal's (or, for the exit slot, the position's); market_candles are MARKET_TICKER's candles
     on the same time frame (None when the fetch brought none); bot is None without a risk snapshot; watchlist_source
-    is "screened", "popular" or "held" (on the list only for a position). Every field is required, so a caller can't
-    leave one out and save fewer features unnoticed.
+    is "screened", "popular" or "held" (on the list only for a position). Every field is required.
     """
     ticker: str
     time_frame: str
@@ -58,5 +57,9 @@ class MarketInputs:
 
     @property
     def local_now(self) -> datetime:
-        """Return now in New York time"""
+        """Return now in New York time
+
+        Returns:
+            The decision time, converted to New York
+        """
         return self.now.astimezone(ZoneInfo(NEW_YORK))

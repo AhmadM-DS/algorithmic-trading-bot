@@ -9,7 +9,7 @@ def order_buys(buys: list, rule: str, priority: list) -> list:
     """Return the buys in review order
 
     "strategy_priority": strategies in priority's order, then unlisted ones by name, then ticker. A listed name
-    with no buys this cycle is ignored. A later rule (by the model's probability) only changes this function.
+    with no buys this cycle is ignored.
 
     Parameters:
         buys (list): This cycle's buy Candidates

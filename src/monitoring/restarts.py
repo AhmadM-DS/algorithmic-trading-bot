@@ -78,8 +78,9 @@ def _ending(events: dict) -> str | None:
     return max(after)[1] if after else None
 
 def read_restart_reason(conn, process: str, git_commit: str) -> RestartReason:
-    """Read the process's last start, stop and crash rows and its last heartbeat, then return why it's starting;
-    run before this start's bot_started row is saved
+    """Read the process's last start, stop and crash rows and its last heartbeat, then return why it's starting
+
+    Run it before this start's bot_started row is saved.
 
     Parameters:
         conn (Connection): An open database connection

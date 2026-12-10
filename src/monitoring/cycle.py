@@ -16,8 +16,11 @@ MAX_CYCLE_SECONDS = 99999.99
 
 @dataclass(frozen=True)
 class CycleReport:
-    """What one trading cycle did, as health_status saves it: its length in seconds (2 decimals), tickers checked,
-    tickers with bad data, errors, and Alpaca calls made during it"""
+    """What one trading cycle did, as health_status saves it
+
+    Its length in seconds (2 decimals), tickers checked, tickers with bad data, errors, and Alpaca calls made during
+    it.
+    """
     seconds: float
     tickers_checked: int
     tickers_bad: int
@@ -68,8 +71,9 @@ class CycleStart:
     def finish(self, tickers_checked: int, tickers_bad: int, errors: int) -> CycleReport:
         """Return the cycle's report: its length on the clock and the calls each client made during it
 
-        A client without a rate limiter (its usage can't be read) is left out of api_calls; the health reader logs it.
-        A client whose total went down (its limiter was rebuilt) counts 0.
+        A client without a rate limiter (its usage can't be read) is left out of api_calls. A client whose total went
+        down (its limiter was rebuilt) counts 0. Never raises: a count that can't be right (negative, more bad tickers
+        than checked, a length that doesn't fit the column) is clamped and logged.
 
         Parameters:
             tickers_checked (int): Tickers the cycle looked at
@@ -78,9 +82,6 @@ class CycleStart:
 
         Returns:
             A CycleReport
-
-        Never raises: a count that can't be right (negative, more bad tickers than checked, a length that doesn't fit
-        the column) is clamped and logged, so monitoring can't stop a trading cycle.
         """
         after = _total_calls(self.clients, self.api_usage)
         calls = sum(max(0, after[index] - before) for index, before in self.calls_before.items() if index in after)
@@ -96,8 +97,8 @@ def start_cycle(clients, clock=time.monotonic, api_usage=read_api_usage) -> Cycl
 
     Parameters:
         clients (iterable): The Alpaca clients built through alpaca_client
-        clock: time.monotonic (never the wall clock, so a clock change can't bend the length) or a fake
-        api_usage: alpaca_client.api_usage or a fake
+        clock (callable): Seconds on a steady clock, never the wall clock
+        api_usage (callable): Reads one client's ApiUsage, like alpaca_client.api_usage
 
     Returns:
         A CycleStart; call its finish at the end of the cycle

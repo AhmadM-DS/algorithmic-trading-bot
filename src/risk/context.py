@@ -260,7 +260,11 @@ class RiskContext:
         return replace(self, failed_writes=self.failed_writes | {name})
 
     def broker_counts(self) -> dict:
-        """Return Alpaca's shares per ticker as a new {ticker: shares} dict"""
+        """Return Alpaca's shares per ticker
+
+        Returns:
+            A new {ticker: shares} dict
+        """
         return {position.ticker: position.shares for position in self.broker_positions}
 
     def shares_held(self, strategy_id: int, ticker: str) -> int:

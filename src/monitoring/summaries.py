@@ -26,8 +26,11 @@ _LATE_NOTES = {"summary_trades": "Audit not finished; numbers may change.",
                "summary_shadow": "Labeler not finished; numbers may change."}
 
 class SummaryFacts(NamedTuple):
-    """What one day's summaries report, read once: fills, closed positions, shadow buys, events, the bot's rate-limit
-    peak (least left, most calls) and data checks by status"""
+    """What one day's summaries report, read once
+
+    Fills, closed positions, shadow buys, events, the bot's rate-limit peak (least left, most calls) and data checks
+    by status.
+    """
     day: date
     fills: list
     results: list
@@ -37,8 +40,9 @@ class SummaryFacts(NamedTuple):
     data_checks: dict
 
 def summary_due(calendar: dict, now: datetime, sent_day: date | None, ready: bool, latest: time) -> str | None:
-    """Return whether today's summary of one kind is due: READY once its job finished after the close, LATE at
-    SUMMARY_LATEST_TIME if it still hasn't, else None
+    """Return whether today's summary of one kind is due
+
+    READY once its job finished after the close, LATE at SUMMARY_LATEST_TIME if it still hasn't.
 
     Parameters:
         calendar (dict): Trading days from get_calendar
@@ -63,8 +67,7 @@ def _pnl(total) -> str:
     return "unknown" if total is None else f"{total:.2f}"
 
 def _trades_lines(facts: SummaryFacts, asset: str, asset_classes: dict) -> list:
-    """Return one asset's strategy lines: fills by side, positions closed, wins and P/L (unknown when a closed
-    position has no realized P/L)"""
+    """Return one asset's strategy lines: fills by side, positions closed, wins and P/L"""
     sides = defaultdict(lambda: {"buy": 0, "sell": 0})
     for row in facts.fills:
         if asset_of(asset_classes, row.strategy, row.holding_type) == asset:
@@ -181,8 +184,7 @@ def summaries_sent(conn) -> dict:
     return {kind: day for kind, day in days.items() if day is not None}
 
 def _read_facts(conn, day: date, kind: str) -> SummaryFacts:
-    """Read what one kind's summary reports for a New York date, midnight to midnight (the other kind's facts are
-    left empty, so a reader only one kind needs can't stop the other)"""
+    """Read what one kind's summary reports for a New York date; the other kind's facts are left empty"""
     start = datetime.combine(day, time(0), NEW_YORK)
     end = datetime.combine(day + timedelta(days=1), time(0), NEW_YORK)
     if kind == "summary_shadow":

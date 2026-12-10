@@ -1,7 +1,6 @@
 """
 stream.py
-The fill stream process: listens to Alpaca's trade updates in one thread and catches up every minute in another,
-with the process's upkeep (heartbeat, Discord resends) after each catch-up
+The fill stream process: listens to Alpaca's trade updates and catches up on what it missed every minute
 """
 
 #Standard Library
@@ -41,8 +40,8 @@ def _aware_now() -> datetime:
 class FillStream:
     """Records every trade update from Alpaca, and every minute catches up on what it missed
 
-    The stream runs in a background thread with its own database connection; the main thread runs the
-    catch-up loop and stops the process if the stream thread dies, so systemd restarts it.
+    The stream runs in a background thread with its own database connection; the main thread runs the catch-up loop
+    and stops the process if the stream thread dies.
     """
 
     def __init__(self, broker, api_key: str = None, secret_key: str = None, paper: bool = True,
@@ -135,6 +134,7 @@ class FillStream:
                                        f"{data.get('event')!r}); saved raw in broker_events.")])
 
     async def _on_message(self, message: dict):
+        """Pass one stream message's data part to handle_message"""
         self.handle_message(message["data"])
 
     def _alert_critical(self, message: str):
@@ -149,8 +149,10 @@ class FillStream:
             trades_log.warning(f"Couldn't close the catch-up's connection ({type(error).__name__}: {error})")
 
     def catch_up_once(self):
-        """Run one catch-up with a fresh connection; log instead of raising, and alert once when the database or the
-        catch-up stops working and once when a catch-up runs to the end again"""
+        """Run one catch-up with a fresh connection; log instead of raising
+
+        Alerts once when the database or the catch-up stops working, and once when a catch-up runs to the end again.
+        """
         try:
             conn = self.connect()
         except CONNECT_ERRORS as error:
@@ -193,7 +195,7 @@ class FillStream:
             stop (StopFlag): Checked every SHUTDOWN_POLL_SECONDS
             catch_up_seconds (int): Seconds between catch-ups
             now (callable): The clock, timezone-aware
-            sleep (callable): time.sleep or a fake
+            sleep (callable): How to wait
 
         Returns:
             The stop's reason (e.g. "SIGINT") when asked to stop

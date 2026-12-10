@@ -39,8 +39,8 @@ def insert_signal(conn, *, side: str, time_frame: str, holding_type: str, ticker
                   probability: float | None = None) -> int:
     """Save one signal; it's taken when it has no skip reasons
 
-    The ticker is found or created (first_seen = the New York date of generated_at). The model and label columns
-    stay empty until the labeler fills them. Doesn't commit.
+    The ticker is found or created (first_seen = the New York date of generated_at). The label columns stay
+    empty until the labeler fills them. Doesn't commit.
 
     Parameters:
         conn (Connection): An open database connection
@@ -98,7 +98,9 @@ def insert_signal(conn, *, side: str, time_frame: str, holding_type: str, ticker
     return signal_id
 
 def insert_signal_features(conn, signal_id: int, features: dict) -> int:
-    """Save one signal_features row per feature, in one statement since the order waits for it; doesn't commit
+    """Save one signal_features row per feature, in one statement
+
+    Doesn't commit.
 
     Parameters:
         conn (Connection): An open database connection

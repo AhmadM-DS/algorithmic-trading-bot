@@ -60,8 +60,7 @@ class AppSettings:
 
 @dataclass(frozen=True)
 class WatchdogSettings:
-    """The laptop watchdog's settings after its check: its New York window on weekdays and how old a heartbeat may
-    get"""
+    """The laptop watchdog's settings after its check: its weekday New York window and its heartbeat age limit"""
     start: time
     end: time
     stale_minutes: int
@@ -110,8 +109,17 @@ class _Checker:
         self.problems = []
 
     def pick(self, name: str, is_good, expected: str, fallback=None):
-        """Return the setting when is_good accepts it, else its fallback (FALLBACKS unless given), with the problem
-        noted"""
+        """Return the setting when is_good accepts it, else its fallback, with the problem noted
+
+        Parameters:
+            name (str): The setting's name
+            is_good (callable): Returns True for a usable value
+            expected (str): What a usable value looks like, for the problem
+            fallback (object): The value to fall back to; FALLBACKS[name] when None
+
+        Returns:
+            The setting or its fallback
+        """
         fallback = FALLBACKS[name] if fallback is None else fallback
         if name not in self.raw:
             self.problems.append(f"{name} is missing; using {fallback!r}")
@@ -123,7 +131,11 @@ class _Checker:
         return fallback
 
     def priority(self) -> tuple:
-        """Return STRATEGY_PRIORITY without repeats or entries that aren't text, noting each one dropped"""
+        """Return STRATEGY_PRIORITY without repeats or entries that aren't text, noting each one dropped
+
+        Returns:
+            The kept names, in order
+        """
         names = self.pick("STRATEGY_PRIORITY", lambda value: isinstance(value, (list, tuple)), "a list of names")
         kept = []
         for name in names:
@@ -139,7 +151,7 @@ def check_app_settings(raw: dict, profiles: dict = MARKET_DATA_PROFILES, entry_m
     """Check the app-wide settings and return the ones to run with, plus every problem found
 
     Each bad or missing setting falls back to its value in FALLBACKS, so a bad edit never stops the bot. The caller
-    records each problem in bot_events and alerts.
+    records and alerts each problem.
 
     Parameters:
         raw (dict): {setting name: value}, from configured()
@@ -211,8 +223,9 @@ def check_app_settings(raw: dict, profiles: dict = MARKET_DATA_PROFILES, entry_m
     return settings, check.problems
 
 def check_watchdog_settings(raw: dict) -> tuple:
-    """Check the watchdog's settings and return the ones to run with, plus every problem found (each bad or missing
-    one falls back, like check_app_settings)
+    """Check the watchdog's settings and return the ones to run with, plus every problem found
+
+    Each bad or missing setting falls back, like check_app_settings.
 
     Parameters:
         raw (dict): {setting name: value}, from configured()

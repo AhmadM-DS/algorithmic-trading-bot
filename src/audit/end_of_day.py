@@ -1,7 +1,6 @@
 """
 end_of_day.py
-The end-of-day audit: match each day's fills, orders, shares and cash to Alpaca's, record what the fill stream
-missed, save the result, catch up on missed days and remind while a failure is open
+The end-of-day audit: match each day's fills, orders, shares and cash to Alpaca's and record what the stream missed
 """
 
 #Standard Library
@@ -82,8 +81,7 @@ def _lookback_start(audit_date: date, calendar: dict) -> date:
     return earlier[max(0, len(earlier) - 1 - ACTIVITY_LOOKBACK_DAYS)]
 
 def _saved_update(conn, fill_id: str):
-    """Return the saved, unhandled event of one fill rebuilt as a TradeUpdate, or None if there's none or it can't
-    be read"""
+    """Return one fill's saved, unhandled event as a TradeUpdate, or None if there's none or it can't be read"""
     saved = get_saved_fill(conn, fill_id)
     if saved is None:
         return None
@@ -95,25 +93,7 @@ def _saved_update(conn, fill_id: str):
         return None
 
 def _repair(conn, fills: list, now: datetime, send, alerted: set) -> list:
-    """Record every one of Alpaca's fills that has no trades row, through the fill stream's own code
-
-    A fill saved raw whose handling never finished is handled again from that event; a fill never seen, or whose
-    saved event can't be read, is saved as "audit_fill" from Alpaca's activity. Each fill's alerts go out as it's
-    handled. A fill that can't be recorded (a database error, or one nobody expected) is rolled back, alerted and
-    skipped, so it stays missing_in_db, unless the connection itself failed. A fill an earlier run already failed to
-    record (in alerted) is only logged when it fails again, so a re-audit doesn't repeat its alerts.
-
-    Parameters:
-        fills (list): (activity, Fill) pairs of the day
-        send (callable): Sends a list of (channel, message) alerts
-        alerted (set): Fill IDs already open as missing_in_db on this day
-
-    Returns:
-        The tickers of the fills recorded now
-
-    Raises:
-        pyodbc.Error if the database connection failed
-    """
+    """Record fills with no trades row: a failure is rolled back, alerted once and skipped, a lost connection raised"""
     recorded = []
     for activity, fill in fills:
         if trade_exists(conn, fill.fill_id):
@@ -157,15 +137,7 @@ def _untracked(fill: Fill) -> Failure:
     return Failure("untracked_symbol", None, fill.fill_id, {"symbol": fill.ticker, **fill.as_details()})
 
 def _read_activities(activities: list, audit_date: date) -> tuple:
-    """Read every activity
-
-    An unreadable activity belongs to the day its time, date or ID names (activity_day); one with none of those
-    belongs to every day audited. A fill whose symbol doesn't fit the ticker column is never recorded.
-
-    Returns:
-        (records to save, the day's (activity, Fill) pairs to record and match, the day's failures for activities
-        that can't be read or fills that can't be recorded)
-    """
+    """Return (records to save, the day's (activity, Fill) pairs, the day's failures) from every activity"""
     records, fills, failures = [], [], []
     for activity in activities:
         try:
@@ -214,11 +186,7 @@ def _expected_cash(conn, alpaca_cash: Decimal) -> Decimal:
     return baseline["alpaca_cash"] + sum(movements.values())
 
 def _cleared(run: dict, later: list) -> bool:
-    """Return True if later runs re-checked every kind of problem a failed run found and found it gone
-
-    A day's fill and order problems clear when that day is audited again cleanly; shares, cash and open end-of-day
-    positions clear on any later run that checked them (open positions are checked whenever shares are).
-    """
+    """Return True if later runs found gone every kind a failed run found; its day's kinds need a clean re-audit"""
     if run["kinds"] & set(DAY_KINDS) and not any(
             other["audit_date"] == run["audit_date"] and other["status"] != "not_run"
             and not other["kinds"] & set(DAY_KINDS) for other in later):
@@ -238,11 +206,7 @@ def _now_checked_after(later: list) -> bool:
     return any(other["share_mismatches"] is not None for other in later)
 
 def _rechecked(run: dict, current: dict, checked_later: bool) -> bool:
-    """Return True if the current run checked again every kind of problem an older failed run found
-
-    A day's fill problems are checked again only by a run of that day that read every one of its activities. An
-    open-position problem a later now check already decided needs no check from the current run.
-    """
+    """Return True if the current run checked again every kind an older failed run found (day kinds: a complete run)"""
     if run["kinds"] & set(DAY_KINDS) and (current["audit_date"] != run["audit_date"] or not current["complete"]):
         return False
     needs_now = "share_mismatch" in run["kinds"] or (run["kinds"] & set(LATEST_CHECK_KINDS) and not checked_later)
@@ -251,14 +215,7 @@ def _rechecked(run: dict, current: dict, checked_later: bool) -> bool:
     return not ("cash" in run["kinds"] and current["alpaca_cash"] is None)
 
 def _resolve_cleared(conn, current: dict) -> tuple:
-    """Resolve every older open failed run whose problems later runs found gone, or the current run checked again
-
-    An older run the current run checked again is resolved too: the current run carries the problems it still
-    found, so each problem has one open run (and one run to resolve by hand).
-
-    Returns:
-        (the runs whose problems are all gone, [(replaced run, the keys of its problems now gone)])
-    """
+    """Resolve older open failed runs that later runs cleared or the current run replaced; return both lists"""
     cleared, gone = [], []
     for run in get_open_audits(conn):
         if run["audit_id"] == current["audit_id"]:
@@ -280,27 +237,14 @@ def _open_position_tickers(conn) -> frozenset:
     return get_open_failure_tickers(conn, exclude_kinds=others, latest_check_kinds=LATEST_CHECK_KINDS)
 
 def _carry_forward(conn, audit_date: date, complete: bool, checked: dict) -> tuple:
-    """Return the share, cash and open-position failures this run takes over from older open runs of its day, and
-    those runs
-
-    A run of the same day that read every activity checked that day's fill and order problems again. The older
-    run's now-check failures it didn't check move to it, marked with where they came from, so the older run can
-    be resolved and a ticker whose fill problem is gone isn't kept blocked by a share or cash problem. An
-    open-position failure a later now check already decided isn't carried: that check found it again, or found it
-    closed.
-
-    Parameters:
-        checked (dict): Each of NOW_KINDS -> whether this run checked it
-
-    Returns:
-        (Failures to save with this run, the audit_ids of the runs they came from)
-    """
+    """Return (now-check failures taken over from older open runs of its day, their audit_ids), so those can resolve"""
     if not complete:
         return [], set()
     carried, sources = {}, set()
     for run in get_open_audits(conn):
         if run["audit_date"] != audit_date:
             continue
+        # An open-position failure a later now check already decided isn't carried
         decided = set(LATEST_CHECK_KINDS) if _now_checked_after(get_runs_after(conn, run["audit_id"])) else set()
         unchecked = {kind for kind in run["kinds"] & set(NOW_KINDS) if not checked[kind] and kind not in decided}
         if not run["kinds"] & set(DAY_KINDS) or not unchecked:
@@ -321,8 +265,7 @@ def _send_all(alerts: list, alert, notify):
             notify(kind, message, asset)
 
 def _post(send, build, fallback: str):
-    """Send build()'s message, or fallback when it can't be built; a message that can't be sent is logged, never
-    raised"""
+    """Send build()'s message, or fallback when it can't be built; a failed send is logged, never raised"""
     try:
         message = build()
     except Exception as error:
@@ -373,12 +316,11 @@ def run_audit(conn, broker, audit_date: date, now: datetime, calendar: dict, *, 
               notify=send) -> AuditReport:
     """Audit one New York trading day against Alpaca and save the result
 
-    Order: read Alpaca (activities to the day's end, or up to now with check_now, then the cash and positions); save
-    every activity raw and commit;
-    record fills the stream missed through the fill stream's code; match the day's fills and orders; with check_now
-    compare shares and cash as they are now; save the run and its failures, resolve earlier failures it shows gone,
-    commit; then post the run's line (and the new problems) in the audit channel, and a pointer to new problems as
-    a critical alert. Alpaca not answering saves a not_run run; a database error saves nothing. Never raises.
+    Every activity is saved raw and committed first; fills the stream missed are recorded through the fill stream's
+    code. With check_now, shares, cash and open end-of-day positions are compared as they are now. The run and its
+    failures are saved and earlier failures it shows gone are resolved, then the run's line and new problems go to
+    the audit channel, with a critical pointer to new problems. Alpaca not answering saves a not_run run; a
+    database error saves nothing. Never raises.
 
     Parameters:
         conn (Connection): An open database connection; this function commits
@@ -557,8 +499,8 @@ def _needs_audit(latest: dict | None) -> bool:
 def days_to_audit(conn, now: datetime, calendar: dict) -> tuple:
     """Return the trading days that still need an audit, oldest first, and the older ones past the cap
 
-    A day needs an audit when it has no run, or its newest run is not_run or an unresolved failure. Days start at
-    the first saved trade, order or Alpaca event (the last finished trading day when there are none) and end today once
+    A day needs an audit when it has no run, or its newest run is not_run or an unresolved failure. Days start at the
+    first saved trade, order or Alpaca event (the last finished trading day when there are none) and end today once
     AUDIT_MINUTES_AFTER_CLOSE has passed after the close, yesterday's trading day before. Reads only.
 
     Parameters:
@@ -589,10 +531,10 @@ def catch_up_audits(conn, broker, now: datetime, calendar: dict, watch: AuditWat
                     notify=send) -> list:
     """Audit every trading day that still needs it (days_to_audit), oldest first
 
-    Called at startup and at the end-of-day audit time. Days past AUDIT_CATCH_UP_MAX_DAYS are posted once in the audit
-    channel. The last day also checks shares, cash and open end-of-day positions, unless the market is open. Stops at the first run Alpaca didn't answer or that
-    lost the database connection; a day that failed for another reason is left for the next catch-up and the batch
-    goes on. Never raises: a catch-up that fails before any day ends with a failed report for today.
+    Days past AUDIT_CATCH_UP_MAX_DAYS are posted once in the audit channel. The last day also checks shares, cash and
+    open end-of-day positions, unless the market is open. Stops at the first run Alpaca didn't answer or that lost the
+    database connection; a day that failed for another reason is left for the next catch-up and the batch goes on.
+    Never raises: a catch-up that fails before any day ends with a failed report for today.
 
     Parameters:
         conn (Connection): An open database connection; commits as it goes
@@ -653,13 +595,12 @@ def _cap_notice(too_old: list, watch: AuditWatch, notify):
 
 def audit_reminders(conn, now: datetime, calendar: dict, watch: AuditWatch, *, alert=partial(send, "critical"),
                     notify=send) -> bool:
-    """Remind while an audit failure is open or a day couldn't be audited: at the first check after the open, then
-    every AUDIT_REPEAT_MINUTES
+    """Remind in the audit channel while an audit failure is open or a day couldn't be audited
 
-    Only while the market is open, when blocked buys matter. Days that couldn't be audited are the days within the
-    catch-up cap whose newest run is not_run, or that have no run since the first saved activity. Called once per
-    cycle. The reminder goes to the audit channel. Never raises: a failed check is rolled back and alerted (critical)
-    once, and once more when checks work again.
+    Only while the market is open: at the first check after the open, then every AUDIT_REPEAT_MINUTES. Days that
+    couldn't be audited are the days within the catch-up cap whose newest run is not_run, or that have no run since
+    the first saved activity. Never raises: a failed check is rolled back and alerted (critical) once, and once more
+    when checks work again.
 
     Parameters:
         conn (Connection): An open database connection

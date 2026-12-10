@@ -48,16 +48,21 @@ def sync_tradable(conn, tradable: set, notify=send) -> dict:
     return {"off": off, "on": on}
 
 def is_not_tradable_rejection(reason: str) -> bool:
-    """Return True if Alpaca refused an order because it can't trade the asset
+    """Check whether Alpaca refused an order because it can't trade the asset
 
-    The message must name the asset, so an account-level refusal (e.g. "account is not active") never
-    switches a ticker off.
+    The message must name the asset, so an account-level refusal (e.g. "account is not active") never counts.
+
+    Parameters:
+        reason (str): Alpaca's rejection message
+
+    Returns:
+        True for an asset Alpaca can't trade
     """
     reason = reason.lower()
     return "asset" in reason and any(phrase in reason for phrase in NOT_TRADABLE_PHRASES)
 
 def mark_not_tradable(conn, ticker: str, reason: str):
-    """Switch a ticker off right after Alpaca refused it as not tradable, so no strategy tries it again today
+    """Switch a ticker off right after Alpaca refused it as not tradable
 
     Doesn't commit.
 

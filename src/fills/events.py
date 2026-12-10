@@ -43,6 +43,11 @@ class TradeUpdate:
 
     @property
     def is_fill(self) -> bool:
+        """Check whether this update is a fill
+
+        Returns:
+            True for a fill event of any source
+        """
         return self.event_type in FILL_EVENT_TYPES
 
 def _decimal(value) -> Decimal | None:
@@ -89,8 +94,8 @@ def from_stream(data: dict) -> TradeUpdate:
 def from_activity(activity: dict, event_type: str = "catch_up_fill") -> TradeUpdate:
     """Read one FILL account activity, as the catch-up and the end-of-day audit get them
 
-    The activity ID is "<timestamp>::<execution_id>", so the part after "::" is the same fill ID the stream
-    sends (checked on paper Oct 30). An activity has no client_order_id, order type or average price.
+    The fill ID is the part of the activity ID after "::", the same ID the stream sends. An activity has no
+    client_order_id, order type or average price.
 
     Parameters:
         activity (dict): One FILL activity from Alpaca
@@ -147,7 +152,7 @@ def from_broker_order(order, ticker: str, now: datetime) -> TradeUpdate:
     )
 
 def from_saved(event_type: str, raw_json: str) -> TradeUpdate:
-    """Rebuild a saved fill event from its broker_events row, for the retry pass
+    """Rebuild a saved fill event from its broker_events row
 
     Parameters:
         event_type (str): The row's event_type

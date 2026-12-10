@@ -36,11 +36,25 @@ def mode_changes(current: dict, last: dict) -> list:
             for name, (strategy_id, mode) in sorted(current.items()) if last.get(strategy_id) != mode]
 
 def mode_detail(change: ModeChange) -> str:
-    """Return the bot_events detail of one change, e.g. "momentum: shadow -> live" ("none" on a first load)"""
+    """Return the bot_events detail of one change
+
+    Parameters:
+        change (ModeChange): The change
+
+    Returns:
+        e.g. "momentum: shadow -> live" ("none" as the old mode on a first load)
+    """
     return f"{change.strategy}: {change.old or 'none'}{ARROW}{change.new}"
 
 def mode_of(detail: str | None) -> str | None:
-    """Return the new mode a mode_changed detail records, None when it can't be read"""
+    """Return the new mode a mode_changed detail records
+
+    Parameters:
+        detail (str | None): A detail from mode_detail
+
+    Returns:
+        The mode, or None when it can't be read
+    """
     if detail is None or ARROW not in detail:
         return None
     return detail.rsplit(ARROW, 1)[1].strip() or None
@@ -52,8 +66,8 @@ def saved_modes(conn) -> dict:
         conn (Connection): An open database connection
 
     Returns:
-        {strategy_id: mode}; a detail that can't be read is logged and gives UNKNOWN, so the strategy's mode is
-        saved again and said as a change rather than saved quietly as a first load
+        {strategy_id: mode}; a detail that can't be read is logged and gives UNKNOWN, so the strategy's next mode is
+        announced as a change, not saved quietly as a first load
     """
     modes = {}
     for strategy_id, detail in last_modes(conn).items():
@@ -65,8 +79,9 @@ def saved_modes(conn) -> dict:
     return modes
 
 def record_modes(conn, known: dict, notify) -> dict:
-    """Save a mode_changed row for each strategy whose mode changed since known and commit, then send one routine
-    message per real change (a strategy's first row is saved without one)
+    """Save a mode_changed row for each strategy whose mode changed since known and commit, then announce them
+
+    One routine message per real change; a strategy's first row is saved without one.
 
     Parameters:
         conn (Connection): An open database connection; this function commits

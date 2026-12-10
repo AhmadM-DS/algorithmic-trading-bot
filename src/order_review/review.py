@@ -14,14 +14,21 @@ from risk import Decision, RiskContext, RiskRequest, decide
 
 @dataclass(frozen=True)
 class OrderReview:
-    """The answer for one signal: the Decision (every failure, risk's and the checks'), the price to send at,
-    and the buy's price check to save (None for sells)"""
+    """The answer for one signal: the Decision, the price to send at and the buy's price check (None for sells)"""
     decision: Decision
     price: float
     price_check: PriceCheck | None
 
 def merge_failures(decision: Decision, failures: list) -> Decision:
-    """Add the checks' failures to risk's, ordered by SKIP_PRIORITY so the primary reason is the broadest"""
+    """Add the checks' failures to risk's, ordered by SKIP_PRIORITY
+
+    Parameters:
+        decision (Decision): Risk's decision
+        failures (list): The pre-order checks' skip codes
+
+    Returns:
+        The Decision with every failure, the broadest first
+    """
     if not failures:
         return decision
     failed = tuple(sorted(decision.failed_checks + tuple(failures), key=SKIP_PRIORITY.index))
@@ -30,10 +37,9 @@ def merge_failures(decision: Decision, failures: list) -> Decision:
 def review_order(request: RiskRequest, context: RiskContext, facts: OrderFacts) -> OrderReview:
     """Decide one signal: run risk, then the pre-order checks, and return one answer
 
-    A buy is sized at the latest trade's price when that trade is fresh, so risk checks what the order will
-    really cost; otherwise at the signal's price (the buy is skipped as stale anyway). Sells keep risk's
-    quantity and only get the market-open and open-order checks: a sell is never blocked by price or tradability.
-    Pure: no database, no Alpaca, no clock, so a backtest passes simulated facts and gets the same rules.
+    A buy is sized at the latest trade's price when that trade is fresh, otherwise at the signal's price. Sells
+    keep risk's quantity and only get the market-open and open-order checks: a sell is never blocked by price or
+    tradability. Pure: no database, no Alpaca, no clock.
 
     Parameters:
         request (RiskRequest): The signal, at the price the strategy decided on

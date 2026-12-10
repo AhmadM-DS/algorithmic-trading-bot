@@ -181,8 +181,7 @@ def _day_starts(day, time_frame: str, calendar: dict) -> list:
 def latest_close(time_frame: str, as_of: datetime, calendar: dict) -> datetime | None:
     """Return when the newest candle that has finished by as_of ended, which identifies that candle
 
-    Walks the calendar's trading days back from as_of's New York date, so before the open it's the previous
-    trading day's last candle, and on a weekend or holiday the last trading day's.
+    Before the open it's the previous trading day's last candle; on a weekend or holiday, the last trading day's.
 
     Parameters:
         time_frame (str): A key in TIME_FRAMES
