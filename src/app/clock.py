@@ -1,7 +1,6 @@
 """
 clock.py
-Time rules for the schedule: tick boundaries, daily jobs at an Eastern time (safe across daylight saving), and how
-far the trading calendar has to reach
+Time rules for the schedule: tick boundaries, daily jobs at an Eastern time, and how far the calendar has to reach
 """
 
 #Standard Library
@@ -19,7 +18,11 @@ NEW_YORK = ZoneInfo(MARKET_TIME_ZONE)
 CALENDAR_DAYS_PER_TRADING_DAY = 365 / 250
 
 def utc_now() -> datetime:
-    """Return the real time now in UTC"""
+    """Return the real time now in UTC
+
+    Returns:
+        A timezone-aware datetime
+    """
     return datetime.now(timezone.utc)
 
 def next_tick(now: datetime, cycle_seconds: int) -> datetime:
@@ -36,7 +39,14 @@ def next_tick(now: datetime, cycle_seconds: int) -> datetime:
     return datetime.fromtimestamp((math.floor(seconds / cycle_seconds) + 1) * cycle_seconds, tz=timezone.utc)
 
 def ny_date(now: datetime) -> date:
-    """Return the New York date of a timezone-aware time"""
+    """Return the New York date of a timezone-aware time
+
+    Parameters:
+        now (datetime): Timezone-aware time
+
+    Returns:
+        The New York date
+    """
     return now.astimezone(NEW_YORK).date()
 
 def daily_due(now: datetime, at: time, last_day: date | None) -> bool:
@@ -54,8 +64,9 @@ def daily_due(now: datetime, at: time, last_day: date | None) -> bool:
     return local.time() >= at and local.date() != last_day
 
 def calendar_range(today: date, strategies: list, margin_days: int, days_ahead: int, *, trading_days: int = 0) -> tuple:
-    """Return the dates to fetch the trading calendar for, back far enough for every strategy's lookback, the
-    features' candles and trading_days
+    """Return the dates to fetch the trading calendar for
+
+    Back far enough for every strategy's lookback, the features' candles and trading_days.
 
     A strategy whose time frame is unknown is left out here; load_strategies skips it with its reason.
 

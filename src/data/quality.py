@@ -119,9 +119,8 @@ def count_empty(df: pd.DataFrame) -> int:
 def stale_timestamp(df: pd.DataFrame, time_frame: str, as_of: datetime, stale_after_candles: int, calendar: dict):
     """Return the last candle's time if too many newer closed candles are missing
 
-    Counts the candles that should exist after the last one and have closed by as_of,
-    using the calendar, so Friday's last candle isn't stale on Monday morning.
-    as_of is the data clock, so the plan's normal lag isn't stale.
+    Counts by the calendar, so Friday's last candle isn't stale on Monday morning; as_of is the data clock, so the
+    plan's normal lag isn't stale.
 
     Parameters:
         df (DataFrame): One ticker's candles with COLUMNS
@@ -144,7 +143,7 @@ def stale_timestamp(df: pd.DataFrame, time_frame: str, as_of: datetime, stale_af
 def lag_seconds(df: pd.DataFrame, time_frame: str, now: datetime, calendar: dict):
     """Return the seconds between the last candle's end and the real now
 
-    Includes the plan's lag on purpose; it's saved with market_data_plan so the two read together.
+    Includes the plan's lag, so read it with market_data_plan.
 
     Parameters:
         df (DataFrame): One ticker's candles with COLUMNS

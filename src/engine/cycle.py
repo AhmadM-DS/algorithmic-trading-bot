@@ -1,7 +1,6 @@
 """
 cycle.py
-Run one trading cycle on one database connection: settle orders, rebuild the risk snapshot, reconcile, run exits,
-then run the strategies that are due
+Run one trading cycle on one database connection: settle orders, the risk snapshot, exits, then due strategies
 """
 
 #Standard Library
@@ -90,7 +89,11 @@ class _Tally:
     errors: int = 0
 
     def add(self, run: StrategyRun):
-        """Add the strategy run's counts"""
+        """Add the strategy run's counts
+
+        Parameters:
+            run (StrategyRun): The cycle's strategy run
+        """
         self.tickers_checked += run.tickers_checked
         self.tickers_bad += run.tickers_bad
         self.errors += run.errors
@@ -158,8 +161,7 @@ def _finish(inputs: CycleInputs, timer, tally: _Tally) -> CycleReport:
     return timer.finish(tally.tickers_checked, tally.tickers_bad, tally.errors)
 
 def _forget_retired(state: CycleState, active: dict):
-    """Close silently the failures of strategies (and time frames) no longer running, so each alerts again if it
-    comes back failing"""
+    """Close silently the failures of strategies and time frames no longer running"""
     state.error_watch.forget_others(set(active))
     for key in list(state.step_watch.failing):
         if isinstance(key, SignalKey) and key.strategy not in active:
@@ -189,8 +191,20 @@ class _Cycle:
     reviewed: ReviewRun | None = None
 
     def step(self, name: str, action, default=None, key=None):
-        """Run one cycle step so its bug can't stop the steps after it: a failure rolls back, is counted and alerted
-        once until the step works again, and default is returned; a lost connection is raised"""
+        """Run one cycle step so its bug can't stop the steps after it
+
+        A failure rolls back, is counted and alerted once until the step works again, and default is returned; a lost
+        connection is raised.
+
+        Parameters:
+            name (str): The step's name, for messages
+            action (callable): The step
+            default (object): What a failed step returns
+            key (object): The step watch's key; name when None
+
+        Returns:
+            What action returned, or default
+        """
         key = name if key is None else key
         try:
             result = action()
@@ -251,9 +265,7 @@ class _Cycle:
         self.step("entry_model_alerts", self._report_entry_model)
 
     def _due(self) -> _Due:
-        """Return the due strategies ((Strategy, strategy_id) for each active, runnable strategy whose time frame
-        closed a new candle) with the candle each is due on, {strategy_id: mode} of every active strategy (for the
-        sells that can't be reviewed) and {name: time frame} of the active, runnable ones"""
+        """Return the due strategies with their candles, every active strategy's mode and the runnable time frames"""
         as_of = data_now(self.inputs.now, self.inputs.profile)
         plan = _Due(active={})
         for row in get_active_strategies(self.conn):
@@ -272,11 +284,7 @@ class _Cycle:
         return plan
 
     def _snapshot(self) -> tuple:
-        """Return (this cycle's risk snapshot, None), or (None, the RiskStateUnavailable) counted as one error; its
-        events are recorded in their own step, so a failed record never throws a good snapshot away
-
-        One alert per outage and one on recovery. Without a snapshot no buy goes out; exits and sells still run.
-        """
+        """Return (the risk snapshot, None) or (None, the error); without one no buy goes out, sells still run"""
         try:
             context = build_context(self.conn, self.inputs.broker, self.inputs.now, self.inputs.trading_mode,
                                     failed_writes=self.state.failed_writes)
@@ -340,8 +348,7 @@ class _Cycle:
         self.state.step_watch.recovered("order_facts", "Order facts can be read again.", self.warn)
 
     def _report_share_count(self):
-        """Alert where this cycle's share count came from when that changed, last so a slow alert never delays a sell;
-        while a count failure is open and no sell read the counts, Alpaca is asked once"""
+        """Alert a change in where the share count came from, after the sells; ask Alpaca once while a count fails"""
         if self.book is None:
             return
         if self.state.share_watch.failing() and self.book.source is None:
@@ -355,8 +362,7 @@ class _Cycle:
             self.warn(message)
 
     def _report_features(self, run: StrategyRun):
-        """Alert the features (and the market candles they need) that started or stopped failing, last so a slow
-        alert never delays a sell"""
+        """Alert the features (and market candles) that started or stopped failing, after the sells"""
         for message in self.state.feature_watch.update(run.candidates, run.fetched):
             self.warn(message)
         report_gaps(run, self.state.fetch_watch, self.state.snapshot_watch, self.warn)
@@ -374,8 +380,7 @@ class _Cycle:
         return self._review(run.candidates, stamp)
 
     def _forget_quiet_signals(self, run: StrategyRun):
-        """Close, without an alert, each failing signal whose strategy ran this cycle and didn't make that signal
-        again, so its next failure alerts again (as ErrorWatch does for a ticker that leaves the list)"""
+        """Close silently each failing signal whose strategy ran and didn't make it again, so a new failure alerts"""
         made = {(candidate.strategy, candidate.signal.ticker) for candidate in run.candidates}
         for key in list(self.state.step_watch.failing):
             if isinstance(key, SignalKey) and key.strategy in run.fetched and (key.strategy, key.ticker) not in made:
@@ -387,23 +392,20 @@ class _Cycle:
             self.state.last_candle[name] = self.plan.candles[name]
 
     def _remember_candles(self, run: StrategyRun):
-        """Record the candle each fetched strategy was due on, once the signals step finished; if that whole step
-        failed, the candle runs again next tick, except for a strategy whose buy already went out (remembered just
-        before it was sent, so a rerun can't send it twice; a sell's rerun can't, so it's never remembered early).
-        One signal that failed inside the step isn't retried: it waits for the strategy's next signal."""
+        """Record each due candle after the signals step; a failed step reruns it, except for a buy already sent"""
         for strategy, _ in self.plan.due:
             if strategy.NAME in run.fetched:
                 self._remember(strategy.NAME)
 
     def _review(self, candidates: list, stamp: SignalStamp) -> bool:
-        """Review, save and act on the signals; without order facts, drop the buys and send the sells through the
-        no-snapshot sell path"""
+        """Review, save and act on the signals; without order facts, drop the buys and send the sells unreviewed"""
         inputs, state = self.inputs, self.state
         send_order = make_act(broker=inputs.broker, book=self.book, now=inputs.now, exit_watch=state.exit_watch,
                               failed_writes=state.failed_writes)
 
         def act(conn, approved, context):
             if approved.candidate.signal.side == "buy":
+                # Remembered before the send, so a rerun of this candle can never send the buy twice
                 self._remember(approved.candidate.strategy)
             return send_order(conn, approved, context)
 

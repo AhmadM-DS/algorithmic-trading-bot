@@ -27,16 +27,17 @@ ENTRY_MODEL_SKIP = "entry_model"
 
 @dataclass(frozen=True)
 class Approved:
-    """A signal that risk and the pre-order checks approved, ready for its order; signal_id is None only for a
-    sell whose signal couldn't be saved (a sell still goes out)"""
+    """A signal risk and the pre-order checks approved, ready for its order
+
+    signal_id is None only for a sell whose signal couldn't be saved (a sell still goes out).
+    """
     candidate: Candidate
     review: OrderReview
     signal_id: int | None
 
 @dataclass
 class ReviewRun:
-    """What the review step did: the errors it counted, whether it got as far as building the order facts, how many
-    buys the entry model scored and the errors it raised (alerted by the cycle after the sells)"""
+    """What the review step did: errors, whether it built the order facts, the entry model's scores and errors"""
     errors: int = 0
     facts_tried: bool = False
     scored: int = 0
@@ -44,11 +45,30 @@ class ReviewRun:
 
 def sells_in_order(candidates: list) -> list:
     """Return the sell candidates by strategy, then ticker; never touches the buy order, so a bad setting can't stop a
-    sell"""
+    sell
+
+    Parameters:
+        candidates (list): This cycle's Candidates
+
+    Returns:
+        The sells, in order
+    """
     return sorted((c for c in candidates if c.signal.side == "sell"), key=lambda c: (c.strategy, c.signal.ticker))
 
 def build_facts(conn, data_client, now: datetime, calendar: dict, tickers: list, profile: dict):
-    """Build the order facts; a bug building them is raised as OrderFactsUnavailable"""
+    """Build the order facts; a bug building them is raised as OrderFactsUnavailable
+
+    Parameters:
+        conn (Connection): An open database connection
+        data_client (StockHistoricalDataClient): For the latest prices
+        now (datetime): The real time now, timezone-aware
+        calendar (dict): Trading days from market_calendar.get_calendar
+        tickers (list): The tickers of this cycle's buy signals
+        profile (dict): The market data profile
+
+    Returns:
+        The OrderFacts
+    """
     try:
         return build_order_facts(conn, data_client, now, calendar, tickers, profile)
     except (OrderFactsUnavailable, pyodbc.Error):
@@ -58,8 +78,7 @@ def build_facts(conn, data_client, now: datetime, calendar: dict, tickers: list,
         raise OrderFactsUnavailable(f"building them failed: {type(error).__name__}: {error}") from error
 
 def _record_prices(conn, facts, watch: ChangeLog, alert, result: "ReviewRun"):
-    """Save the latest-price outage state; a failed save is counted, alerted once until it works again, and never
-    stops the review (sells above all)"""
+    """Save the latest-price outage state; a failed save is counted and alerted once, never stopping the review"""
     try:
         record_price_state(conn, facts, alert)
     except pyodbc.Error as error:
@@ -173,12 +192,7 @@ def review_candidates(conn, data_client, candidates: list, context: RiskContext,
 
 def _one(conn, candidate: Candidate, context: RiskContext, facts, stamp: SignalStamp, failed_writes: set, alert,
          act) -> RiskContext:
-    """Review, save and (if approved) act on one signal (a buy already scored by the entry model); return the
-    context for the next one
-
-    Raises:
-        _OrderStepFailed if act raised (a lost connection is raised as it is, so the cycle ends)
-    """
+    """Review, save and act on one signal; return the next context, or raise _OrderStepFailed (lost connection as is)"""
     signal = candidate.signal
     request = RiskRequest(signal=signal, strategy_id=candidate.strategy_id, price=signal.entry_price)
     review = review_order(request, context, facts)

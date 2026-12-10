@@ -20,9 +20,9 @@ SESSION_TIME_FRAMES = ("1Day", "1Week", "1Month")
 def get_calendar(trading_client, start: date, end: date) -> dict:
     """Return the trading days between two dates with their open and close times
 
-    One API call; fetch once a day, not every cycle. Days the market is closed
-    (weekends, holidays) aren't in the result. end must reach at least ~35 days past
-    today, or the current week's and month's candles look closed too early.
+    One API call; fetch once a day, not every cycle. Days the market is closed (weekends, holidays) aren't in the
+    result. end must reach at least ~35 days past today, or the current week's and month's candles look closed too
+    early.
 
     Parameters:
         trading_client (TradingClient): Alpaca trading client from alpaca_client.py

@@ -1,7 +1,6 @@
 """
 entry.py
-The entry slot in the engine: score each buy just before its review, and alert once when the entry model starts
-failing and once when it scores a buy again
+The entry slot in the engine: score each buy just before its review, and alert when the model fails or recovers
 """
 
 #Standard Library
@@ -19,8 +18,7 @@ KEY = "entry_model"
 def score(candidate: Candidate, entry_model, result) -> Candidate:
     """Return the buy with the entry model's Verdict, counting it (and its error) in the review's result
 
-    ml.screen_entry never raises, so scoring can't stop a review. Only buys are scored; the caller never passes a
-    sell.
+    Never raises, so scoring can't stop a review. Only buys are scored; the caller never passes a sell.
 
     Parameters:
         candidate (Candidate): A buy

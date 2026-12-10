@@ -9,9 +9,12 @@ from datetime import datetime, timedelta
 
 @dataclass(frozen=True)
 class Closing:
-    """One position the bot is closing: why, since when (naive UTC, the stuck-close clock), the signal that asked for
-    it (None for exits), when that signal handed it over (naive UTC) and whether the close started cancelling its
-    orders (touched: its stop and target may be gone)"""
+    """One position the bot is closing
+
+    Why, since when (naive UTC, the stuck-close clock), the signal that asked for it (None for exits), when that
+    signal handed it over (naive UTC) and whether the close started cancelling its orders (touched: its stop and
+    target may be gone).
+    """
     exit_reason: str
     since: datetime
     signal_id: int | None = None
@@ -19,12 +22,11 @@ class Closing:
     touched: bool = False
 
 class ExitWatch:
-    """What the exits remember between cycles; the engine keeps one for as long as it runs
+    """What the exits remember between cycles
 
-    Lost on a restart. A close that already sent a sell is found again from the database (end-of-day positions,
-    earlier-day leftovers and sells already tried), so only its stuck-close clock restarts; a signal sell handed
-    to the sweep before any sell was sent lives only here, so a restart loses it (the strategy signals again, or
-    a day position closes at the end of the day).
+    Lost on a restart: a close that already sent a sell is found again from the database, so only its stuck-close
+    clock restarts; a signal sell handed to the sweep before any sell was sent is lost (the strategy signals again,
+    or a day position closes at the end of the day).
     """
 
     def __init__(self):
@@ -33,8 +35,9 @@ class ExitWatch:
         self._sent = set()
 
     def start(self, position_id: int, exit_reason: str, now: datetime, signal_id: int | None = None):
-        """Start the clock on a close; one already running keeps its first reason and time, and takes a newer signal
-        with its handoff time
+        """Start the clock on a close
+
+        One already running keeps its first reason and time, and takes a newer signal with its handoff time.
 
         Parameters:
             position_id (int): The position being closed

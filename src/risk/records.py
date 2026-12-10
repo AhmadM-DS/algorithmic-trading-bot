@@ -17,8 +17,7 @@ from storage.risk import insert_risk_decision, insert_risk_decision_parameter
 def record_risk_events(conn, context: RiskContext, notify=send) -> int:
     """Save a bot_events row for each state that started this cycle, then send its alert once
 
-    The row is what locks a halt and stops the alert repeating next cycle, so the alerts go out only after
-    the commit.
+    The row locks a halt and stops its alert repeating; the alerts go out only after the commit.
 
     Parameters:
         conn (Connection): An open database connection; this function commits
@@ -42,7 +41,7 @@ def record_risk_events(conn, context: RiskContext, notify=send) -> int:
 def save_risk_decision(conn, signal_id: int, request: RiskRequest, decision: Decision, context: RiskContext) -> int:
     """Save what risk knew when it decided a signal, with every parameter it used
 
-    Called once the signal is saved. Doesn't commit, so the signal and its decision commit together.
+    Doesn't commit: the signal and its decision commit together.
 
     Parameters:
         conn (Connection): An open database connection

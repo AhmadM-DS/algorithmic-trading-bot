@@ -31,8 +31,10 @@ CRASH = "crash"
 OPEN, CLOSED = "open", "closed"
 
 class WatchdogLog:
-    """The watchdog's memory between runs: one JSON line per alert sent ({"day", "key", "state", "at"}), only
-    appended to. A file that can't be read or written is logged, never raised: the checks still run"""
+    """The watchdog's memory between runs: one appended JSON line per alert sent ({"day", "key", "state", "at"})
+
+    A file that can't be read or written is logged, never raised: the checks still run.
+    """
 
     def __init__(self, path: Path = LOG_DIR / "watchdog.log"):
         self.path = Path(path)
@@ -69,8 +71,16 @@ class WatchdogLog:
         return keys
 
     def record(self, day: date, key: str, state: str, at: datetime):
-        """Append one change: key opened (alerted) or closed (recovered) on day; a failed write is only logged (the
-        alert goes out again next run)"""
+        """Append one change: key opened (alerted) or closed (recovered) on day
+
+        A failed write is only logged; the alert goes out again next run.
+
+        Parameters:
+            day (date): Today in New York
+            key (str): What changed, e.g. "bot"
+            state (str): OPEN or CLOSED
+            at (datetime): When it changed, timezone-aware
+        """
         line = json.dumps({"day": day.isoformat(), "key": key, "state": state, "at": at.isoformat()}) + "\n"
         try:
             self._append(line)
@@ -98,15 +108,24 @@ def _process_check(process: str, newest: datetime | None, now: datetime, stale_m
     return None, back
 
 def in_window(now: datetime, settings) -> bool:
-    """Return True on a weekday between WATCHDOG_START and WATCHDOG_END (both included), New York time"""
+    """Check whether now is a weekday between WATCHDOG_START and WATCHDOG_END (both included), New York time
+
+    Parameters:
+        now (datetime): The time now, timezone-aware
+        settings (WatchdogSettings): From check_watchdog_settings
+
+    Returns:
+        True inside the window
+    """
     local = now.astimezone(NEW_YORK)
     return local.weekday() < 5 and settings.start <= local.time().replace(second=0, microsecond=0) <= settings.end
 
 def watch(now: datetime, settings, *, read_heartbeats, log: WatchdogLog, notify, problems=(),
           save_problems=lambda problems: None):
-    """Check each process's newest heartbeat once and alert critical on a change; a change is written to the log only
-    after its alert was posted, so a failed post is sent again at the next check. A check that runs closes an open
-    crash alert
+    """Check each process's newest heartbeat once and alert critical on a change
+
+    A change is written to the log only after its alert was posted, so a failed post is sent again at the next check.
+    A check that runs closes an open crash alert.
 
     Parameters:
         now (datetime): The time now, timezone-aware
@@ -151,22 +170,28 @@ def _read_heartbeats() -> dict:
         conn.close()
 
 def save_problems(problems: list, connect=get_connection):
-    """Save each problem as a settings_problem row under the watchdog (best effort: a failure is only logged)"""
+    """Save each problem as a settings_problem row under the watchdog; a failure is only logged
+
+    Parameters:
+        problems (list): The setting and routing problems
+        connect (callable): Opens a database connection, like get_connection
+    """
     for problem in problems:
         record_event(Reporter(connect=connect), SETTINGS_PROBLEM, problem, process=PROCESS)
 
 def run(argv: list, *, now=utc_now, raw: dict | None = None, enter=enter_environment,
         configure=configure_notifications, read=_read_heartbeats, notify=send, log: WatchdogLog | None = None,
         save_problems=save_problems) -> int:
-    """Run one check: outside the window exit at once, touching nothing; inside it enter the environment (identity
-    checks, exit 78), set up Discord without a failed-message file, then watch
+    """Run one check: outside the window exit at once, touching nothing; inside it enter the environment, then watch
+
+    An identity problem exits with 78. Discord is set up without a failed-message file.
 
     Parameters:
         argv (list): The command-line arguments after the program name (--env dev|test|prod)
         now (callable): The clock
         raw (dict | None): The settings to check; None reads constants.py
-        enter (callable): enter_environment or a fake
-        configure (callable): notifications.configure or a fake
+        enter (callable): Enters the environment, like enter_environment
+        configure (callable): Sets up Discord, like notifications.configure
         read (callable): Reads the newest heartbeats
         notify (callable): Sends (kind, message), True when posted
         log (WatchdogLog | None): Where the alerts are remembered; logs/watchdog.log by default
@@ -189,15 +214,14 @@ def run(argv: list, *, now=utc_now, raw: dict | None = None, enter=enter_environ
     return 0
 
 def main(argv=None, *, run_check=run, now=utc_now, log: WatchdogLog | None = None, report=report_crash) -> int:
-    """Run one check; a crash is reported (alert and bot_crashed row) once a day until a check runs again, since
-    Task Scheduler starts the watchdog again every few minutes
+    """Run one check; a crash is reported (alert and bot_crashed row) once a day until a check runs again
 
     Parameters:
         argv (list | None): The command-line arguments; None reads sys.argv
-        run_check (callable): run or a fake
+        run_check (callable): Runs one check, like run
         now (callable): The clock
         log (WatchdogLog | None): Where the open crash alert is remembered; logs/watchdog.log by default
-        report (callable): report_crash or a fake
+        report (callable): Reports a crash, like report_crash
 
     Returns:
         The exit code

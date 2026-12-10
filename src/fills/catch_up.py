@@ -18,8 +18,7 @@ from storage.fills import fill_seen, get_last_event_time, get_open_orders, get_u
 
 @dataclass
 class CatchUpResult:
-    """What one catch-up found: new fills, order status changes, retried fills, fills kept raw only (options),
-    and the alerts they raised"""
+    """What one catch-up found: new fills, status changes, retried fills, fills kept raw only, and their alerts"""
     fills: int = 0
     status_changes: int = 0
     retried: int = 0
@@ -28,6 +27,11 @@ class CatchUpResult:
 
     @property
     def found_anything(self) -> bool:
+        """Check whether the catch-up found or retried anything
+
+        Returns:
+            True when any fill, status change, retry or raw-only fill was found
+        """
         return bool(self.fills or self.status_changes or self.retried or self.untracked)
 
 def catch_up_start(conn, now: datetime, margin_seconds: int = CATCH_UP_MARGIN_SECONDS) -> datetime:
@@ -81,12 +85,10 @@ def _activity_order(activity) -> str:
 def catch_up(conn, broker, now: datetime, wait_seconds: int = UNKNOWN_ORDER_WAIT_SECONDS) -> CatchUpResult:
     """Record what the stream missed, then retry unfinished fills
 
-    1. Fills: Alpaca's FILL activities since catch_up_start; each one not saved yet goes through the same
-       code as a stream fill (saved raw as "catch_up_fill", then handled). One that can't be read is logged and
-       skipped; the end-of-day audit saves it as a failure and alerts it.
-    2. Statuses: every order not in a final status is looked up; a changed status or filled quantity is
-       saved raw as "catch_up_status" and handled (this finds legs canceled or expired while not listening).
-    3. Retry: saved fills with no trades row yet are handled again.
+    Every FILL activity since catch_up_start not saved yet, and every changed status or filled quantity of an order
+    not in a final status, is saved raw ("catch_up_fill", "catch_up_status") and handled like a stream message. Then
+    saved fills with no trades row yet are handled again. A fill that can't be read is logged and skipped (the
+    end-of-day audit saves it as a failure and alerts it).
 
     Parameters:
         conn (Connection): An open database connection; commits as it goes

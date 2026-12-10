@@ -1,7 +1,6 @@
 """
 audit.py
-Read and write what the end-of-day audit needs: account_activities, audit_log, audit_failures and the trades,
-orders and cash it compares
+Read and write what the end-of-day audit needs and compares
 """
 
 #Standard Library
@@ -19,8 +18,7 @@ COUNT_COLUMNS = ("fills_at_alpaca", "fills_in_db", "missing_in_db", "missing_at_
 def insert_activity(conn, record: dict) -> bool:
     """Save one account activity unless it's already saved
 
-    The catch-up and the late-activity lookback pull the same days again, so a repeat is normal and skipped quietly.
-    Doesn't commit.
+    A repeat is normal and skipped quietly. Doesn't commit.
 
     Parameters:
         conn (Connection): An open database connection
@@ -84,7 +82,7 @@ def count_catch_up_fills(conn, start: datetime, end: datetime) -> int:
 def count_audit_fills(conn, start: datetime, end: datetime) -> int:
     """Count the fills audits recorded (saved as "audit_fill" and now in trades) that happened between two times
 
-    Counted from what was saved, so a run after a failed save still reports the fills an earlier run recorded.
+    Counted from what was saved, so a later run still reports the fills an earlier run recorded.
 
     Parameters:
         conn (Connection): An open database connection
@@ -142,8 +140,6 @@ def get_database_shares(conn) -> dict:
 def get_cash_baseline(conn) -> dict | None:
     """Return the newest audit run whose cash check passed: the starting point of the cash check
 
-    Starting from the newest passing run, not the first, keeps small rounding differences from adding up.
-
     Parameters:
         conn (Connection): An open database connection
 
@@ -165,11 +161,7 @@ def get_cash_movements(conn, baseline_audit_id: int) -> dict:
     """Return the cash the database knows moved since the cash check's starting run, in three parts
 
     trades: every fill after the run (sells add, buys subtract). activities: non-fill activities (fees, deposits,
-    dividends) saved after the run, since Alpaca's cash moves when they post, which only a later pull shows.
-    adjustments: the cash_adjustments rows the owner entered after the run (one entered before it was already in
-    the cash the run read, or the run's cash check wouldn't have passed). Times are compared in SQL, at the
-    column's full 100 ns precision: Python's datetime would drop the last digit and count an activity saved in the
-    same tick as the run.
+    dividends) saved after the run. adjustments: the cash_adjustments rows the owner entered after the run.
 
     Parameters:
         conn (Connection): An open database connection
@@ -382,8 +374,7 @@ def resolve_audits(conn, audit_ids: list) -> int:
     return cursor.rowcount
 
 def _decided_later(kinds: tuple) -> str:
-    """Return SQL leaving out failures f of these kinds that a later run with the now checks no longer found on that
-    ticker"""
+    """Return SQL leaving out failures f of these kinds that a later run's now checks no longer found"""
     if not kinds:
         return ""
     return (f" AND NOT (f.kind IN ({', '.join('?' * len(kinds))}) AND EXISTS ("
@@ -418,8 +409,7 @@ def get_open_failure_tickers(conn, exclude_kinds: tuple = (), latest_check_kinds
 def get_first_activity_time(conn) -> datetime | None:
     """Return the oldest saved fill, order or Alpaca event, where the audit's catch-up starts
 
-    Orders and events (by Alpaca's time, else when saved) count too, so a first day whose fills the stream all
-    missed is still audited.
+    Orders and events count by Alpaca's time, else when they were saved.
 
     Parameters:
         conn (Connection): An open database connection

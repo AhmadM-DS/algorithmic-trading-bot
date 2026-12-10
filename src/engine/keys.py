@@ -8,17 +8,18 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class SignalKey:
-    """One strategy's signal in one ticker failing, in the step watch: its review ("review") or its sell without a
-    snapshot ("sell")"""
+    """One strategy's signal in one ticker failing, in the step watch: its review or its sell without a snapshot"""
     kind: str
     strategy: str
     ticker: str
 
 @dataclass(frozen=True)
 class TimeFrameKey:
-    """One time frame's work failing: its candle fetch ("fetch"), its run ("run"), its data_health save
-    ("data_health") or the market's candles missing from its fetch ("market") in the fetch watch, or one ticker's data
-    check ("data_check") in the data check watch"""
+    """One time frame's work failing, in the fetch watch or the data check watch
+
+    In the fetch watch: its candle fetch ("fetch"), its run ("run"), its data_health save ("data_health") or the
+    market's candles missing from its fetch ("market"); in the data check watch, one ticker's data check ("data_check").
+    """
     kind: str
     time_frame: str
     ticker: str | None = None

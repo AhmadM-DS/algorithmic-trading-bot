@@ -1,7 +1,6 @@
 """
 main.py
-Start the trading bot: boot it (environment from --env dev|test|prod, startup record, the wait for its Alpaca keys),
-build its clients and strategies, then run until Ctrl+C or SIGTERM
+Start the trading bot and run it until Ctrl+C or SIGTERM
 """
 
 #Standard Library
@@ -19,6 +18,11 @@ from watchlist import screen
 PROCESS = "bot"
 
 def main(argv=None):
+    """Run the bot; an error that escapes is reported, then raised
+
+    Parameters:
+        argv (list | None): The command-line arguments (--env dev|test|prod); None reads sys.argv
+    """
     install_excepthook()
     try:
         _run(sys.argv[1:] if argv is None else argv)
@@ -28,8 +32,7 @@ def main(argv=None):
 
 def _run(argv: list, *, start=boot, build_trading=create_alpaca_trading_client, build_data=create_alpaca_shd_client,
          run=run_bot, install=install_stop_handlers, strategy_classes=ALL):
-    """Boot the bot with its stop flag, then build the clients for the booted account and run it; a stop during the
-    wait for the keys ends here (boot recorded it)"""
+    """Boot the bot, build its clients for the booted account and run it; a stop while waiting for the keys ends here"""
     stop = StopFlag()
     install(stop)
     strategies, problems = build_strategies(strategy_classes)

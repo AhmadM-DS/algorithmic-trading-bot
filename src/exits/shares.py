@@ -11,16 +11,14 @@ from logger import trades_log
 class ShareBook:
     """Alpaca's share counts for one cycle, shared by every sell in it (the exit sweep's and the signal sells)
 
-    Read from Alpaca the first time a count is needed; if Alpaca can't answer (or its answer can't be read), the
-    fallback (the risk snapshot's, read earlier this cycle) is used, else there's no count. Every sell sent lowers
-    it, because Alpaca's count doesn't drop until the sell fills, so no two sells in a cycle sell the same shares.
-    A ticker is spent while a sell of it is on its way and not yet counted (sending, then sold): if that close
-    fails partway, a sell may be out that the count wasn't lowered for, so its count stays unknown (not zero) and
-    nothing more of it is sold this cycle; its positions are left for the next sweep. A close that fails before
-    anything was sent leaves the count right, so the ticker's other positions still close.
+    Read from Alpaca the first time a count is needed, else the fallback (the risk snapshot's), else there's no
+    count. Every sell sent lowers it, so no two sells in a cycle sell the same shares. A ticker is spent while a
+    sell of it is on its way and not yet counted (sending, then sold): if that close fails partway, its count stays
+    unknown (not zero) and nothing more of it is sold this cycle; its positions wait for the next sweep. A close
+    that fails before anything was sent leaves the count right, so the ticker's other positions still close.
 
     Once a count was needed, source says where it came from ("alpaca", "snapshot" or "none"; None before) and
-    problem why Alpaca's wasn't used, so the cycle can alert the change.
+    problem why Alpaca's wasn't used.
     """
 
     def __init__(self, broker, fallback: dict | None = None):
@@ -29,27 +27,53 @@ class ShareBook:
         self.source, self.problem = None, None
 
     def unusable(self, ticker: str) -> str | None:
-        """Return why the ticker can't be sold from the count this cycle: "spent", "broker_unavailable" (no
-        count), or None if it can"""
+        """Return why the ticker can't be sold from the count this cycle
+
+        Parameters:
+            ticker (str): The ticker
+
+        Returns:
+            "spent", "broker_unavailable" (no count), or None if it can be sold
+        """
         if ticker in self.spent:
             return "spent"
         return "broker_unavailable" if self._read() is None else None
 
     def available(self, ticker: str) -> int | None:
-        """Return the ticker's count (0 if Alpaca holds none), or None if it's unusable"""
+        """Return the ticker's count
+
+        Parameters:
+            ticker (str): The ticker
+
+        Returns:
+            The shares (0 if Alpaca holds none), or None if the count is unusable
+        """
         return None if self.unusable(ticker) else self.counts.get(ticker, 0)
 
     def check(self) -> str:
-        """Read the counts if no sell asked for them yet (Alpaca once per cycle) and return where they came from"""
+        """Read the counts if no sell asked for them yet (Alpaca once per cycle)
+
+        Returns:
+            Where they came from: "alpaca", "snapshot" or "none"
+        """
         self._read()
         return self.source
 
     def sending(self, ticker: str):
-        """Mark a sell of the ticker as on its way: the ticker is spent until sold confirms how much went out"""
+        """Mark a sell of the ticker as on its way: the ticker is spent until sold confirms how much went out
+
+        Parameters:
+            ticker (str): The ticker
+        """
         self.spent.add(ticker)
 
     def sold(self, ticker: str, quantity: int):
-        """Count a sell that's out (0 if Alpaca refused it) and lift the sending mark"""
+        """Count a sell that's out and lift the sending mark
+
+        Parameters:
+            ticker (str): The ticker
+            quantity (int): The shares sent; 0 if Alpaca refused the sell
+        """
         counts = self._read()
         counts[ticker] = counts.get(ticker, 0) - quantity
         self.spent.discard(ticker)

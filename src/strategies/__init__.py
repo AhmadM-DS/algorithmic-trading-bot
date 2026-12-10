@@ -1,7 +1,6 @@
 """
 strategies
-The Strategy base class, the Signal it returns, loading strategies at startup, and ALL: every strategy class the bot
-runs
+Trading strategies: closed candles in, a buy or sell signal out, checked and loaded at startup
 """
 
 #Local Imports

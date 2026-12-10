@@ -52,8 +52,7 @@ class StreamUpkeep:
                 self.reported_day = ny_date(now)
 
     def _heartbeat(self, now: datetime):
-        """Save the fill stream's heartbeat (queries wait at most HEALTH_QUERY_SECONDS); alert once when it can't be
-        saved and once when it can again"""
+        """Save the fill stream's heartbeat; alert once when it can't be saved and once when it can again"""
         alert = lambda message: self.notify("critical", message)
         try:
             conn = self.connect()

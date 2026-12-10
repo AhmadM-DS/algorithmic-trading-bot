@@ -1,7 +1,6 @@
 """
 events.py
-Write to the bot_events table, and read each process's last start, stop and crash, the last digest of each
-kind and each strategy's last mode
+Write to the bot_events table and read the newest rows of some kinds
 """
 
 #Standard Library
@@ -22,8 +21,10 @@ SCREENED_EVENT = "watchlist_screened"
 
 @dataclass(frozen=True)
 class LifecycleEvent:
-    """One start, stop or crash row: its id (which came first), when it happened (UTC), its details and, on a start,
-    the commit it ran"""
+    """One start, stop or crash row
+
+    The higher event_id came later; occurred_at is UTC; git_commit is set on a start.
+    """
     event_id: int
     occurred_at: datetime
     details: str | None
@@ -50,8 +51,9 @@ def insert_bot_event(conn, event_type: str, details: str | None = None, strategy
     db_log.debug(f"bot_events saved: {event_type} (strategy_id {strategy_id}, process {process})")
 
 def last_lifecycle_events(conn, process: str) -> dict:
-    """Return a process's newest start, stop and crash rows (rows saved before migration 017 have no process and
-    are left out). The ids say which came first; occurred_at is the database's clock.
+    """Return a process's newest start, stop and crash rows
+
+    Rows with no process are left out. occurred_at is the database's clock.
 
     Parameters:
         conn (Connection): An open database connection

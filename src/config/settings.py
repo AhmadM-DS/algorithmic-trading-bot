@@ -4,7 +4,6 @@ Settings shared across modules: the trading modes, the settings-file values to m
 check
 """
 
-#Custom Exception for a setting that can't be used
 class SettingsError(Exception):
     """Raised when a setting has a value the code can't use"""
 

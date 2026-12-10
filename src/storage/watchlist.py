@@ -179,7 +179,7 @@ def set_ticker_active(conn, ticker: str, active: bool):
     db_log.info(f"tickers: {ticker} is_active = {int(active)}")
 
 def screened_detail(day: date, run_minute: int, hits: int, screener_version: str, skipped: str = "") -> str:
-    """Return the watchlist_screened detail for one screener run; get_screened_runs reads its run back
+    """Return the watchlist_screened detail for one screener run
 
     Parameters:
         day (date): The New York trading date
@@ -216,6 +216,13 @@ def get_screened_runs(conn, day: date) -> frozenset:
     return frozenset(runs)
 
 def read_run(detail: str) -> int | None:
-    """Return the run a screened_detail names, or None for a detail that doesn't name one"""
+    """Return the run a screened_detail names
+
+    Parameters:
+        detail (str): A watchlist_screened detail
+
+    Returns:
+        The run minute, or None for a detail that doesn't name one
+    """
     match = RUN_DETAIL.match(detail)
     return int(match.group(1)) if match else None

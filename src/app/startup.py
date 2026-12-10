@@ -1,7 +1,6 @@
 """
 startup.py
-Start a process (settings check, notifications, startup record, health reader), run the bot's startup steps and
-loop, and record the stop; nothing here stops the bot on a bad setting or a failed step
+Start a process, run the bot's startup steps and loop, and record the stop; never stops on a bad setting
 """
 
 #Standard Library
@@ -40,10 +39,10 @@ UNKNOWN_COMMIT = "unknown"
 GIT_TIMEOUT_SECONDS = 10
 
 def read_git_commit(run=subprocess.run, repo_dir: Path = REPO_DIR) -> str:
-    """Return the checked-out commit, read once at startup and saved on every signal
+    """Return the checked-out commit
 
     Parameters:
-        run (callable): subprocess.run or a fake
+        run (callable): Runs a command, like subprocess.run
         repo_dir (Path): The repository folder
 
     Returns:
@@ -62,8 +61,7 @@ def read_git_commit(run=subprocess.run, repo_dir: Path = REPO_DIR) -> str:
 
 @dataclass(frozen=True)
 class Reporter:
-    """Where a process records bot_events rows and sends messages before its Services exist (e.g. while it waits
-    for its Alpaca keys)"""
+    """Where a process records bot_events rows and sends messages before its Services exist"""
     connect: object = get_connection
     notify: object = send
 
@@ -102,8 +100,8 @@ def start_process(process: str, env: Environment, *, token: str | None, git_comm
         raw (dict | None): The settings to check; None reads constants.py
         extra_problems (iterable): Problems found before this (a strategy class that couldn't be built, a missing
             secret, a secret left in the settings file)
-        configure (callable): notifications.configure or a fake
-        start_monitor (callable): monitoring.start or a fake
+        configure (callable): Sets up notifications, like notifications.configure
+        start_monitor (callable): Starts the health reader, like monitoring.start
         routes (dict): DISCORD_ROUTES
 
     Returns:
@@ -139,8 +137,7 @@ def start_process(process: str, env: Environment, *, token: str | None, git_comm
 
 def report_crash(process: str, error: Exception, notify=partial(send, "critical"), connect=get_connection,
                  entered=environment_entered):
-    """Alert an error that escaped a process's main(), then save a bot_crashed row (best effort) so the next start
-    can say why it restarted; the caller re-raises
+    """Alert an error that escaped a process's main(), then save a bot_crashed row (best effort); the caller re-raises
 
     Nothing is saved before the environment was entered: the identity checks hadn't approved its database yet.
 
@@ -161,13 +158,7 @@ def report_crash(process: str, error: Exception, notify=partial(send, "critical"
     record_event(Reporter(connect=connect), BOT_CRASHED, details, process=process)
 
 def _record_start(process, label, git_commit, problems, routing, connect, notify) -> RestartReason:
-    """Work out why the process is starting, then save the startup's problems, the restart reason and its
-    bot_started row in one commit, each under the process; alert (never raise) if that fails. The start keeps its
-    commit only when git gave a real one
-
-    Returns:
-        The RestartReason (unknown when the database can't be reached)
-    """
+    """Save the startup's problems, restart reason and bot_started row in one commit; alert, never raise, on failure"""
     reason = restart_reason(None, git_commit, None)
     try:
         conn = connect()
@@ -236,10 +227,10 @@ def run_bot(services: Services, settings: AppSettings, *, health_reader=None, st
     Parameters:
         services (Services): Clients and functions built in main.py
         settings (AppSettings): From start_process
-        health_reader: From start_process, kept in BotState for the heartbeat
+        health_reader (HealthReader | None): From start_process, kept in BotState for the heartbeat
         stop (StopFlag | None): The stop flag; a new one if None
         now (callable): The clock
-        sleep (callable): time.sleep or a fake
+        sleep (callable): How to wait
         install (callable): Installs the stop handlers on the flag
 
     Returns:

@@ -24,7 +24,7 @@ PRICES_BACK = "prices_available"
 def save_order_review(conn, signal_id: int, review: OrderReview) -> bool:
     """Save a reviewed buy's price check as an order_reviews row; sells (no check) save nothing
 
-    Called once the signal is saved. Doesn't commit, so it commits with the signal.
+    Doesn't commit: it commits with the signal.
 
     Parameters:
         conn (Connection): An open database connection
@@ -83,16 +83,21 @@ def log_review(request: RiskRequest, review: OrderReview, facts: OrderFacts, str
     return message
 
 def alert_closed_sell(ticker: str, strategy_name: str, alert=partial(send, "critical")):
-    """Alert a sell skipped because the market is closed: that should never happen and could carry a day position
-    overnight (the one message for a reviewed sell and a sell without a snapshot)"""
+    """Alert a sell skipped because the market is closed
+
+    Parameters:
+        ticker (str): The sell's ticker
+        strategy_name (str): The strategy's name, for the message
+        alert (callable): Sends the critical alert; Discord by default
+    """
     alert(f"Sell of {ticker} for {strategy_name} skipped: the market is closed. If it's a day position it stays "
           "open overnight with only its bracket stop; check the account.")
 
 def record_price_state(conn, facts: OrderFacts, alert=partial(send, "critical")) -> str | None:
     """Alert once when the latest-price request starts failing and once when it works again
 
-    The last prices_unavailable / prices_available bot_events row is the state, so an outage alerts once
-    whatever the number of cycles or restarts. Commits when it writes.
+    The last prices_unavailable / prices_available bot_events row is the state, so an outage alerts once across
+    cycles and restarts. Commits when it writes.
 
     Parameters:
         conn (Connection): An open database connection

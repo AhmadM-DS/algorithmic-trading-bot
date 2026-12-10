@@ -1,8 +1,6 @@
 """
 audit
-Check the database against Alpaca: reconcile once per cycle (share counts per ticker), audit each day after the
-close (fills, orders, shares, cash, day positions left open), catch up on missed days and remind while an audit
-failure is open
+Check the database against Alpaca: share counts every cycle, and a full audit of each day after the close
 """
 
 #Local Imports

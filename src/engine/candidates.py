@@ -12,8 +12,10 @@ from strategies import Signal
 
 @dataclass(frozen=True)
 class Candidate:
-    """One signal this cycle, with the strategy's name (for messages) and id (for risk and storage), the features
-    built for it and the entry model's verdict (set on a buy just before its review; None on sells, saved as no model)"""
+    """One signal this cycle, with its strategy's name and id, its features and the entry model's verdict
+
+    The verdict is set on a buy just before its review; it's None on sells, saved as no model.
+    """
     strategy: str
     strategy_id: int
     signal: Signal

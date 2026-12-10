@@ -66,7 +66,7 @@ def label_pnl(outcome: Exit, *, quantity: int, cost_per_share: float) -> Decimal
         cost_per_share (float): LABEL_COST_PER_SHARE, charged on the buy and on the sell
 
     Returns:
-        The P/L as a Decimal with four places, like signals.label_pnl
+        The P/L as a Decimal with four places
 
     Raises:
         ValueError if a price isn't a finite number (a bad candle)

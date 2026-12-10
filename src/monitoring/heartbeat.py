@@ -1,7 +1,6 @@
 """
 heartbeat.py
-Save one heartbeat (the process's health readings and, when a trading cycle ran, that cycle's report) and archive
-old heartbeats by the hour
+Save one heartbeat (health readings and the cycle's report) and archive old heartbeats by the hour
 """
 
 #Standard Library
@@ -12,7 +11,7 @@ from logger import health_log
 from storage.health import delete_rolled_up, insert_health_status, rollup_hours
 
 def beat(conn, reader, clients, report, now):
-    """Read the process's health and save it as one health_status row; the caller commits
+    """Read the process's health and save it as one health_status row; doesn't commit
 
     api_calls is the clients' calls in the last window (filled between cycles too); the cycle's own count is only
     logged, with its length. Errors are the cycle's, 0 when no cycle ran.
@@ -44,8 +43,9 @@ def beat(conn, reader, clients, report, now):
     return reading
 
 def rollup(conn, now, raw_days: int) -> tuple:
-    """Archive every hour of heartbeats that ended over an hour ago, then delete archived raw rows older than
-    raw_days; the caller commits both together
+    """Archive every hour of heartbeats that ended over an hour ago, then delete archived raw rows older than raw_days
+
+    Doesn't commit: the caller commits both together.
 
     Parameters:
         conn (Connection): An open database connection

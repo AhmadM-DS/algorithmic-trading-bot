@@ -62,11 +62,7 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 def _cancel_and_wait(broker, working: list, wait_seconds: int, sleep) -> tuple:
-    """Cancel every working order, then read each one every second until all are final or the wait runs out
-
-    Returns:
-        ({alpaca_order_id: BrokerOrder}, [alpaca_order_id still not final])
-    """
+    """Cancel every working order and wait for them to be final; return (answers by ID, IDs still not final)"""
     for order in working:
         try:
             broker.cancel_order(order["alpaca_order_id"])
@@ -86,8 +82,7 @@ def _cancel_and_wait(broker, working: list, wait_seconds: int, sleep) -> tuple:
     return answers, pending
 
 def _save_answers(conn, working: list, answers: dict):
-    """Copy Alpaca's answers onto the orders' rows and commit, so a restart sees the cancels; a data error is raised
-    as AnswerNotSaved (the legs were already cancelled at Alpaca)"""
+    """Copy Alpaca's answers onto the orders' rows and commit; raise a data error as AnswerNotSaved"""
     with saving_the_answer():
         for order in working:
             answer = answers.get(order["alpaca_order_id"])
@@ -101,17 +96,13 @@ def close_position(position: dict, exit_reason: str, conn, broker, *, book: Shar
                    sleep=time.sleep, signal_id: int | None = None) -> ExitResult:
     """Close one position with a market sell, safely: never two sells for the same shares, never a short
 
-    1. If a sell for it is still out, do nothing (that sell is the close).
-    2. Start its close in the watch; if the cycle's share count can't be used for its ticker (spent, or no
-       count), stop there with nothing touched: the next sweep sells it. If Alpaca shows a short, alert and stop,
-       the stop and target still working.
-    3. Cancel every order still working on it (its bracket legs, or the rest of a partly filled buy) and read
-       each from Alpaca every second for up to wait_seconds until it's canceled, filled or expired.
-    4. Shares to sell = the smaller of what its own orders say it holds and what Alpaca holds of the ticker.
-    5. Send the sell through place_order with the exit_reason, so the fill stream books the right reason. The
-       ticker is marked sending in the book first and counted once place_order returns, so a failure while the
-       sell may be out leaves the ticker spent for the cycle; a failure before that leaves the count right.
-    Never raises for something Alpaca did; each outcome comes back as the result's status. Commits.
+    Returns "order_pending" while a sell or an unanswered order of it is still out. When the cycle's share count
+    can't be used for its ticker, it only starts the close in the watch, touching nothing else, so the next sweep
+    sells it. On a short at Alpaca it alerts and stops, the stop and target still working.
+    Otherwise it cancels every order still working on it, waits up to wait_seconds for the cancels, and sells the
+    smaller of what its own orders hold and what Alpaca holds of the ticker. A failure while the sell may be out
+    leaves the ticker spent for the cycle; a failure before that leaves the count right. Never raises for something
+    Alpaca did; each outcome comes back as the result's status. Commits.
 
     Parameters:
         position (dict): An open position from storage.exits (position_id, strategy, ticker, holding_type ...)
@@ -124,7 +115,7 @@ def close_position(position: dict, exit_reason: str, conn, broker, *, book: Shar
         now (datetime | None): The time now, naive UTC; the clock if None
         watch (ExitWatch | None): Starts this position's stuck-close clock when given
         wait_seconds (int): How long to wait for the cancels
-        sleep (callable): How to wait; tests pass one that doesn't
+        sleep (callable): How to wait
         signal_id (int | None): The signal that asked for this sell, saved on its order; None for exits
 
     Returns:

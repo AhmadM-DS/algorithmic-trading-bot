@@ -65,8 +65,7 @@ def _utc(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc)
 
 def _effective_budget(row: dict, pnl: dict, scale: float) -> float:
-    """Return the budget risk may use: losses since the budget was set shrink it, profits don't grow it,
-    and a live budget is scaled down when the account can't cover every live budget"""
+    """Return the budget risk may use: shrunk by losses since it was set, scaled down when the account can't cover it"""
     budget = float(row["budget"])
     after_losses = budget + min(0.0, float(pnl["total"])) if pnl else budget
     share = budget * scale if row["mode"] == "live" else budget
@@ -193,9 +192,9 @@ def build_context(conn, broker, now: datetime, trading_mode: str, *, failed_writ
 
     Nothing is kept in memory between cycles: a restart builds the same snapshot. Halts that lock (kill
     switch, daily halt, drawdown limit) stay on while their bot_events row counts, whatever the numbers
-    say now; record_risk_events writes the rows for the snapshot's events. Halts apply to live strategies
-    with a budget only. Doesn't write anything. failed_writes is the one input kept by the caller, not the
-    database: a save that fails while the snapshot is in use counts from the next snapshot.
+    say now. Halts apply to live strategies with a budget only. Doesn't write anything. failed_writes is the one
+    input kept by the caller, not the database: a save that fails while the snapshot is in use counts from the next
+    snapshot.
 
     Parameters:
         conn (Connection): An open database connection

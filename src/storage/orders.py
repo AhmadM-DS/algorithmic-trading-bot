@@ -70,8 +70,9 @@ def insert_order(conn, *, client_order_id: str, side: str, quantity: int, order_
     return order_id
 
 def insert_probe_order(conn, now: datetime, time_in_force: str) -> int | None:
-    """Insert one probe order (a buy of 1 under the lowest strategy_id and ticker_id, status "probe") through
-    insert_order, to learn whether an order row can be saved; the caller must roll it back. Doesn't commit.
+    """Insert a probe order to learn whether an order row can be saved; the caller must roll it back
+
+    The probe is a buy of 1 under the lowest strategy_id and ticker_id, status "probe". Doesn't commit.
 
     Parameters:
         conn (Connection): An open database connection that's never committed
@@ -96,7 +97,6 @@ def save_broker_answer(conn, order_id: int, alpaca_order_id: str, status: str, f
                        filled_price: Decimal | None):
     """Copy Alpaca's version of an order onto its row
 
-    Called when Alpaca accepts the order or when a lookup by client_order_id finds it.
     Leaves the request columns as they were. Doesn't commit.
 
     Parameters:
@@ -164,8 +164,6 @@ def set_order_status(conn, order_id: int, status: str):
 def get_stuck_orders(conn, before: datetime) -> list:
     """Return orders still "submitting" or "unknown" that were saved before a time
 
-    Each cycle looks these up at Alpaca by client_order_id to settle them.
-
     Parameters:
         conn (Connection): An open database connection
         before (datetime): Only orders saved before this UTC time, e.g. now minus one minute
@@ -187,8 +185,7 @@ def get_open_orders(conn) -> list:
     """Return every order that isn't done yet, leaving out bracket legs
 
     "Not done" = any status but DONE_STATUSES, so "submitting" and "unknown" count (they may be at Alpaca).
-    Legs are left out: they wait while their position is open and close_position cancels them before a sell, so
-    they never count as an open sell order.
+    Legs are left out, so they never count as an open sell order.
 
     Parameters:
         conn (Connection): An open database connection

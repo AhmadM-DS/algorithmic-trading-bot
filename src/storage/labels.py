@@ -1,6 +1,6 @@
 """
-storage/labels.py
-Read the shadow buys still waiting for a label, and save the label the shadow labeler worked out or why there's none
+labels.py
+Read the shadow buys waiting for a label, and save their label or why there's none
 """
 
 #Standard Library
@@ -17,8 +17,10 @@ GIVEN_UP = "given_up"
 
 @dataclass(frozen=True)
 class ShadowBuy:
-    """A live shadow buy waiting for its label, with what the walk needs; sized_quantity is None when no risk
-    decision was saved"""
+    """A live shadow buy waiting for its label, with what the walk needs
+
+    sized_quantity is None when no risk decision was saved.
+    """
     signal_id: int
     strategy_id: int
     strategy: str
@@ -59,9 +61,9 @@ def get_unlabeled_shadow_buys(conn) -> list:
                       sized_quantity=row.sized_quantity) for row in rows]
 
 def save_label(conn, signal_id: int, label_pnl: Decimal, label_exit: str, label_version: str) -> bool:
-    """Save a simulated label on a signal that has none; a label is written once and never changed
+    """Save a simulated label on a signal that has none
 
-    Doesn't commit.
+    A label is written once and never changed. Doesn't commit.
 
     Parameters:
         conn (Connection): An open database connection

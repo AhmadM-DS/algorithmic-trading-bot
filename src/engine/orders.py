@@ -28,17 +28,26 @@ from storage.orders import insert_probe_order
 from storage.watchlist import get_or_create_ticker
 
 def _naive_utc(moment: datetime) -> datetime:
+    """Return a timezone-aware time as naive UTC, as the database stores it"""
     return moment.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def held_positions(conn, strategy_id: int, ticker: str) -> list:
-    """Return this strategy's open positions in a ticker, oldest first (every holding type)"""
+    """Return this strategy's open positions in a ticker, oldest first (every holding type)
+
+    Parameters:
+        conn (Connection): An open database connection
+        strategy_id (int): The strategy
+        ticker (str): The ticker
+
+    Returns:
+        A list of position dicts
+    """
     return [position for position in get_positions_by_holding_type(conn, list(TIME_IN_FORCE))
             if position["strategy_id"] == strategy_id and position["ticker"] == ticker]
 
 def _close_quietly(conn):
-    """Close the probe's connection; one that's already gone can't be, and that's logged (the server rolled it
-    back)"""
+    """Close the probe's connection, logging one that's already gone"""
     try:
         conn.close()
     except pyodbc.Error as error:
@@ -93,9 +102,7 @@ def probe_orders(connect, failed_writes: set, now: datetime, watch: ChangeLog, *
     failed_writes.discard(ORDER_WRITE)
 
 def _guarded(conn, failed_writes: set, what: str, action):
-    """Run an order save; a data error is a failed save (rolled back, logged, None returned): "order_answers" when
-    it came after the send (AnswerNotSaved), else "orders"; a lost connection is raised
-    """
+    """Run an order save; a data error rolls back and failed_writes gets its name (None), a lost connection raises"""
     try:
         result = action()
     except pyodbc.Error as error:
@@ -113,24 +120,16 @@ def _guarded(conn, failed_writes: set, what: str, action):
     return result
 
 def saved_in_full(failed_writes: set):
-    """Clear both order save names: an order and Alpaca's answer were saved"""
+    """Clear both order save names: an order and Alpaca's answer were saved
+
+    Parameters:
+        failed_writes (set): The cycle's failing saves; updated in place
+    """
     failed_writes.difference_update(ORDER_SAVES)
 
 def _close_positions(conn, candidate: Candidate, signal_id: int | None, price, *, broker, book: ShareBook,
                      now: datetime, exit_watch: ExitWatch, failed_writes: set) -> bool:
-    """Close every open position of the signal's strategy in its ticker through close_position, from the cycle's
-    one share count, each sell carrying signal_id. A sell with no price is saved at the position's entry price,
-    as exits are.
-
-    close_position starts each close in the exit watch, and leaves a position untouched for the next sweep when
-    the ticker's count can't be used (spent, or no count). A close that fails (a failed order save, or a bug) is
-    rolled back and handed to the sweep, and the other positions still close (if its sell may be out, the book
-    has its ticker spent, so they're left for the sweep too); a bug is raised once the others were handled (a lost
-    connection at once).
-
-    Returns:
-        True if an order save failed (the caller blocks the rest of the cycle's buys)
-    """
+    """Close the strategy's ticker positions, failed ones to the sweep, then raise a bug; True if a save failed"""
     signal, request_price = candidate.signal, None if price is None else Decimal(str(price))
     failed, problem = False, None
     for position in held_positions(conn, candidate.strategy_id, signal.ticker):
@@ -163,6 +162,16 @@ def make_act(*, broker, book: ShareBook, now: datetime, exit_watch: ExitWatch, f
     target; unless Alpaca rejected it or it was skipped, it counts as pending for the next signal. A sell closes
     the strategy's positions in the ticker through close_position (exit_reason "signal"). If an order couldn't be
     saved (it may already be at Alpaca), the context returned blocks the rest of this cycle's buys.
+
+    Parameters:
+        broker (AlpacaBroker): The broker to send through
+        book (ShareBook): The cycle's one share count
+        now (datetime): The cycle's time, timezone-aware
+        exit_watch (ExitWatch): What the exits remember between cycles
+        failed_writes (set): The cycle's failing saves; updated in place
+
+    Returns:
+        act(conn, Approved, context) -> the context for the next signal
     """
     def act(conn, approved: Approved, context: RiskContext) -> RiskContext:
         candidate, review = approved.candidate, approved.review
@@ -201,8 +210,21 @@ def sell_without_snapshot(conn, candidate: Candidate, *, mode: str | None, broke
     share count it's neither saved nor sent: the exit sweep sells its positions. A sell whose signal can't be saved
     still goes out, with no signal_id on its order.
 
+    Parameters:
+        conn (Connection): The cycle's connection
+        candidate (Candidate): The sell
+        mode (str | None): The strategy's mode
+        broker (AlpacaBroker): The broker to send through
+        book (ShareBook): The cycle's one share count
+        now (datetime): The cycle's time, timezone-aware
+        calendar (dict): Trading days from market_calendar.get_calendar
+        stamp (SignalStamp): What every signal of this cycle is saved with
+        exit_watch (ExitWatch): What the exits remember between cycles
+        failed_writes (set): The cycle's failing saves; updated in place
+        alert (callable): Sends a critical message
+
     Returns:
-        True if an order save failed (a reviewed cycle then blocks the rest of its buys)
+        True if an order save failed
     """
     signal = candidate.signal
     positions = held_positions(conn, candidate.strategy_id, signal.ticker)

@@ -31,6 +31,8 @@ class ApiUsage:
     total_calls: int
 
 class RateLimiter:
+    """Counts calls and makes the caller wait so no more than max_calls fall in any window_seconds"""
+
     def __init__(self, max_calls=MAX_CALLS, window_seconds=WINDOW_SECONDS, clock=time.monotonic, sleep=time.sleep):
         self.max_calls = max_calls
         self.window_seconds = window_seconds
@@ -69,6 +71,8 @@ class RateLimiter:
             return sum(1 for called in self.rate_deque if called >= cutoff)
 
 class RateLimitedSession(requests.Session):
+    """A requests session that waits on the rate limiter before every call and logs each one to api.log"""
+
     def __init__(self, limiter):
         super().__init__()
         self.limiter = limiter
@@ -77,6 +81,14 @@ class RateLimitedSession(requests.Session):
         self.last_remaining_at = None
 
     def request(self, *args, **kwargs):
+        """Send one request through the limiter, log it and keep Alpaca's remaining-call count
+
+        A request with no timeout gets ALPACA_TIMEOUT_SECONDS. A count below RATE_LIMIT_ALERT_THRESHOLD alerts
+        critical, at most once per RATE_LIMIT_ALERT_COOLDOWN_SECONDS.
+
+        Returns:
+            The requests response
+        """
         kwargs.setdefault("timeout", ALPACA_TIMEOUT_SECONDS)
         self.limiter.wait()
         response = super().request(*args, **kwargs)

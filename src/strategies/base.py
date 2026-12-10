@@ -51,9 +51,7 @@ class Strategy(ABC):
     def check_settings(self, profile: dict):
         """Check that this strategy's settings are complete and can work together
 
-        Missing settings are reported first, on their own. Otherwise every other problem
-        (time frame, holding type, asset class, trading window, indicators, lookback) is collected and
-        reported in one error.
+        Missing settings are reported first, on their own; every other problem is reported together in one error.
 
         Parameters:
             profile (dict): The market data profile from get_market_data_profile

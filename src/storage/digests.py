@@ -1,7 +1,6 @@
 """
 digests.py
-Read what the hourly digests and daily summaries report: fills, untaken signals and open positions per strategy,
-the day's results, events, rate limit, data checks and shadow outcomes
+Read what the hourly digests and daily summaries report
 """
 
 #Standard Library
@@ -28,8 +27,9 @@ class SignalCount(NamedTuple):
     signals: int
 
 def fill_counts(conn, start: datetime, end: datetime) -> list:
-    """Return the fills from start up to (not at) end, counted per strategy, holding type and side; a corrected fill
-    counts once (v_trades_current)
+    """Return the fills from start up to (not at) end, counted per strategy, holding type and side
+
+    A corrected fill counts once.
 
     Parameters:
         conn (Connection): An open database connection
@@ -51,8 +51,9 @@ def fill_counts(conn, start: datetime, end: datetime) -> list:
     return [FillCount(row.strategy, row.holding_type, row.side, row.fills) for row in rows]
 
 def signal_counts(conn, start: datetime, end: datetime) -> list:
-    """Return the signals made from start up to (not at) end and not taken, counted per strategy, holding type, side
-    and first skip reason ("shadow" for a shadow strategy's)
+    """Return the untaken signals from start up to (not at) end, per strategy, holding type, side and skip reason
+
+    The skip reason is the first one; a shadow strategy's is "shadow".
 
     Parameters:
         conn (Connection): An open database connection
@@ -96,9 +97,10 @@ class DayResult(NamedTuple):
     realized_pnl: Decimal
 
 class ShadowResult(NamedTuple):
-    """One strategy's shadow buys in a window and their simulated outcomes: wins and losses (a label of 0 is a loss,
-    as in v_signal_labels), waiting for a label, taken off the labeler's list, and how each labeled trade ended (a
-    label from LABEL_VERSION 1.0.0 has no exit)"""
+    """One strategy's shadow buys in a window and their simulated outcomes
+
+    A label of 0 is a loss, as in v_signal_labels. A label from LABEL_VERSION 1.0.0 has no exit.
+    """
     strategy: str
     holding_type: str
     buys: int
@@ -185,8 +187,7 @@ def data_health_counts(conn, start: datetime, end: datetime) -> dict:
     return {row.status: row.checks for row in rows}
 
 def shadow_results(conn, start: datetime, end: datetime) -> list:
-    """Return the shadow buys made from start up to (not at) end and their simulated outcomes, per strategy and
-    holding type
+    """Return the shadow buys from start up to (not at) end and their outcomes, per strategy and holding type
 
     Parameters:
         conn (Connection): An open database connection

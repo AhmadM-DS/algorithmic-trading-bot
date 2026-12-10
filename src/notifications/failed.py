@@ -24,8 +24,11 @@ CARRY = "carry"
 
 @dataclass(frozen=True)
 class FailedMessage:
-    """One part that couldn't be posted: failed_at is UTC; message is the part as it was sent (already redacted);
-    origin is FAILED, CARRIED (moved from an earlier day's file) or REPORT (the end-of-day summary)"""
+    """One part that couldn't be posted
+
+    failed_at is UTC; message is the part as it was sent (already redacted); origin is FAILED, CARRIED (moved from an
+    earlier day's file) or REPORT (the end-of-day summary).
+    """
     id: str
     failed_at: datetime
     kind: str
@@ -35,9 +38,11 @@ class FailedMessage:
 
 @dataclass(frozen=True)
 class Rotation:
-    """What one rotation saw, from the read it renamed under: path is the day's renamed file; unsent the day's own
-    parts that never went out (waiting or dropped; not carried ones or report lines); carried the parts moved to the
-    new file"""
+    """What one rotation saw
+
+    path is the day's renamed file; unsent the day's own parts that never went out (waiting or dropped; not carried
+    ones or report lines); carried the parts moved to the new file.
+    """
     path: Path
     unsent: list
     carried: list
@@ -53,9 +58,7 @@ class FailedLog:
     Each failed part is one line {"id", "failed_at", "kind", "asset", "message"}, plus "origin" when it isn't FAILED.
     A resend appends {"sent": id}; a part Discord refuses on its own gets {"dropped": id, "reason"}; nothing is ever
     rewritten. Pending = failed ids with no sent or dropped line, read from the file each time, so a restart loses
-    nothing. A rotation writes the parts it carries to <name>.carry, under their own ids, and moves them into the new
-    file; a carry left behind is moved in at the next read. Moving in skips parts whose id is already in the file, so
-    a crash or a failure at any step never loses a part and never makes one wait twice.
+    nothing. A crash or a failure at any step of a rotation never loses a part and never makes one wait twice.
     """
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -67,8 +70,7 @@ class FailedLog:
             self._settle_carry()
 
     def _settle_carry(self):
-        """Move a carry's parts into the file, leaving out those whose id is already there, then remove the carry; a
-        failure is logged once and tried again at the next read, never raised. The caller holds the lock."""
+        """Move a carry's parts in, delete it (lock held); a failure is logged once, retried next read, never raised"""
         if not self.carry_path.exists():
             return
         try:
@@ -204,12 +206,10 @@ class FailedLog:
         return target
 
     def rotate(self, day: date, carry: tuple = (), sent: set = frozenset()) -> Rotation | None:
-        """Move the file aside as <name>.<day> (then -2, -3 ... if that exists) so the next day starts empty, keeping
-        the waiting parts of the carry kinds in the new file, marked CARRIED with their first failure time
+        """Move the file aside as <name>.<day> (then -2, -3 ... if that exists) so the next day starts empty
 
-        Reading, renaming and carrying happen under one hold of the lock, so a part saved meanwhile is either carried
-        or saved to the new file. A REPORT part is never carried: the next report replaces it. A carried part keeps
-        its id, so a carry left by a failure at any step adds nothing already waiting when it's moved in.
+        The waiting parts of the carry kinds move to the new file, marked CARRIED with their first failure time. A
+        part saved meanwhile is either carried or saved to the new file. A REPORT part is never carried.
 
         Parameters:
             day (date): The New York trading day the file covers
@@ -261,8 +261,7 @@ def _record_id(line: str) -> str | None:
 
 def _record(kind: str, asset: str | None, message: str, failed_at: datetime, origin: str,
             message_id: str | None = None) -> dict:
-    """Return one saved part's JSON record, with a new id unless one is given; origin is written only when it isn't
-    FAILED"""
+    """Return one saved part's JSON record, with a new id unless one is given; origin only when it isn't FAILED"""
     record = {"id": message_id or uuid.uuid4().hex, "failed_at": failed_at.isoformat(), "kind": kind, "asset": asset,
               "message": message}
     if origin != FAILED:

@@ -21,10 +21,9 @@ def service_name(environment: str) -> str:
     return f"{SERVICE_PREFIX}{environment}"
 
 class KeyringStore:
-    """Secrets in the operating system's credential store through keyring (Windows Credential Manager on the laptop,
-    GNOME Keyring or KWallet on desktop Linux): one entry per secret, username = the secret's name
+    """Secrets in the operating system's credential store, one entry per secret under the secret's name
 
-    read and write raise keyring.errors.KeyringError when the store can't be used; the caller decides what that means.
+    read and write raise keyring.errors.KeyringError when the store can't be used.
     """
 
     def __init__(self, service: str, backend=keyring):
@@ -37,11 +36,23 @@ class KeyringStore:
         return f"the keyring (service {self.service!r})"
 
     def read(self, name: str) -> str | None:
-        """Return the stored value, or None when there's no entry"""
+        """Return the stored value, or None when there's no entry
+
+        Parameters:
+            name (str): The secret's name
+
+        Returns:
+            The value, or None
+        """
         return self.backend.get_password(self.service, name)
 
     def write(self, name: str, value: str):
-        """Store value under name, replacing what was there"""
+        """Store value under name, replacing what was there
+
+        Parameters:
+            name (str): The secret's name
+            value (str): The secret
+        """
         self.backend.set_password(self.service, name, value)
 
 STORES = {"keyring": KeyringStore}

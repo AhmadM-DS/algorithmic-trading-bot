@@ -50,8 +50,7 @@ class BrokerOrder:
 
 @dataclass(frozen=True)
 class BrokerAccount:
-    """The account numbers risk reads (worth now, worth at yesterday's close, what Alpaca lets it spend), plus the
-    cash the end-of-day audit compares"""
+    """The account's worth now and at yesterday's close, its buying power and its cash"""
     equity: Decimal
     last_equity: Decimal
     buying_power: Decimal
@@ -106,8 +105,7 @@ def _translate(error: Exception) -> BrokerError:
 class AlpacaBroker:
     """Places, finds and cancels orders on one Alpaca account
 
-    Every method raises a BrokerError subclass instead of alpaca-py's or requests' errors,
-    so callers never import alpaca-py.
+    Every method raises a BrokerError subclass instead of alpaca-py's or requests' errors.
     """
 
     def __init__(self, trading_client):
@@ -221,8 +219,6 @@ class AlpacaBroker:
     def get_fill_activities(self, since: datetime) -> list:
         """Return every FILL account activity after a time, oldest first, reading every page
 
-        alpaca-py has no method for activities, so this calls the REST endpoint through the client.
-
         Parameters:
             since (datetime): Naive UTC; only fills after this time
 
@@ -288,8 +284,8 @@ class AlpacaBroker:
     def get_positions(self) -> dict:
         """Return how many shares Alpaca holds of each ticker, for the whole account
 
-        Fractional shares (only possible from manual trades) are cut to whole shares, so a sell never asks
-        for more than Alpaca holds.
+        Fractional shares (only possible from manual trades) are cut to whole shares, so a sell never asks for more
+        than Alpaca holds.
 
         Returns:
             {ticker: shares as an int}; empty if nothing is held

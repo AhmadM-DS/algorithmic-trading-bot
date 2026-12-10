@@ -66,8 +66,7 @@ def request_start(as_of: datetime, time_frame: str, lookback: int, calendar: dic
                   preferred: int = 0) -> pd.Timestamp:
     """Return how far back to ask Alpaca so at least `lookback` candles come back
 
-    Counts back trading days from the calendar, plus one candle's worth as a margin.
-    Starts at midnight New York so the first daily candle (stamped midnight) is included.
+    Starts at midnight New York, with one candle's worth of margin, so the first daily candle is included.
 
     Parameters:
         as_of (datetime): The data clock from data_now, in UTC
@@ -237,9 +236,8 @@ def get_candles(data_client, tickers: list, time_frame: str, lookback: int, prof
                 calendar: dict, preferred: int = 0) -> dict:
     """Return the last `lookback` closed candles per ticker, in memory, or `preferred` when that's more
 
-    One Alpaca request for all tickers (two for 1Day: the second rebuilds volume).
-    Strategies must get a copy (df.copy()) so none can change another's data.
-    Alpaca errors aren't caught: the engine decides what a failed fetch means.
+    One Alpaca request for all tickers (two for 1Day: the second rebuilds volume). Strategies must get a copy
+    (df.copy()) so none can change another's data. Alpaca errors aren't caught.
 
     Parameters:
         data_client (StockHistoricalDataClient): Alpaca data client from alpaca_client.py
@@ -274,7 +272,7 @@ def get_candles_between(data_client, tickers: list, time_frame: str, start: date
                         now: datetime, calendar: dict) -> dict:
     """Return each ticker's regular-hours candles from start up to end that have closed by now's data clock
 
-    One Alpaca request for all tickers. Alpaca errors aren't caught: the caller decides what a failed fetch means.
+    One Alpaca request for all tickers. Alpaca errors aren't caught.
 
     Parameters:
         data_client (StockHistoricalDataClient): Alpaca data client from alpaca_client.py
@@ -299,8 +297,7 @@ def get_candles_between(data_client, tickers: list, time_frame: str, start: date
     return {t: closed_only(f, time_frame, as_of, calendar) for t, f in frames.items()}
 
 def _in_hours(frames: dict, time_frame: str, calendar: dict) -> dict:
-    """Return Alpaca's candles per ticker cut to regular hours (intraday and built kinds) and built up to
-    time_frame (built kinds)"""
+    """Return Alpaca's candles per ticker cut to regular hours and built up to time_frame, where its kind needs it"""
     if kind(time_frame) != "session":
         frames = {t: regular_hours_only(f, calendar) for t, f in frames.items()}
     if kind(time_frame) == "built":

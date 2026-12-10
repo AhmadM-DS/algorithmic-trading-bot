@@ -164,8 +164,10 @@ class DataCheckWatch(Failures):
         self.close(lambda key: key.time_frame not in time_frames)
 
 class ShareCountWatch:
-    """Where the cycle's share count came from, so each change is alerted once: the risk snapshot's count on health,
-    no count at all on critical"""
+    """Where the cycle's share count came from, so each change is alerted once
+
+    The risk snapshot's count goes to health, no count at all to critical.
+    """
 
     BACK = "Alpaca's share counts are back; sells are counted from them again."
 
@@ -174,7 +176,11 @@ class ShareCountWatch:
         """The failures alerted and not recovered: "snapshot" (health), "none" (critical)"""
 
     def failing(self) -> bool:
-        """Return True while a count failure is open, so the cycle can check Alpaca again without a sell"""
+        """Check whether a count failure is open
+
+        Returns:
+            True while one is
+        """
         return bool(self.open)
 
     def update(self, source: str | None, problem: str | None) -> list:

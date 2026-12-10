@@ -93,8 +93,7 @@ def _protected(conn, position_id: int) -> bool:
     return bool(legs) and all(leg["status"] not in DONE_STATUSES for leg in legs)
 
 def _drop_if_stale(conn, watch, position: dict, session_open: datetime) -> bool:
-    """Drop a signal handoff from an earlier session the bot never touched and whose stop and target all still work;
-    return True when dropped, and False (it keeps closing) when checking it hits a bug"""
+    """Drop an untouched old handoff whose exits all still work; True if dropped, False (keeps closing) on a bug"""
     closing = watch.closing[position["position_id"]]
     handed_earlier = closing.handed_at is not None and closing.handed_at < session_open
     if closing.exit_reason != "signal" or closing.touched or not handed_earlier:
@@ -158,17 +157,13 @@ def run_exits(conn, broker, calendar: dict, now: datetime, watch, book: ShareBoo
 
     Runs only in regular hours. Closes, in this order: day positions opened on an earlier trading day (one
     critical alert each), day positions once END_OF_DAY_CLOSE_MINUTES before the close is reached (after
-    cancelling day buys still waiting), and positions whose close was started but hasn't finished (a signal
-    sell is retried with its signal_id; one handed over in an earlier session whose close never started cancelling,
-    with its stop and target all still working, is dropped with a health alert instead). Every close draws from the
-    cycle's one share count (book), so two positions in one ticker can't oversell. A close that fails on the
-    database or hits a bug is rolled back, and the other positions still close; one that failed while its sell may
-    be out leaves its ticker spent in the book
-    (close_position's sending mark), so that ticker's other positions are left alone (result "spent", exit orders
-    untouched) and retried next cycle from a fresh count. A bug (result "error") or a database error (result
-    "database_down") is alerted once per position until that position's close goes through to Alpaca (one recovery
-    alert), or the position is gone (closed without an alert). Every result gets the stuck-close check. A lost
-    connection stops the sweep.
+    cancelling day buys still waiting), and positions whose close was started but hasn't finished (a signal sell is
+    retried with its signal_id; an untouched handoff from an earlier session, its stop and target all still working,
+    is dropped with a health alert). Every close draws from the cycle's one share count (book). A close that fails
+    on the database or hits a bug is rolled back and the other positions still close; one that failed while its sell
+    may be out leaves its ticker spent, so that ticker's other positions wait for the next cycle. A failing close
+    ("error" or "database_down") is alerted once per position, with one recovery alert when its close reaches Alpaca
+    (none when the position is gone). Every result gets the stuck-close check. A lost connection stops the sweep.
 
     Parameters:
         conn (Connection): An open database connection
@@ -178,7 +173,7 @@ def run_exits(conn, broker, calendar: dict, now: datetime, watch, book: ShareBoo
         watch (ExitWatch): What the exits remember between cycles
         book (ShareBook | None): The cycle's one share count, shared with its signal sells; None reads a new one
         prices (dict | None): {ticker: latest price}, saved as each sell's request_price
-        sleep (callable): How to wait; tests pass one that doesn't
+        sleep (callable): How to wait
 
     Returns:
         An ExitReport

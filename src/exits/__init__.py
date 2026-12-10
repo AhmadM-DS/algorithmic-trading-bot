@@ -1,6 +1,6 @@
 """
 exits
-Close positions safely: close_position for one (a signal sell), run_exits once per cycle for the end of the day
+Close positions safely: one for a signal sell, and every position that's due once per cycle
 """
 
 #Local Imports

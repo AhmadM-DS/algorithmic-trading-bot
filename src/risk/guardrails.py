@@ -161,7 +161,7 @@ def _order_dollars(request: RiskRequest, quantity: int) -> float:
     return quantity * request.price
 
 def check_order_size(request: RiskRequest, context: RiskContext, quantity: int) -> str | None:
-    """Block a single order bigger than MAX_ORDER_FRACTION of equity, which means a bug
+    """Block a single order bigger than MAX_ORDER_FRACTION of equity
 
     Parameters:
         request (RiskRequest): The buy being checked

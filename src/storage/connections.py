@@ -1,6 +1,6 @@
 """
 connections.py
-Connect to the database and shared helpers for every storage file
+Connect to the database, plus the helpers every storage file shares
 """
 
 #Standard Library
@@ -38,8 +38,7 @@ def is_connection_error(e) -> bool:
 def is_duplicate_error(e):
     """Check whether a database error is a UNIQUE violation
 
-    Matches SQL Server errors 2627 (UNIQUE constraint) and 2601 (unique index) only,
-    so foreign key, CHECK and NULL errors aren't mistaken for duplicates.
+    Foreign key, CHECK and NULL errors return False.
 
     Parameters:
         e (pyodbc.Error): The caught database error
@@ -54,7 +53,7 @@ def is_duplicate_error(e):
     return False
 
 def rollback_quietly(conn, what: str):
-    """Undo an unfinished transaction; a connection that's already gone can't, and that's logged, not raised
+    """Undo an unfinished transaction, logging (never raising) when the connection is already gone
 
     Parameters:
         conn (Connection): The connection the transaction was on
@@ -67,9 +66,6 @@ def rollback_quietly(conn, what: str):
 
 def to_db_time(value):
     """Return a timestamp as naive UTC for a DATETIME2 column
-
-    pyodbc drops the timezone and stores the clock reading as-is, so a New York time
-    would be saved as if it were UTC. Converting first prevents that.
 
     Parameters:
         value (datetime | Timestamp | None): A timezone-aware time
@@ -93,10 +89,10 @@ def _setting(environ, name: str) -> str:
     return (environ.get(name) or "").strip()
 
 def database_setting_problems(environ=os.environ) -> list:
-    """Return what's wrong with the DB_* settings: the one rule startup reports and get_connection refuses on
+    """Return what's wrong with the DB_* settings
 
     Parameters:
-        environ (dict): os.environ or a fake
+        environ (dict): The environment variables
 
     Returns:
         One readable problem per missing or blank setting, then one for a DB_TRUST_SERVER_CERT that isn't yes / no
@@ -113,8 +109,8 @@ def database_setting_problems(environ=os.environ) -> list:
 def get_connection():
     """Open a database connection from the DB_* settings in the settings file and DB_PASSWORD from credentials
 
-    DB_TRUST_SERVER_CERT is yes locally and no on Azure. Every other value is braced, so a ; or } inside one can't
-    add connection keywords. The caller closes the connection at the end of the cycle.
+    Every value but DB_TRUST_SERVER_CERT is braced, so a ; or } inside one can't add connection keywords. The
+    caller closes it.
 
     Returns:
         An open pyodbc connection (autocommit off)

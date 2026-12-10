@@ -1,7 +1,6 @@
 """
 fill_stream.py
-Start the fill stream process, which records every order event and fill from Alpaca: boot it (environment from
---env dev|test|prod, startup record, the wait for its Alpaca keys), then run the stream
+Start the fill stream process, which records every order event and fill from Alpaca
 """
 
 #Standard Library
@@ -19,6 +18,11 @@ from storage.connections import get_connection
 PROCESS = "fill_stream"
 
 def main(argv=None):
+    """Run the fill stream; an error that escapes is reported, then raised
+
+    Parameters:
+        argv (list | None): The command-line arguments (--env dev|test|prod); None reads sys.argv
+    """
     install_excepthook()
     try:
         _run(sys.argv[1:] if argv is None else argv)
@@ -28,9 +32,7 @@ def main(argv=None):
 
 def _run(argv: list, *, start=boot, build_trading=create_alpaca_trading_client, stream=FillStream,
          install=install_stop_handlers, record_stop=stop_process):
-    """Boot the fill stream (no stop flag, so boot never returns None), then run it for the booted account with its
-    minute upkeep (heartbeat, Discord resends and the daily failed-message report) until a stop signal, and record
-    the clean stop"""
+    """Boot the fill stream, run it with its minute upkeep until a stop signal, and record the clean stop"""
     booted = start(PROCESS, argv)
     trading_client = build_trading(api_key=booted.api_key, secret_key=booted.secret_key, paper=booted.paper)
     upkeep = StreamUpkeep(health_reader=booted.health_reader, clients=(trading_client,), settings=booted.settings,

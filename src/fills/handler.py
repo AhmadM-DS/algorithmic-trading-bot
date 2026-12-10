@@ -161,10 +161,9 @@ def _status_alerts(conn, order: dict, update, alerts: list):
 def handle_update(conn, update, now: datetime, wait_seconds: int = UNKNOWN_ORDER_WAIT_SECONDS) -> HandleResult:
     """Apply one TradeUpdate to orders, trades and positions
 
-    A fill whose order row doesn't exist yet waits (order placement may still be saving it); after wait_seconds
-    it's recorded under the manual strategy. A fill of the same order handled by another process first is added to
-    its position, never doubled. Doesn't commit and doesn't send alerts: the caller commits, then sends the
-    result's alerts.
+    A fill whose order row doesn't exist yet waits; after wait_seconds it's recorded under the manual strategy. A
+    fill of the same order handled by another process first is added to its position, never doubled. Doesn't commit
+    and doesn't send alerts: the caller commits, then sends the result's alerts.
 
     Parameters:
         conn (Connection): An open database connection
@@ -217,13 +216,7 @@ def _untracked_alert(update) -> str:
             "hand.")
 
 def _keep_untracked(conn, update, save_raw: bool) -> HandleResult:
-    """Keep an update whose symbol doesn't fit the ticker columns (an option) raw, with no ticker, and record nothing
-
-    A fill is saved as "untracked_" + its own type (the row's shape stays readable): the catch-up counts it as seen
-    and the retry pass never handles it. Its alert goes out the first time the fill is saved; a fill seen again is
-    saved raw again without one. Other events of such an order (new, canceled) are saved under their own type with
-    no alert: only fills change the records.
-    """
+    """Keep an update whose symbol doesn't fit the ticker columns (an option) raw only; alert a fill's first save"""
     already_seen = update.is_fill and fill_seen(conn, update.execution_id)
     if save_raw:
         try:
