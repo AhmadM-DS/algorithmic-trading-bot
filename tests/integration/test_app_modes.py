@@ -1,7 +1,6 @@
 """
 test_app_modes.py
-Integration tests for the mode-change job (MON-13, 6.5b D6): a starting row per strategy without a message, one row
-and one routine message per change, nothing repeated after a restart, a change made while the bot was down found
+Integration tests for the mode-change job
 """
 
 #Local Imports
@@ -105,7 +104,7 @@ def test_modes_queries_wait_at_most_health_query_seconds(bot_conn):
     assert {conn.timeout for conn in spy.reading("mode_changed")} == {7}
 
 def test_failed_modes_job_alerts_health_not_critical(bot_conn):
-    """Alert a failed mode check on health: it blocks no sell (6.5b D3)"""
+    """Alert a failed mode check on health"""
     notes = Notes()
 
     tick(bot_state(), services(bot_conn, notes=notes, connect=recorded(bot_conn, [], fail_on="buyer:")), at("09:00"))

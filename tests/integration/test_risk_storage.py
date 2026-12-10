@@ -21,7 +21,7 @@ def new_york_date(value):
     return value.replace(tzinfo=timezone.utc).astimezone(NEW_YORK).date()
 
 def test_pnl_since_budget_adds_closes_in_order_and_keeps_the_peak(bot_conn):
-    """Total +10, -7.50, -3 to -0.50 and keep +10 as the peak (the example in the R2 decisions)"""
+    """Total +10, -7.50, -3 to -0.50 and keep +10 as the peak"""
     strategy_id = add_strategy(bot_conn)
     start = db_now(bot_conn)
     for minutes, pnl in ((1, 10), (2, -7.5), (3, -3)):

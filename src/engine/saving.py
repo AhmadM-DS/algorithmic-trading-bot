@@ -22,16 +22,13 @@ ORDER_WRITE = "orders"
 """The failed_writes name of an order row the bot couldn't save while the database still matched Alpaca (no order
 sent; any cancels already saved)"""
 ANSWER_WRITE = "order_answers"
-"""The failed_writes name of what Alpaca answered that couldn't be saved after something was done there (an order
-sent, a close's legs cancelled), so the database may not match Alpaca; only a full order save or a restart clears it
-(a restart forgets a close in progress: EXE-19), never the orders probe"""
+"""The failed_writes name of what Alpaca answered that couldn't be saved after something was done there; only a full
+order save or a restart clears it, never the orders probe"""
 ORDER_SAVES = (ORDER_WRITE, ANSWER_WRITE)
 """Both order save names: an order saved in full clears them"""
 
 class FailedWrites(set):
-    """The names of the bot's own saves that are failing (CycleState.failed_writes). A name added this cycle isn't
-    cleared until the next (every removing set method leaves it), so a save that works later in the same cycle
-    can't hide the failure from DB-20, which checks after the cycle"""
+    """The names of the bot's own saves that are failing; a name added this cycle isn't cleared until the next"""
 
     def __init__(self, names=()):
         super().__init__(names)
@@ -115,11 +112,8 @@ def save_signal(conn, candidate: Candidate, review: OrderReview, context: RiskCo
                 failed_writes: set) -> int | None:
     """Save a reviewed signal, its features, its risk decision and (for a buy) its price check, then commit once
 
-    A data or permission error rolls the whole save back, adds the failing step's name ("signals",
-    "signal_features", "risk_decisions", "order_reviews"; a failed commit counts as "signals") to failed_writes and
-    returns None, so no order goes out. A save that works removes the names of the steps that wrote a row; a sell
-    runs no order review, so it can't clear "order_reviews", and a signal with no features can't clear
-    "signal_features".
+    A data or permission error rolls the whole save back, adds the failing step's name to failed_writes and returns
+    None, so no order goes out. A save that works removes the names of the steps that wrote a row.
 
     Parameters:
         conn (Connection): An open database connection; this function commits
@@ -133,8 +127,8 @@ def save_signal(conn, candidate: Candidate, review: OrderReview, context: RiskCo
         The new signal_id, or None if the save failed
 
     Raises:
-        pyodbc.Error if the connection is lost (the cycle ends, D8); any other error from a bug. Both roll back
-        first and leave failed_writes as it was
+        pyodbc.Error if the connection is lost; any other error from a bug. Both roll back first and leave
+        failed_writes as it was
     """
     def work(step) -> int:
         signal_id = _insert(conn, candidate, review.decision.approved_quantity,
@@ -152,8 +146,7 @@ def save_signal(conn, candidate: Candidate, review: OrderReview, context: RiskCo
 
 def save_unreviewed_sell(conn, candidate: Candidate, *, quantity: int, skip_reasons: tuple, stamp: SignalStamp,
                          failed_writes: set) -> int | None:
-    """Save a sell decided without a risk snapshot (D10): the signal and its features, no risk decision or order
-    review
+    """Save a sell decided without a risk snapshot: the signal and its features, no risk decision or order review
 
     Failures are handled as in save_signal, under the names "signals" and "signal_features".
 

@@ -120,8 +120,7 @@ def failing_run(*signal_ids) -> LabelRun:
     return LabelRun(errors=len(buys), failures={"ValueError": [(buy, ValueError("bad candle")) for buy in buys]})
 
 def test_label_failures_are_alerted_by_the_job_once_per_cause_and_once_when_gone(bot_conn):
-    """Prove the job sends the labeler's failure alert to health (it only lowers data quality, 6.5b D3) once while
-    the cause lasts, and once when it's gone"""
+    """Send the labeler's failure alert to health once while the cause lasts, and once when it's gone"""
     notes = Notes()
     label = label_recorder(results=[failing_run(7, 8), failing_run(7), LabelRun()])
     run, state = services(bot_conn, notes=notes, label=label), bot_state()

@@ -1,7 +1,6 @@
 """
 test_app_digests.py
-Integration tests for the hourly digests job (6.5b D2, D4, D7): one trades and one shadowing message per asset each
-window, a digest_sent row saved before they go out, nothing sent twice after a restart, missed hours caught up
+Integration tests for the hourly digests job
 """
 
 #Standard Library
@@ -64,7 +63,7 @@ def test_digest_goes_out_once_per_window(bot_conn):
     assert len(digests(notes)) == 1
 
 def test_quiet_window_sends_nothing_and_saves_nothing(bot_conn):
-    """Post nothing and save no row for a window with no fills or untaken signals (6.5b D2)"""
+    """Post nothing and save no row for a window with no fills or untaken signals"""
     notes = Notes()
     state = started(bot_conn, notes, "09:00")
 
@@ -85,7 +84,7 @@ def test_restart_doesnt_send_a_digest_again(bot_conn):
     assert len(digests(notes)) == 1
 
 def test_restart_catches_up_missed_hours_in_one_message(bot_conn):
-    """After a restart at 13:05 whose last digest ended at 10:00, send one 10:00-13:00 digest (6.5b D2)"""
+    """After a restart at 13:05 whose last digest ended at 10:00, send one 10:00-13:00 digest"""
     notes = Notes()
     started(bot_conn, notes, "09:00")
     insert_bot_event(bot_conn, "digest_sent", "trades 2026-11-25 09:30-10:00 ET: day")
@@ -124,7 +123,7 @@ def test_failed_save_sends_nothing_and_the_next_tick_sends_it(bot_conn):
     assert len(digests(notes)) == 1
 
 def test_rejected_signal_alone_sends_a_trades_digest(bot_conn):
-    """Count a buy risk turned down in the trades digest, with no fills that hour (6.5b D3)"""
+    """Count a buy risk turned down in the trades digest, with no fills that hour"""
     notes = Notes()
     state = started(bot_conn, notes, "09:00")
     add_skipped_signal(bot_conn, buyer_id(bot_conn), "max_positions", TEN - timedelta(minutes=10))
@@ -146,7 +145,7 @@ class RaisingOn(Notes):
         return super().send(kind, message, asset)
 
 def test_sender_failing_on_one_asset_still_sends_the_others(bot_conn):
-    """Send the swing digest when the day digest's send raises (6.5b, failure checklist 1)"""
+    """Send the swing digest when the day digest's send raises"""
     notes = RaisingOn("day")
     state = started(bot_conn, notes, "09:00")
     add_fill(bot_conn, buyer_id(bot_conn), "buy", TEN - timedelta(minutes=10))
@@ -176,7 +175,7 @@ def test_bug_in_one_kind_still_sends_the_other_and_is_retried_alone(bot_conn, mo
     assert [kind for kind, _, _ in digests(notes)] == ["shadowing", "trades"]
 
 def test_digest_row_is_committed_before_its_message_goes_out(bot_conn):
-    """Save and commit each kind's digest_sent row before sending its message (6.5b D2)"""
+    """Save and commit each kind's digest_sent row before sending its message"""
     log = []
     notes = RecordedNotes(log)
     state = started(bot_conn, notes, "09:00")
@@ -190,7 +189,7 @@ def test_digest_row_is_committed_before_its_message_goes_out(bot_conn):
 
 def test_digest_saved_before_another_kinds_save_failed_isnt_sent_again(bot_conn):
     """Send the trades digest whose row was saved, hold the shadowing one whose save failed, and on the next tick
-    send only the shadowing digest (6.5b D2)"""
+    send only the shadowing digest"""
     notes = Notes()
     state = started(bot_conn, notes, "09:00")
     add_fill(bot_conn, buyer_id(bot_conn), "buy", TEN - timedelta(minutes=10))
@@ -212,7 +211,7 @@ def test_unreadable_saved_digest_is_logged_and_left_out(bot_conn, caplog):
     assert any("trades garbled" in record.getMessage() for record in caplog.records if record.levelname == "WARNING")
 
 def test_failed_digests_job_alerts_health_not_critical(bot_conn):
-    """Alert a failed digests job on health: a missing digest blocks no sell (6.5b D3)"""
+    """Alert a failed digests job on health"""
     notes = Notes()
     state = started(bot_conn, notes, "09:00")
     add_fill(bot_conn, buyer_id(bot_conn), "buy", TEN - timedelta(minutes=10))
@@ -244,7 +243,7 @@ class OptionBuyer(Buyer):
 
 def test_loaded_option_strategys_digest_goes_to_the_options_channel(bot_conn, monkeypatch):
     """Route a loaded option strategy's fills to options and the stock strategy's to its holding type, each in its
-    own message (6.5b D7, routing.feed)"""
+    own message"""
     monkeypatch.setattr("strategies.base.ENABLED_ASSET_CLASSES", ["stock", "option"])
     notes, state = Notes(), bot_state()
     run = services(bot_conn, notes=notes, strategies=[Buyer(), OptionBuyer()])

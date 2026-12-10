@@ -76,7 +76,7 @@ def test_calendar_reaches_back_for_the_audit_and_ahead(bot_conn):
     assert calendar.calls == [(WEDNESDAY - timedelta(days=52 + 10), WEDNESDAY + timedelta(days=40))]
 
 def test_skipped_strategy_is_alerted_at_load(bot_conn):
-    """Send the skip alert to health (6.5b D8) for a strategy whose row doesn't match its class, and keep the others"""
+    """Send the skip alert to health for a strategy whose row doesn't match its class, and keep the others"""
     add_strategy(bot_conn, name="buyer", mode="shadow")
     bot_conn.execute("REVERT; UPDATE strategies SET time_frame = '1Hour' WHERE strategy = 'buyer'; "
                      "EXECUTE AS USER = 'test_bot';")
@@ -88,7 +88,7 @@ def test_skipped_strategy_is_alerted_at_load(bot_conn):
     assert any("strategy(s) skipped at startup" in message for message in warnings(notes))
 
 def test_skipped_strategy_holding_positions_is_alerted_critical(bot_conn):
-    """Send the skip alert to critical when a skipped strategy holds open positions: its sells won't run (6.5b D3)"""
+    """Send the skip alert to critical when a skipped strategy holds open positions"""
     strategy_id = add_strategy(bot_conn, name="buyer", mode="shadow")
     add_fill(bot_conn, strategy_id, "buy", at("09:45"))
     bot_conn.execute("REVERT; UPDATE strategies SET time_frame = '1Hour' WHERE strategy = 'buyer'; "
@@ -101,8 +101,7 @@ def test_skipped_strategy_holding_positions_is_alerted_critical(bot_conn):
     assert not any("skipped at startup" in message for message in warnings(notes))
 
 def test_skipped_strategy_with_a_working_buy_is_alerted_critical(bot_conn):
-    """Send the skip alert to critical when a skipped strategy has a buy still working: if it fills, the position
-    gets no sell signal (6.5c D3)"""
+    """Send the skip alert to critical when a skipped strategy has a buy still working"""
     strategy_id = add_strategy(bot_conn, name="buyer", mode="shadow")
     insert_order(bot_conn, client_order_id="late-buy", side="buy", quantity=5, order_type="market",
                  time_in_force="day", submitted_at=to_db_time(at("09:45")), status="accepted",
@@ -267,7 +266,7 @@ def test_restart_reuses_the_watchlist_saved_today(bot_conn):
     assert any(message.startswith("Watchlist restored") for message in routines(notes))
 
 def test_restart_screens_once_for_the_runs_it_missed(bot_conn):
-    """Do one screen, saved as the latest run passed, after a restart that missed the 15-minute run (6.6 D1)"""
+    """Do one screen, saved as the latest run passed, after a restart that missed the 15-minute run"""
     save_runs(bot_conn)
     screens = []
     run = services(bot_conn, broker=AppBroker(TRADABLE), screen=lambda: screens.append(1) or ["TSLA"])
@@ -307,7 +306,7 @@ def test_second_screen_that_changes_nothing_sends_no_message(bot_conn):
     assert sum(message.startswith("Watchlist") for message in routines(notes)) == 1
 
 def test_failed_screen_leaves_the_popular_fill_until_a_retry_works(bot_conn):
-    """Give the cycle the popular fill while the screen fails and add the hits once a retry works (6.6 D3)"""
+    """Give the cycle the popular fill while the screen fails and add the hits once a retry works"""
     popular(bot_conn, "GME")
     cycle = CycleRecorder()
     run, state = services(bot_conn, **watchlist_job(cycle=cycle, screen=failing_screen([]))), bot_state()
@@ -560,7 +559,7 @@ def test_yesterdays_watchlist_is_not_used_today(bot_conn):
     assert cycle.inputs[0].watchlist == Watchlist()
 
 def test_data_budget_over_the_limit_caps_the_tickers_and_alerts(bot_conn):
-    """Cap the watchlist to what fits the plan's data calls, record it and alert critical once (APP-12, 6.6 D4)"""
+    """Cap the watchlist to what fits the plan's data calls, record it and alert critical once"""
     notes = Notes()
     run = services(bot_conn, broker=AppBroker(TRADABLE), notes=notes, screen=lambda: ["MSFT", "TSLA"])
     state = bot_state()

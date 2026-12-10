@@ -44,7 +44,7 @@ def test_nothing_is_due_until_the_next_boundary():
     assert digest_window(CALENDAR, ny("2026-11-25 10:59"), ny("2026-11-25 10:00"), 60) is None
 
 def test_missed_hours_earlier_today_go_out_as_one_window():
-    """Cover 10:00-13:00 in one window at 13:05 when the last digest sent ended at 10:00 (a restart, 6.5b D2)"""
+    """Cover 10:00-13:00 in one window at 13:05 when the last digest sent ended at 10:00"""
 
     window = digest_window(CALENDAR, ny("2026-11-25 13:05"), ny("2026-11-25 10:00"), 60)
 
@@ -77,7 +77,7 @@ def test_before_the_open_nothing_is_due():
     assert digest_window(CALENDAR, ny("2026-11-25 09:45"), None, 60) is None
 
 def test_digest_sent_on_an_earlier_day_is_never_caught_up():
-    """Start today's window at the open when the last digest sent was yesterday's (6.5b D2)"""
+    """Start today's window at the open when the last digest sent was yesterday's"""
 
     window = digest_window(CALENDAR, ny("2026-11-25 10:00"), ny("2026-11-24 16:00"), 60)
 
@@ -111,7 +111,7 @@ ASSETS = {"momentum": "stock", "breakout": "stock", "spreads": "option"}
 
 def test_trades_digest_lists_each_strategys_fills_open_positions_and_rejections():
     """Write one trades message per asset: buys, sells and open positions per strategy, then the signals risk or
-    review turned down by skip reason (6.5b D3, D7)"""
+    review turned down by skip reason"""
     fills = [FillCount("momentum", "day", "buy", 3), FillCount("momentum", "day", "sell", 2),
              FillCount("manual", "day", "sell", 1)]
     signals = [SignalCount("momentum", "day", "buy", "cooldown", 2),
@@ -144,7 +144,7 @@ def test_each_asset_gets_its_own_message():
     assert messages["options"] == "Trades 10:00-11:00 ET\nspreads: 2 buys, 0 sells, 0 open"
 
 def test_quiet_window_has_no_message():
-    """Write nothing when the window has no fills and no untaken signals, even with positions open (6.5b D2)"""
+    """Write nothing when the window has no fills and no untaken signals, even with positions open"""
 
     assert digest_messages("trades", WINDOW, [], [], {("momentum", "day"): 2}, ASSETS) == {}
     assert digest_messages("shadowing", WINDOW, [], [SignalCount("momentum", "day", "buy", "cooldown", 1)], {},
@@ -165,7 +165,7 @@ def test_digest_detail_names_the_kind_window_and_assets():
     assert detail == "trades 2026-11-25 10:00-11:00 ET: day, options"
 
 def test_sent_until_reads_the_window_end_back():
-    """Read the end of the saved window back as UTC, so a restart starts after it (6.5b D2)"""
+    """Read the end of the saved window back as UTC"""
 
     assert sent_until("trades 2026-11-25 10:00-13:00 ET: day") == ny("2026-11-25 13:00")
 

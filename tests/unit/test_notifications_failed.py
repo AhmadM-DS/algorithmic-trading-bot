@@ -1,6 +1,6 @@
 """
 test_notifications_failed.py
-Unit tests for D6: the failed-message log, the resend every minute and the end-of-day summary, with a fake Discord
+Unit tests for the failed-message log, the resend every minute and the end-of-day summary, with a fake Discord
 """
 
 #Standard Library

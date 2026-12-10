@@ -1,8 +1,6 @@
 """
 test_watchlist_screener.py
-Unit tests for watchlist.screen: FMP's gainers filtered on price, change, relative volume and float; an outage raises,
-one bad candidate is skipped and counted, and a slow screen stops at its time limit (6.6 D3); relative volume
-compares today's volume with the same time of day on earlier days (BUG-11)
+Unit tests for watchlist.screen and relative volume
 """
 
 #Standard Library

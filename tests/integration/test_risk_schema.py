@@ -66,8 +66,8 @@ def budget_events(conn, strategy):
                         strategy).fetchall()
     return [row.details for row in rows]
 
-def test_skip_reasons_follow_agreed_priority(bot_conn):
-    """Seed every skip code in the priority order the code uses (R1, E1 and E2 decisions)"""
+def test_skip_reasons_follow_the_priority_order(bot_conn):
+    """Seed every skip code in the priority order the code uses"""
 
     rows = bot_conn.execute("SELECT code FROM skip_reasons ORDER BY [priority]").fetchall()
 

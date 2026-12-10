@@ -2,8 +2,7 @@ SET ANSI_NULLS ON;
 SET QUOTED_IDENTIFIER ON;
 GO
 
--- AUD-17: a position of a holding type closed at the end of the day, still open after the close.
--- It has a ticker, so ck_audit_failures_ticker needs no change.
+-- eod_position_open has a ticker, so ck_audit_failures_ticker needs no change.
 ALTER TABLE audit_failures DROP CONSTRAINT ck_audit_failures_kind;
 GO
 

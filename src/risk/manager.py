@@ -103,7 +103,7 @@ def _decide_sell(request: RiskRequest, context: RiskContext) -> Decision:
                        context.broker_shares(ticker))
 
 def decide_sell(mode: str | None, held: int, broker: int) -> Decision:
-    """Return a sell's decision, the one sell rule for every path (with a snapshot or without, D10)
+    """Return a sell's decision, the one sell rule for every path, with a risk snapshot or without
 
     A shadow strategy never sells. Otherwise it sells what both the database and Alpaca hold, so it can never go
     short; nothing to sell (or a short at Alpaca) is skipped as nothing_to_sell.

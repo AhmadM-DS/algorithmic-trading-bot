@@ -46,7 +46,7 @@ def test_sell_skipped_while_closed_alerts():
     assert len(sent) == 1 and "AAPL" in sent[0]
 
 def test_second_sell_is_only_logged():
-    """Don't alert on a sell skipped because one is already out (normal when E3 sold first)"""
+    """Don't alert on a sell skipped because one is already out"""
     sent = []
     request = _request(side="sell")
     facts = _facts(orders=[OpenOrder(3, "AAPL", "sell")])

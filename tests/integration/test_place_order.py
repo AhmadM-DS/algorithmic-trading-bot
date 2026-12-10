@@ -230,7 +230,7 @@ def test_order_row_that_cannot_be_saved_raises_the_plain_database_error(bot_conn
     assert (isinstance(raised.value, AnswerNotSaved), broker.calls) == (False, [])
 
 def test_lost_connection_after_the_send_stays_a_connection_error(bot_conn, alerts):
-    """Raise a connection lost after the send as it is, so the cycle still ends (D8)"""
+    """Raise a connection lost after the send as it is, so the cycle still ends"""
     lost = pyodbc.OperationalError("08S01", "Communication link failure")
     conn = FailingConnection(bot_conn, "UPDATE orders", lost)
 

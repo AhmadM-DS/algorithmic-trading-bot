@@ -31,8 +31,7 @@ def compare_with_row(strategy, row: dict) -> list:
     return differences
 
 def _skip(conn, name: str, reason: str, row: dict | None, open_positions: int | None = None) -> dict:
-    """Log a skipped strategy, save its strategy_skipped event and return what the alert needs: its open positions
-    and its buys still working (one that fills opens a position no sell signal reaches, 6.5c D3)"""
+    """Log a skipped strategy, save its strategy_skipped event and return its open positions and working buys"""
     strategy_id = row["strategy_id"] if row else None
     if open_positions is None:
         open_positions = count_open_positions(conn, strategy_id) if row else 0

@@ -126,8 +126,8 @@ def get_gainers(max_seconds: float, clock=time.monotonic) -> list:
 def relative_volume_from(history: pd.DataFrame, today: date, lookback_days: int) -> float | None:
     """Return today's volume so far over the average of the earlier days' volume up to the same time of day
 
-    Pre-market bars count, so a screen at the open has volume to compare (BUG-11). Today's last bar is still filling,
-    so it and the same slot on earlier days are left out. An earlier day with no bars by that time counts as zero.
+    Pre-market bars count. Today's last bar is still filling, so it and the same slot on earlier days are left out.
+    An earlier day with no bars by that time counts as zero.
 
     Parameters:
         history (DataFrame): Intraday bars with a Volume column and a timezone-aware time index
@@ -215,12 +215,10 @@ def _check(symbol: str, filters: dict, relative_volume, float_shares, late) -> b
 
 def screen(filters: dict, max_seconds: float, *, gainers=get_gainers, relative_volume=get_relative_volume,
            float_shares=get_float_shares, clock=time.monotonic) -> Screened:
-    """Screen today's gainers down to the tickers inside every filter (6.6 D3)
+    """Screen today's gainers down to the tickers inside every filter
 
-    One bad candidate (an entry that can't be read, a symbol too long for the ticker column, a lookup that raised) is
-    skipped and counted and the rest go on; a symbol FMP lists twice is checked once. FMP gets max_seconds for its
-    answer, and candidates not started within max_seconds of the start, or whose float lookup would start after it,
-    are skipped and counted.
+    One bad candidate is skipped and counted and the rest go on. FMP gets max_seconds for its answer; candidates not
+    started within max_seconds, or whose float lookup would start after it, are skipped and counted.
 
     Parameters:
         filters (dict): price_min, price_max, change_min, relative_volume_min, float_min, float_max

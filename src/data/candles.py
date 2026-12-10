@@ -43,9 +43,8 @@ def trading_days_needed(time_frame: str, lookback: int) -> int:
 def rows_fetched(time_frame: str, candles: int) -> list:
     """Return the rows one ticker gets back from each request get_candles makes for `candles` candles
 
-    A request covers whole trading days from midnight, so intraday bars come for the whole extended session
-    (4:00 to 20:00 New York, EXTENDED_SESSION_MINUTES); a built kind fetches its source; 1Day also fetches its
-    VOLUME_SOURCE. The data API budget counts pages from these (APP-12).
+    A request covers whole trading days, so intraday bars come for the whole extended session
+    (EXTENDED_SESSION_MINUTES); a built kind fetches its source; 1Day also fetches its VOLUME_SOURCE.
 
     Parameters:
         time_frame (str): A key in TIME_FRAMES

@@ -89,7 +89,7 @@ def test_bot_builds_paper_clients_with_the_booted_keys():
     assert fakes["build_data"].calls == [((), {"api_key": "fake-key", "secret_key": "fake-secret", "max_calls": 150})]
 
 def test_bot_screens_with_the_default_filters_and_the_time_limit(monkeypatch):
-    """Screen with DEFAULT_FILTERS and SCREENER_MAX_SECONDS from the checked settings (6.6 D3)"""
+    """Screen with DEFAULT_FILTERS and SCREENER_MAX_SECONDS from the checked settings"""
     calls = []
     monkeypatch.setattr(main, "screen", lambda filters, max_seconds: calls.append((filters, max_seconds)))
     fakes = run_main(Boot())

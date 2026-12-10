@@ -1,6 +1,6 @@
 """
 test_audit_shares.py
-Unit tests for the share comparison and A2's settings
+Unit tests for the share comparison and the share check's settings
 """
 
 #Local Imports
@@ -15,7 +15,7 @@ def _position(strategy_id, ticker, shares, position_id=1):
                         shares_held=shares, avg_entry_price=10.0)
 
 def test_wait_outlasts_a_manual_trade_being_recorded():
-    """Wait longer than A1 can take to record a manual trade (180 s wait + one 60 s catch-up), so it never alerts"""
+    """Wait longer than the fill handler takes to record a manual trade, so it never alerts"""
     assert RECONCILIATION_WAIT_SECONDS >= UNKNOWN_ORDER_WAIT_SECONDS + CATCH_UP_SECONDS
 
 def test_alert_repeats_and_failure_limit_are_positive():
@@ -73,8 +73,7 @@ def test_database_shares_sum_every_strategy_holding_a_ticker():
     assert totals == {"ABC": 100, "XYZ": 5}
 
 def test_option_held_at_alpaca_is_not_a_share_mismatch():
-    """Leave a held option out of the share check: the database can't hold it (BUG-26), so it would mismatch every
-    cycle"""
+    """Leave a held option out of the share check"""
     mismatches = compare_shares({"AAPL": 10, "AAPL261120C00150000": 1}, {"AAPL": 10})
 
     assert mismatches == {}

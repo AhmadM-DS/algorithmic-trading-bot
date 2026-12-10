@@ -199,7 +199,7 @@ def _order_failures(conn, start: datetime, end: datetime) -> list:
             for row in get_order_fill_mismatches(conn, start, end)]
 
 def _open_position_failures(conn) -> list:
-    """Return one failure per open position of a holding type closed at the end of the day (AUD-17)"""
+    """Return one failure per open position of a holding type closed at the end of the day"""
     return [Failure("eod_position_open", row["ticker"], None,
                     {"position_id": row["position_id"], "holding_type": row["holding_type"],
                      "opened_at": f"{row['opened_at']:%Y-%m-%d %H:%M:%S}", "quantity": str(row["shares_held"])})

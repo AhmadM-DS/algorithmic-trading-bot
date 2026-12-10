@@ -1,6 +1,6 @@
 """
 records.py
-What the pre-order review writes: the buy's price check, one log line per skip, and the few alerts agreed in E2
+What the pre-order review writes: the buy's price check, one log line per skip, and its alerts
 """
 
 #Standard Library
@@ -59,8 +59,7 @@ def log_review(request: RiskRequest, review: OrderReview, facts: OrderFacts, str
                alert=partial(send, "critical")) -> str | None:
     """Write one trades.log line for a signal the pre-order checks skipped, and alert if a sell couldn't go out
 
-    Risk's own skips aren't logged here (they're saved silently, as in R1 / R2). Only a sell skipped because
-    the market is closed alerts: that should never happen and could carry a day position overnight.
+    Risk's own skips aren't logged here. Only a sell skipped because the market is closed alerts.
 
     Parameters:
         request (RiskRequest): The signal reviewed

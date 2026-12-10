@@ -234,7 +234,7 @@ def test_previous_is_none_without_history():
     assert previous is None
 
 def test_new_snapshot_fields_default_to_no_halts():
-    """Default to no kill switch, no scale-down and no events, so R1's snapshots still work unchanged"""
+    """Default to no kill switch, no scale-down and no events"""
 
     defaults = (CONTEXT.kill_switch, CONTEXT.scale_down, CONTEXT.events, CONTEXT.strategy(MOMENTUM).drawdown_paused)
 

@@ -169,8 +169,8 @@ LEFT JOIN
 ) p ON p.ticker_id = tk.ticker_id;
 GO
 
--- ML-6: one label per buy. Actual labels come from the closed live position (derived, so never stored);
--- simulated ones are what the shadow labeler wrote on a shadow buy. A win (1) is a P/L above 0 after costs.
+-- One label per buy: actual from the closed live position, simulated from the shadow labeler. A win (1) is a P/L
+-- above 0 after costs.
 CREATE OR ALTER VIEW dbo.v_signal_labels
 AS
 SELECT
@@ -201,9 +201,7 @@ FROM dbo.signals s
 WHERE s.side = 'buy' AND s.label_pnl IS NOT NULL;
 GO
 
--- ML-4 / ML-9: the training table, one row per signal with a column per feature of FEATURE_NAMES (a unit test
--- pins the list), its label, and for a shadow buy with none, why (label_status). A feature that wasn't saved is NULL.
--- Strategy features (strategy.*) are left out.
+-- One column per feature of FEATURE_NAMES (a unit test pins the list); strategy features (strategy.*) are left out.
 CREATE OR ALTER VIEW dbo.v_training_signals
 AS
 SELECT
@@ -285,9 +283,8 @@ LEFT JOIN
 LEFT JOIN dbo.v_signal_labels l ON l.signal_id = s.signal_id;
 GO
 
--- ML-18: how often each feature of a version is missing. The names are listed here, per version (a new version adds
--- its whole list), so a feature that is never saved still shows (rate 1.0). Sells have no stop / target features by
--- design, so those rates include them.
+-- Names are listed per version, so a feature that is never saved still shows (rate 1.0). Sells have no stop / target
+-- features, so those rates include them.
 CREATE OR ALTER VIEW dbo.v_feature_missing_rates
 AS
 WITH feature_names AS

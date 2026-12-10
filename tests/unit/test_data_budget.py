@@ -1,8 +1,6 @@
 """
 test_data_budget.py
-Unit tests for the data API budget (APP-12, 6.6 D4): the busiest minute's data calls from the rows each candle fetch
-really returns (whole trading days, extended hours, 1Day's 30Min volume source), the tickers fetched and the cycle
-length, and the most watchlist tickers that fit the plan's limit with room for held tickers
+Unit tests for the data API budget
 """
 
 #Third Party Libraries

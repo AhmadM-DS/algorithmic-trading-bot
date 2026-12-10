@@ -1,6 +1,6 @@
 """
 test_fill_catch_up.py
-Integration tests for fills.catch_up: missed fills, missed status changes and the retry pass (A1 decisions 2, 4)
+Integration tests for fills.catch_up: missed fills, missed status changes and the retry pass
 """
 
 #Standard Library
@@ -144,7 +144,7 @@ def test_unchanged_orders_are_not_saved_again(conn, strategy_id):
     assert (result.found_anything, raw_events(conn, "catch_up_status")) == (False, [])
 
 def test_waiting_fill_is_handled_once_its_order_row_exists(conn, strategy_id):
-    """Retry a stream fill that arrived before E1 saved its row, once the row is there"""
+    """Retry a stream fill that arrived before its order row was saved, once the row is there"""
     early = datetime(2026, 11, 2, 14, 31, 10)
     process_update(conn, fill("alpaca-buy-1", 10, Decimal("5.01"), "exec-buy-1"), early)
     add_bracket(conn, strategy_id)

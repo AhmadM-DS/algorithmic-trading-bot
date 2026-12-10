@@ -30,7 +30,7 @@ def check_definition(conn, name):
     return conn.execute("SELECT definition FROM sys.check_constraints WHERE name = ?", name).fetchone()[0]
 
 def test_sell_keeps_its_exit_reason(bot_conn):
-    """Save why a sell was placed so A1 can copy it onto the trade"""
+    """Save why a sell was placed so the fill handler can copy it onto the trade"""
     sell = insert_order(bot_conn, "test-AAPL-sell-1", "sell", "end_of_day")
 
     reason = bot_conn.execute("SELECT exit_reason FROM orders WHERE order_id = ?", sell).fetchone()[0]

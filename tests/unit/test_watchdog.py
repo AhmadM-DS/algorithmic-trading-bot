@@ -1,7 +1,6 @@
 """
 test_watchdog.py
-Unit tests for the laptop watchdog (6.5 D7): a stale heartbeat per process alerted once and its recovery once, state
-kept in a JSON-lines file between runs, a fresh start each weekday, and the window
+Unit tests for the laptop watchdog
 """
 
 #Standard Library

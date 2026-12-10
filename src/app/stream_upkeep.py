@@ -1,7 +1,6 @@
 """
 stream_upkeep.py
-The fill stream's minute upkeep after each catch-up: its heartbeat, resending its failed Discord messages, and its own
-daily failed-message report (6.5 D2, 6.2a T1)
+The fill stream's minute upkeep after each catch-up: its heartbeat, failed Discord message resends and daily report
 """
 
 #Standard Library

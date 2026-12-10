@@ -93,9 +93,8 @@ def _protected(conn, position_id: int) -> bool:
     return bool(legs) and all(leg["status"] not in DONE_STATUSES for leg in legs)
 
 def _drop_if_stale(conn, watch, position: dict, session_open: datetime) -> bool:
-    """Drop a signal handoff from an earlier session that the bot provably never touched: its close never started
-    cancelling and its stop and target are all still working (6.5c D4); return True when dropped. A bug checking it
-    keeps it closing."""
+    """Drop a signal handoff from an earlier session the bot never touched and whose stop and target all still work;
+    return True when dropped, and False (it keeps closing) when checking it hits a bug"""
     closing = watch.closing[position["position_id"]]
     handed_earlier = closing.handed_at is not None and closing.handed_at < session_open
     if closing.exit_reason != "signal" or closing.touched or not handed_earlier:
@@ -113,9 +112,7 @@ def _drop_if_stale(conn, watch, position: dict, session_open: datetime) -> bool:
     return True
 
 def _drop_stale_handoff(watch, position: dict):
-    """Forget a signal sell handed to the sweep in an earlier session that never touched anything (its stop and target
-    still work); its strategy sells it if it signals again (6.5c D4). It's forgotten only once the alert is out, so a
-    bug alerting it keeps the close going."""
+    """Alert, then forget, a signal sell handed to the sweep in an earlier session that never touched anything"""
     position_id = position["position_id"]
     since = watch.closing[position_id].handed_at
     message = (f"Position {position_id} ({position['strategy']} {position['ticker']}): its sell signal from "

@@ -131,7 +131,7 @@ def test_restored_watchlist_keeps_the_screener_order(bot_conn):
     assert restore_watchlist(bot_conn, today, 3, 5).watchlist.tickers == ("ZZZ", "AAA")
 
 def test_restored_list_is_the_popular_fill_when_nothing_ran_today(bot_conn):
-    """Give the popular fill and no runs when nothing was screened today, so the caller screens (6.6 D3)"""
+    """Give the popular fill and no runs when nothing was screened today, so the caller screens"""
     add_ticker(bot_conn, "GME", 5)
 
     restored = restore_watchlist(bot_conn, date(2026, 11, 2), 3, 3)
@@ -179,7 +179,7 @@ def saved_hits(conn, day):
     return [(row.ticker, row.run_minute, bool(row.selected)) for row in rows]
 
 def test_later_run_keeps_earlier_hits_first_and_pushes_out_popular(bot_conn):
-    """Keep the open's hits in their places, add the later run's new hits next, and cut the popular fill (6.6 D1)"""
+    """Keep the open's hits in their places, add the later run's new hits next, and cut the popular fill"""
     add_ticker(bot_conn, "GME", 5)
     add_ticker(bot_conn, "AMC", 3)
     today = date(2026, 11, 2)
@@ -191,7 +191,7 @@ def test_later_run_keeps_earlier_hits_first_and_pushes_out_popular(bot_conn):
     assert (opening.tickers, later.tickers, later.screened) == (("A", "GME", "AMC"), ("A", "B", "GME"), {"A", "B"})
 
 def test_each_run_saves_every_hit_it_found(bot_conn):
-    """Save a later run's hits with its run, a repeat of an earlier hit included (6.6 D2)"""
+    """Save a later run's hits with its run, a repeat of an earlier hit included"""
     today = date(2026, 11, 2)
     opening = build_watchlist(bot_conn, ["A"], today, "biggest-gainers", 3, 2, **RUN_0)
 
@@ -211,7 +211,7 @@ def test_a_hit_cut_by_the_cap_stays_off_in_a_later_run(bot_conn):
     assert later.tickers == ("A",)
 
 def test_restored_runs_include_one_that_found_nothing(bot_conn):
-    """Give back every run done today, one with no hits included, so a restart doesn't screen it again (6.6 D2)"""
+    """Give back every run done today, one with no hits included, so a restart doesn't screen it again"""
     today = date(2026, 11, 2)
     opening = build_watchlist(bot_conn, [], today, "biggest-gainers", 3, 3, **RUN_0)
     build_watchlist(bot_conn, ["A"], today, "biggest-gainers", 3, 3, earlier=opening, run_minute=15,

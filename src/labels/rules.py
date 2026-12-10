@@ -23,7 +23,7 @@ class SimulatedLabel(NamedTuple):
     exit_reason: str
 
 LABELED_ASSET_CLASSES = ("stock",)
-"""Asset classes the walk can price; an option's quantity unit and multiplier come with the OPT tickets"""
+"""Asset classes the walk can price"""
 
 def buy_day(buy: ShadowBuy) -> date:
     """Return the New York date a buy fired on

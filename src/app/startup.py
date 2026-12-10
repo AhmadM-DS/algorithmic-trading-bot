@@ -90,11 +90,7 @@ def start_process(process: str, env: Environment, *, token: str | None, git_comm
                   start_monitor=start_health_reader, routes: dict = DISCORD_ROUTES) -> tuple:
     """Start one process the same way for the bot and the fill stream
 
-    Checks the app-wide settings (bad ones fall back), configures notifications for the environment's Discord
-    channels, alerts the settings and routing problems in one message, works out why the process restarted (MON-11),
-    saves each problem, the restart reason and a bot_started row (with its commit) in bot_events under the process,
-    sends the startup line to routine (MON-9; a crash or unknown restart to health too), and starts the health
-    reader. A failure here is logged and alerted; it never stops the process.
+    A failure here is logged and alerted; it never stops the process.
 
     Parameters:
         process (str): One of PROCESSES ("bot", "fill_stream")
@@ -205,11 +201,7 @@ def _startup_step(services: Services, key: str, broken: str, next_step: str, act
         return None
 
 def run_startup(state: BotState, services: Services, now):
-    """Run the one-time startup steps (APP-6): settle stuck orders, then catch up missed fills
-
-    The strategies, calendar and watchlist load on the first tick and are retried each tick until they work; the
-    risk snapshot and reconciliation are rebuilt in the first cycle. The fill catch-up takes naive UTC, as the
-    database stores it.
+    """Run the one-time startup steps: settle stuck orders, then catch up missed fills
 
     Parameters:
         state (BotState): What the bot remembers

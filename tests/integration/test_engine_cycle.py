@@ -148,7 +148,7 @@ def test_bug_in_one_step_alerts_once_and_the_exits_still_run(bot_conn, monkeypat
     assert notes.sent == [("critical", "Cycle step reconcile failed: RuntimeError: boom. The other steps still run.")]
 
 def test_nothing_is_reviewed_or_saved_without_a_risk_snapshot(bot_conn):
-    """Save no signal while the snapshot is down: buys can't be decided (sells take the D10 path in the order step)"""
+    """Save no signal while the snapshot is down: buys can't be decided"""
     add_strategy(bot_conn, name="buyer", mode="shadow")
     notes = Notes()
 
@@ -491,7 +491,7 @@ def test_connection_that_cannot_be_closed_still_reports_without_an_alert(bot_con
     assert (report.errors, notes.sent) == (0, [])
 
 def test_strategy_failing_on_a_ticker_it_holds_alerts_critical(bot_conn):
-    """Send a strategy's failure on a ticker it holds to critical: its sell signal stops (6.5b D3)"""
+    """Send a strategy's failure on a ticker it holds to critical"""
     faulty_id = add_strategy(bot_conn, name="faulty", mode="shadow")
     open_position(bot_conn, faulty_id, ticker="MSFT")
     notes = Notes()
@@ -529,8 +529,7 @@ def test_order_facts_not_failing_are_not_checked_without_a_signal(bot_conn):
     assert report.errors == 0
 
 def test_off_strategy_holding_a_position_runs_on_its_held_tickers_only_and_sells(bot_conn):
-    """Run an off strategy that still holds a position on its held tickers only (not the watchlist), so its sell
-    signal still closes the position (STR-10, 6.5c D2)"""
+    """Run an off strategy that still holds a position on its held tickers only, and close it on a sell signal"""
     sample = held_by_seller(bot_conn, mode="off")
     seller = RecordingSeller()
     broker = TradingBroker(sample["orders"], positions={"AAPL": 10})

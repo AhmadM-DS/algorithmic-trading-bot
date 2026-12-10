@@ -1,7 +1,6 @@
 """
 test_append_only.py
-Integration tests for AUD-8 and ML-3: the bot can add rows to the audit tables and signal_features but never change
-or delete them
+Integration tests that the bot can add rows to the audit tables and signal_features but never change or delete them
 """
 
 #Standard Library

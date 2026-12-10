@@ -188,7 +188,7 @@ def test_shadow_buy_saves_its_features_through_the_whole_cycle(bot_conn):
 
 @pytest.mark.parametrize("account_error", [False, True])
 def test_sell_saves_its_features_with_or_without_a_snapshot(bot_conn, account_error):
-    """Save a sell's features when risk reviewed it and when there was no snapshot (D10), and send it both times"""
+    """Save a sell's features when risk reviewed it and when there was no snapshot, and send it both times"""
     sample = held_by_seller(bot_conn)
     broker = TradingBroker(sample["orders"], positions={"AAPL": 10}, account_error=account_error)
 

@@ -391,7 +391,7 @@ def test_snapshot_holds_tickers_with_an_open_audit_failure(conn):
     assert context.audit_failure_tickers == frozenset({"AAPL"})
 
 def test_snapshot_blocks_a_day_position_left_open_until_a_later_check_finds_it_closed(conn):
-    """Block buys of a ticker with an open-position failure (AUD-17), and lift it once a later run with the now
+    """Block buys of a ticker with an open-position failure, and lift it once a later run with the now
     checks no longer finds the position"""
     open_audit_failure(conn, "eod_position_open", "AAPL")
     blocked = build(conn, FakeBroker()).audit_failure_tickers

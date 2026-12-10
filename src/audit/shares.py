@@ -37,9 +37,8 @@ def database_shares(positions) -> dict:
 def compare_shares(alpaca: dict, database: dict) -> dict:
     """Return every ticker whose share counts differ between Alpaca and the database
 
-    A ticker held on only one side counts as 0 on the other. A negative count at Alpaca (a short) always
-    counts, even if the database somehow shows the same number. A position whose symbol doesn't fit the ticker
-    columns (an option) is left out: the database can't hold it (BUG-26), so it would mismatch every check.
+    A ticker held on only one side counts as 0 on the other. A short at Alpaca always counts. A position whose
+    symbol doesn't fit the ticker columns (an option) is left out.
 
     Parameters:
         alpaca (dict): {ticker: shares} from AlpacaBroker.get_positions

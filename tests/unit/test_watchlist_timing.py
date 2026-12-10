@@ -1,7 +1,6 @@
 """
 test_watchlist_timing.py
-Unit tests for watchlist.due_run: which screener run is due now, from the runs' minutes after the open, the runs
-already done, the retry wait and the last buy time (6.6 D1, D3)
+Unit tests for watchlist.due_run: which screener run is due now
 """
 
 #Standard Library

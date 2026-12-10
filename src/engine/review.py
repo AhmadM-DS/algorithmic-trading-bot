@@ -48,8 +48,7 @@ def sells_in_order(candidates: list) -> list:
     return sorted((c for c in candidates if c.signal.side == "sell"), key=lambda c: (c.strategy, c.signal.ticker))
 
 def build_facts(conn, data_client, now: datetime, calendar: dict, tickers: list, profile: dict):
-    """Build the order facts; a bug building them is raised as OrderFactsUnavailable (traceback logged), so the
-    caller sends the sells through D10's path instead of losing them"""
+    """Build the order facts; a bug building them is raised as OrderFactsUnavailable"""
     try:
         return build_order_facts(conn, data_client, now, calendar, tickers, profile)
     except (OrderFactsUnavailable, pyodbc.Error):
@@ -95,17 +94,11 @@ def review_candidates(conn, data_client, candidates: list, context: RiskContext,
                       priority: tuple = (), entry_model=None, warn=None) -> ReviewRun:
     """Review each signal, save it with its decision and price check, and hand each approved one to act
 
-    The order facts are built once, for the buy tickers. Sells go first (by strategy, then ticker), then the buys
-    in buy_order, so a bad buy_order can't stop a sell. Each signal is reviewed against the context act returned
-    for the one before, so a buy placed this cycle counts as pending for the next. A sell whose signal can't be
-    saved still goes out (with no signal_id). A failed signal is rolled back. A bug on one signal is logged,
-    counted and alerted once per (strategy, ticker) until it works again (a reviewed sell that works also closes
-    that sell's failure without a snapshot), and the others still go through:
-
-    - its order step failed (an order may be at Alpaca): the rest of the cycle's buys are blocked; a sell isn't
-      sent again (its positions are with the exit sweep)
-    - its review or save failed: a sell goes to fallback (out without the review); a buy waits for the
-      strategy's next signal (its candle is done)
+    Sells go first, then the buys in buy_order. Each signal is reviewed against the context act returned for the
+    one before. A sell whose signal can't be saved still goes out (with no signal_id). A bug on one signal is
+    rolled back, alerted once and the others still go through: after a failed order step the rest of the cycle's
+    buys are blocked and a sell isn't sent again (the exit sweep has it); after a failed review or save a sell goes to
+    fallback and a buy waits for the strategy's next signal.
 
     Parameters:
         conn (Connection): The cycle's connection; each save commits
@@ -127,8 +120,7 @@ def review_candidates(conn, data_client, candidates: list, context: RiskContext,
         priority (tuple): STRATEGY_PRIORITY, strategy names highest first
         entry_model (object | None): The entry model built at startup; each buy is scored just before its own review,
             after every sell was sent, so the model never delays a sell. None scores nothing
-        warn (callable | None): Sends a health message: the latest-price state, which only drops buys (6.5b D3);
-            None sends it with alert
+        warn (callable | None): Sends a health message (the latest-price state); None sends it with alert
 
     Returns:
         The ReviewRun

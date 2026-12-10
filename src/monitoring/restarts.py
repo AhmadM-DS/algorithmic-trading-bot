@@ -1,6 +1,6 @@
 """
 restarts.py
-Why a process is starting again (MON-11 basic), from its last start, stop and crash rows
+Why a process is starting again, from its last start, stop and crash rows
 """
 
 #Standard Library
