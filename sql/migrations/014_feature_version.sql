@@ -2,7 +2,7 @@ SET ANSI_NULLS ON;
 SET QUOTED_IDENTIFIER ON;
 GO
 
--- ML-3 / ML-4: which version of the shared feature builder made a signal's features. NULL on rows saved before it.
+-- NULL on rows saved before feature versions were recorded.
 ALTER TABLE signals ADD feature_version NVARCHAR(20) NULL;
 GO
 

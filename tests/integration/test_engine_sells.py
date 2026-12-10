@@ -1,7 +1,6 @@
 """
 test_engine_sells.py
-Integration tests for the cycle's sells: signal sells, sells without a risk snapshot (D10), the one
-share count shared with the exit sweep, and what happens when a close fails partway
+Integration tests for the cycle's sells
 """
 
 #Standard Library
@@ -61,7 +60,7 @@ class FailsOnce(CycleConnection):
 
 def test_sell_that_saves_in_full_never_clears_an_order_answer_write_from_its_own_cycle(bot_conn):
     """Keep "order_answers" failing when the first position's cancels couldn't be saved and the second position's
-    sell then saved in full in the same cycle, so DB-20 alerts it after the cycle"""
+    sell then saved in full in the same cycle"""
     broker, state = TradingBroker(two_positions(bot_conn), positions={"AAPL": 20}), seen_before()
     denied = pyodbc.ProgrammingError("42000", "The UPDATE permission was denied on the object 'orders'")
 

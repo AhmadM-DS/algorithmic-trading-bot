@@ -1,8 +1,6 @@
 """
 watchdog.py
-The laptop watchdog (6.5 D7): Task Scheduler runs it every few minutes on weekdays; inside its New York window it
-alerts critical when a process's heartbeat is stale, once, and once when it's fresh again. It remembers what it
-alerted in logs/watchdog.log, one JSON line per change, since each run is a new process
+The laptop watchdog: alerts critical once when a process's heartbeat is stale, and once when it's fresh again
 """
 
 #Standard Library

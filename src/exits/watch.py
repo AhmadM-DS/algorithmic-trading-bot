@@ -34,7 +34,7 @@ class ExitWatch:
 
     def start(self, position_id: int, exit_reason: str, now: datetime, signal_id: int | None = None):
         """Start the clock on a close; one already running keeps its first reason and time, and takes a newer signal
-        with its handoff time (6.5c D5)
+        with its handoff time
 
         Parameters:
             position_id (int): The position being closed

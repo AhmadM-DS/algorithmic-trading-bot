@@ -61,6 +61,7 @@ Algorithmic day-trading bot (Python, Alpaca, Azure SQL). The owner reviews every
 - Follow `docs/code_style.md` for new or changed lines. Don't flag style in code the branch didn't touch.
 - Before calling code done, check each new or changed function against the "Failure checklist" in `docs/code_style.md`.
 - Comment only when the code can't be understood without it. Design reasons go in the docs.
+- No plan references (task, decision, phase or review IDs like `MON-13`, `6.5b D3`, `E1`) in code, SQL or test names: name the thing instead. `tests/unit/test_no_plan_references.py` guards it.
 - Versions are always three parts: `"1.0.0"`. Bump them by the rule in `docs/code_style.md`, "Versions" (major = meaning changed, minor = only added, patch = bug fix).
 - Files written by scripts go in `scripts/reports/`. `logs/` holds only the app's `.log` files.
 

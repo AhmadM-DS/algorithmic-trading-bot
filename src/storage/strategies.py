@@ -63,9 +63,7 @@ def get_strategy_rows(conn) -> dict:
 def get_active_strategies(conn) -> list:
     """Return the strategies the cycle runs: shadow and live, and off ones while they hold open positions
 
-    Shadow and live make new signals every cycle; an off one runs only so its held positions still get their sells
-    (STR-10); mode tells the caller what to do with them. Called every cycle, so changing a strategy's mode needs no
-    restart.
+    An off one runs only so its held positions still get their sells; mode tells the caller which.
 
     Parameters:
         conn (Connection): An open database connection

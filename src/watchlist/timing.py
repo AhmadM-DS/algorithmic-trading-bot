@@ -1,7 +1,6 @@
 """
 timing.py
-When the screener runs: at set minutes after the open, missed runs collapsed into one, never before a failed run's
-retry time or from the last buy time (6.6 D1, D3)
+When the screener runs: at set minutes after the open, missed runs collapsed into one
 """
 
 #Standard Library

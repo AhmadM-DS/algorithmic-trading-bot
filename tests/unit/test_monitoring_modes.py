@@ -1,7 +1,6 @@
 """
 test_monitoring_modes.py
-Unit tests for spotting strategy mode changes (MON-13, 6.5b D6): what changed since the last saved mode, and the
-bot_events detail that records it
+Unit tests for spotting strategy mode changes and the bot_events detail that records them
 """
 
 #Local Imports

@@ -195,7 +195,7 @@ def screened_detail(day: date, run_minute: int, hits: int, screener_version: str
     return f"{day:%Y-%m-%d} run {run_minute}: {hits} hits{skipped_part}, screener {screener_version}"
 
 def get_screened_runs(conn, day: date) -> frozenset:
-    """Return the screener runs done on a day, read from its watchlist_screened rows (6.6 D2)
+    """Return the screener runs done on a day, read from its watchlist_screened rows
 
     Parameters:
         conn (Connection): An open database connection

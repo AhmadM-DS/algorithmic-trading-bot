@@ -12,7 +12,7 @@ def _count(tickers: list) -> str:
     return f"{len(tickers)} ticker" if len(tickers) == 1 else f"{len(tickers)} tickers"
 
 def held_note(tickers) -> str:
-    """Return what a failure on held tickers means for them (6.5c D10), or "" when none is held
+    """Return what a failure on held tickers means for them, or "" when none is held
 
     Parameters:
         tickers (Iterable): The held tickers the failure involves
@@ -28,7 +28,7 @@ def held_note(tickers) -> str:
             "and day positions still close at the end of the day.")
 
 def with_held_note(message: str, held) -> str:
-    """Return message with the held tickers' note added, if any (6.5c D10)
+    """Return message with the held tickers' note added, if any
 
     Parameters:
         message (str): The failure's alert
@@ -164,9 +164,8 @@ class DataCheckWatch(Failures):
         self.close(lambda key: key.time_frame not in time_frames)
 
 class ShareCountWatch:
-    """Where the cycle's share count came from, so each change is alerted once (6.5c D8): sells counted from the risk
-    snapshot's count go to health, no count at all (no sell can go out) to critical; when Alpaca answers again, every
-    channel that alerted gets its recovery. Empty after a restart."""
+    """Where the cycle's share count came from, so each change is alerted once: the risk snapshot's count on health,
+    no count at all on critical"""
 
     BACK = "Alpaca's share counts are back; sells are counted from them again."
 

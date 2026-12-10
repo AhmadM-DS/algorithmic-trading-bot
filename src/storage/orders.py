@@ -187,7 +187,8 @@ def get_open_orders(conn) -> list:
     """Return every order that isn't done yet, leaving out bracket legs
 
     "Not done" = any status but DONE_STATUSES, so "submitting" and "unknown" count (they may be at Alpaca).
-    Legs are left out: they wait for as long as their position is open, and E3 cancels them before a sell.
+    Legs are left out: they wait while their position is open and close_position cancels them before a sell, so
+    they never count as an open sell order.
 
     Parameters:
         conn (Connection): An open database connection

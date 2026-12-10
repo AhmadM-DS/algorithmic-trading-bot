@@ -334,7 +334,7 @@ def test_configured_watchdog_settings_pass_the_check():
     assert problems == []
 
 def test_screener_settings_are_kept_when_good():
-    """Keep the screener's runs, retry wait, time limit and version as set (6.6 D6)"""
+    """Keep the screener's runs, retry wait, time limit and version as set"""
 
     settings, _ = check_app_settings(GOOD)
 
@@ -386,7 +386,7 @@ def test_screener_version_that_isnt_three_parts_falls_back(version):
     assert (settings.screener_version, len(problems)) == ("1.0.0", 1)
 
 def test_data_max_calls_comes_from_the_chosen_plan():
-    """Take the data API's call limit from the chosen plan's profile, so the plan switch sets it (6.6 D4)"""
+    """Take the data API's call limit from the chosen plan's profile"""
     profiles = {"delayed": {**MARKET_DATA_PROFILES["delayed"], "data_max_calls": 150},
                 "live": {**MARKET_DATA_PROFILES["live"], "data_max_calls": 8000}}
 

@@ -1,7 +1,6 @@
 """
 test_order_review_storage.py
-Integration tests for E2's database side: open orders, pending buys in the risk snapshot, the OrderFacts builder,
-saving reviews, the price outage alert, and keeping tickers.is_active in step with Alpaca
+Integration tests for the pre-order review's database side
 """
 
 #Standard Library

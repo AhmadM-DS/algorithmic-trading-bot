@@ -146,7 +146,7 @@ def run_cycle(inputs: CycleInputs, state: CycleState) -> CycleReport:
     return _finish(inputs, timer, tally)
 
 def _close(conn):
-    """Close the cycle's connection (DB-13); one that's already gone can't be, and that's logged"""
+    """Close the cycle's connection, logging one that's already gone"""
     try:
         conn.close()
     except pyodbc.Error as error:
@@ -176,10 +176,7 @@ def _forget_retired(state: CycleState, active: dict):
 
 @dataclass
 class _Cycle:
-    """One tick on one open connection: its inputs, what earlier ticks remembered, its counts and where alerts go
-    (alert: critical, for what blocks a sell or loses a trade record; warn: health, for what only drops buys or
-    lowers data quality, 6.5b D3), with each step of the cycle as a method (filled in as the steps run: the due
-    plan, the risk snapshot and the one share count every sell draws from)"""
+    """One tick on one open connection, each step of the cycle a method; alert sends critical, warn sends health"""
     conn: object
     inputs: CycleInputs
     state: CycleState
@@ -192,13 +189,8 @@ class _Cycle:
     reviewed: ReviewRun | None = None
 
     def step(self, name: str, action, default=None, key=None):
-        """Run one cycle step so its bug can't stop the steps after it (exits above all)
-
-        A bug or a database error that isn't a lost connection rolls back what the step left open (so the next
-        step's commit can't save half of it), is logged with its traceback when it starts, counted, alerted once
-        until the step works again (one recovery alert), and the step's default is returned. A lost connection is
-        raised so the cycle ends (D8). The step is tracked under key (its name unless given).
-        """
+        """Run one cycle step so its bug can't stop the steps after it: a failure rolls back, is counted and alerted
+        once until the step works again, and default is returned; a lost connection is raised"""
         key = name if key is None else key
         try:
             result = action()
@@ -219,10 +211,7 @@ class _Cycle:
         return default
 
     def run(self):
-        """Run the cycle's steps in order, each behind step, and the orders probe last (also after a failed
-        strategies step), so no exit or sell waits on it; a save that fails this cycle isn't cleared until the next
-        (FailedWrites), and the probe runs only when "orders" was failing as the cycle began and didn't fail again
-        during it, so DB-20 sees every failure"""
+        """Run the cycle's steps in order, each behind step, and the orders probe last so no exit or sell waits on it"""
         inputs, state = self.inputs, self.state
         state.failed_writes.new_cycle()
         failing_at_start = ORDER_WRITE in state.failed_writes
@@ -304,12 +293,7 @@ class _Cycle:
         return None if self.context is None else self.context.with_failed_write(ORDER_WRITE)
 
     def _after_exits(self, exits) -> RiskContext | None:
-        """Return the snapshot for the cycle's buys after the sweep: an exit order saved in full clears "orders" and
-        "order_answers"; one that couldn't be saved (database_down) blocks this cycle's buys; a close that hit a bug is
-        counted, and so is one that failed on the database. A sweep that couldn't read the open positions counts one
-        error and is alerted critical once (closes already started wait on it), and once when it reads them again
-        (6.5c D7). A lost connection, reading positions or at a close, is left to the cycle's connection alert and
-        count."""
+        """Return the snapshot for the cycle's buys after the exit sweep, blocking them if an exit wasn't saved"""
         if exits is None:
             return self.context
         if exits.status == "database_down" and not exits.lost_connection:
@@ -343,9 +327,7 @@ class _Cycle:
                               held_only=frozenset(sid for sid, mode in self.plan.modes.items() if mode == "off"))
 
     def _check_order_facts(self):
-        """While the order facts are failing and no review tried them this cycle, build them with no tickers (database
-        reads only, Alpaca not asked), so their recovery doesn't wait for the next signal (6.5c D9); still failing
-        (a bug building them included, as in the review) counts one error and alerts nothing more"""
+        """While the order facts are failing and no review tried them this cycle, try them without tickers"""
         if (self.reviewed is not None and self.reviewed.facts_tried) or "order_facts" not in self.state.step_watch:
             return
         inputs = self.inputs
@@ -358,9 +340,8 @@ class _Cycle:
         self.state.step_watch.recovered("order_facts", "Order facts can be read again.", self.warn)
 
     def _report_share_count(self):
-        """Alert where this cycle's share count came from when that changed (6.5c D8): the risk snapshot's on health,
-        none at all on critical; last, so a slow alert never delays a sell. While a count failure is open and no sell
-        read the counts, Alpaca is asked once here, so the recovery doesn't wait for the next sell."""
+        """Alert where this cycle's share count came from when that changed, last so a slow alert never delays a sell;
+        while a count failure is open and no sell read the counts, Alpaca is asked once"""
         if self.book is None:
             return
         if self.state.share_watch.failing() and self.book.source is None:
@@ -381,8 +362,7 @@ class _Cycle:
         report_gaps(run, self.state.fetch_watch, self.state.snapshot_watch, self.warn)
 
     def _signals(self, run: StrategyRun) -> bool:
-        """Handle this cycle's signals: reviewed against the snapshot, or through D10's path without one; returns
-        True once they were handled, so their candle can be remembered"""
+        """Handle this cycle's signals, through the no-snapshot sell path when there's no snapshot; True once handled"""
         self._forget_quiet_signals(run)
         if not run.candidates:
             return True
@@ -416,9 +396,8 @@ class _Cycle:
                 self._remember(strategy.NAME)
 
     def _review(self, candidates: list, stamp: SignalStamp) -> bool:
-        """Review, save and act on the signals; if the pre-order facts can't be built, skip the buys and send the
-        sells through D10's path (one alert per outage, one on recovery), so the buy side never blocks a sell. A
-        sell whose own review hit a bug goes through D10's path too. The errors counted before a failure are kept."""
+        """Review, save and act on the signals; without order facts, drop the buys and send the sells through the
+        no-snapshot sell path"""
         inputs, state = self.inputs, self.state
         send_order = make_act(broker=inputs.broker, book=self.book, now=inputs.now, exit_watch=state.exit_watch,
                               failed_writes=state.failed_writes)
@@ -452,8 +431,7 @@ class _Cycle:
         return True
 
     def _without_snapshot(self, candidates: list, stamp: SignalStamp) -> bool:
-        """When a signal can't be reviewed (no risk snapshot, no order facts, or a bug in its review): send each
-        sell through D10's path, one at a time, and drop the buys; return True if an order save failed"""
+        """Send each sell through the no-snapshot sell path and drop the buys; return True if an order save failed"""
         buys = [c for c in candidates if c.signal.side == "buy"]
         if buys:
             trades_log.warning(f"{len(buys)} buy signals dropped: they can't be reviewed this cycle")

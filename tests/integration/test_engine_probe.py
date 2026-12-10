@@ -1,8 +1,6 @@
 """
 test_engine_probe.py
-Integration tests for the orders probe (ORD-PROBE): while "orders" saves are failing, the cycle's last step inserts
-one order row on its own connection and always rolls it back; when it inserts, "orders" no longer blocks buys from
-the next cycle. A save after the send ("order_answers") is never cleared by it
+Integration tests for the orders probe
 """
 
 #Standard Library
@@ -309,8 +307,7 @@ def test_cycle_probe_runs_last_so_its_clear_counts_from_the_next_cycle(bot_conn)
             [probe.commits for probe in opener.probes]) == (([], "database_write_failed", set()), ["MSFT"], 0, [0])
 
 def test_cycle_probe_leaves_an_orders_failure_from_its_own_cycle_for_the_next(bot_conn):
-    """Don't probe an "orders" failure that began in this cycle, so it's still failing when DB-20 checks after the
-    cycle and is alerted; the next cycle's probe clears it"""
+    """Don't probe an "orders" failure that began in this cycle, so it's alerted; the next cycle's probe clears it"""
     add_strategy(bot_conn, name="buyer", mode="live")
     state = seen_before()
     first = Opener(CycleConnection(bot_conn, "INSERT INTO orders", PROBE_DENIED), probe_conn=bot_conn)

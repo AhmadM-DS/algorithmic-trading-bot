@@ -68,7 +68,7 @@ FACTS = SummaryFacts(day=WEDNESDAY,
 
 def test_trades_summary_lists_each_strategy_then_the_bot():
     """Write each strategy's fills, closed positions, wins and P/L, then failed jobs, the rate-limit peak, data
-    checks and the day's events (6.5b D5)"""
+    checks and the day's events"""
 
     messages = summary_messages("summary_trades", FACTS, False, {"momentum": "stock"}, {"day"})
 
@@ -91,7 +91,7 @@ def test_strategy_whose_closed_positions_have_no_pnl_says_so():
     assert messages["swing"].endswith("momentum: 0 buys, 0 sells; 1 closed, 1 won; P/L 2.00")
 
 def test_shadow_summary_lists_each_strategys_simulated_outcomes():
-    """Write each strategy's shadow buys, wins, losses, waiting, off the list and how they ended (6.5b D5)"""
+    """Write each strategy's shadow buys, wins, losses, waiting, off the list and how they ended"""
 
     messages = summary_messages("summary_shadow", FACTS, False, {"scout": "stock"}, {"day"})
 

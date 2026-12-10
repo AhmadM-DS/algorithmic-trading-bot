@@ -180,8 +180,7 @@ def held_position(conn, strategy_id: int):
                  (datetime(2026, 10, 19, 14, 0), strategy_id, ticker_id))
 
 def test_skip_counts_working_buy_orders(bot_conn):
-    """Count a skipped strategy's buys still working at Alpaca (a bracket buy that fills after the skip opens a
-    position no sell signal reaches) and not its finished ones (6.5c D3)"""
+    """Count a skipped strategy's buys still working at Alpaca and not its finished ones"""
     load_strategies(bot_conn, [RsiStrategy()], DELAYED_PROFILE)
     strategy_id = get_strategy_rows(bot_conn)["rsi_test"]["strategy_id"]
     ticker_id = get_or_create_ticker(bot_conn, "AAPL", date(2026, 10, 19))
@@ -196,7 +195,7 @@ def test_skip_counts_working_buy_orders(bot_conn):
     assert skipped[0]["working_buys"] == 1
 
 def test_off_row_without_class_holding_positions_is_skipped(bot_conn):
-    """Skip and report an off row with no class while it holds positions: its sells can't run (6.5c D2, L-2)"""
+    """Skip and report an off row with no class while it holds positions"""
     register_strategy(bot_conn, "deleted_test", "15Min", "day")
     as_admin(bot_conn, "UPDATE strategies SET mode = 'off' WHERE strategy = 'deleted_test'")
     held_position(bot_conn, get_strategy_rows(bot_conn)["deleted_test"]["strategy_id"])

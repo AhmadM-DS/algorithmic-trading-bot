@@ -1,7 +1,6 @@
 """
 test_app_stream_upkeep.py
-Integration tests for the fill stream's minute upkeep (6.5 D2, 6.2a T1): its heartbeat, resending its failed Discord
-messages, and its own daily failed-message report
+Integration tests for the fill stream's minute upkeep
 """
 
 #Standard Library

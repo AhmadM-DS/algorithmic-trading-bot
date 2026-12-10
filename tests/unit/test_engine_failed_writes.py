@@ -1,6 +1,6 @@
 """
 test_engine_failed_writes.py
-Unit tests for FailedWrites: a save that failed this cycle can't be cleared until the next, so DB-20 alerts it
+Unit tests for FailedWrites: a save that failed this cycle can't be cleared until the next
 """
 
 #Third Party Libraries

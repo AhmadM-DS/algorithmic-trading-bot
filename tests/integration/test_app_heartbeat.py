@@ -1,7 +1,6 @@
 """
 test_app_heartbeat.py
-Integration tests for the bot's heartbeat job (6.5 D2, D4): a health_status row every tick with that tick's cycle,
-failed saves and a filling database alerted on change, and the nightly archive (D3)
+Integration tests for the bot's heartbeat job and the nightly archive
 """
 
 #Standard Library

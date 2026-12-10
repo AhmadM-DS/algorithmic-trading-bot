@@ -1,7 +1,6 @@
 """
 digests.py
-The hourly digests (MON-2): which window of today's session is due, one message per asset for it, and the
-bot_events detail that records it went out
+The hourly digests: which window of today's session is due, one message per asset, and the record that it went out
 """
 
 #Standard Library
@@ -33,10 +32,8 @@ def _last_boundary(now: datetime, minutes: int) -> datetime:
 def digest_window(calendar: dict, now: datetime, sent_until: datetime | None, minutes: int) -> tuple | None:
     """Return the window of today's session a digest is due for, or None
 
-    Windows end on New York times a whole number of DIGEST_MINUTES after midnight (on the hour for 60), clipped to
-    the open and the close; after the close the last one ends at the close. A window starts where the last digest
-    sent today ended, so hours missed earlier today go out as one window; a digest from an earlier day is never
-    caught up (6.5b D2, D4).
+    Windows end every DIGEST_MINUTES after New York midnight, clipped to the open and the close. A window starts
+    where the last digest sent today ended; an earlier day is never caught up.
 
     Parameters:
         calendar (dict): Trading days from get_calendar
@@ -103,10 +100,7 @@ def asset_of(asset_classes: dict, strategy: str, holding_type: str) -> str:
 
 def digest_messages(kind: str, window: tuple, fills: list, signals: list, open_positions: dict,
                     asset_classes: dict) -> dict:
-    """Return one digest message per asset that had something in the window (6.5b D3, D7)
-
-    trades: each strategy's fills and open positions, then the signals not taken for a reason other than shadow;
-    shadowing: each strategy's shadow signals. A quiet asset gets no message.
+    """Return one digest message per asset that had something in the window
 
     Parameters:
         kind (str): One of DIGEST_KINDS
@@ -198,7 +192,7 @@ def each_kind(conn, kinds, run):
         raise problems[0]
 
 def digests_sent(conn) -> dict:
-    """Return where the last digest of each kind ended, read from bot_events (6.5b D2)
+    """Return where the last digest of each kind ended, read from bot_events
 
     Parameters:
         conn (Connection): An open database connection
@@ -219,11 +213,9 @@ def digests_sent(conn) -> dict:
 
 def send_digests(conn, calendar: dict, now: datetime, sent: dict, minutes: int, asset_classes: dict,
                  notify) -> dict:
-    """Send each kind's digest when a window is due: save its digest_sent row and commit first, then send one message
-    per asset, so a failed save sends nothing and the next tick tries again (6.5b D2, D4, D7); a kind that fails
-    doesn't stop the other, and the first failure is raised once both were tried
+    """Send each kind's digest when a window is due, saving its digest_sent row first so a failed save sends nothing
 
-    A quiet window saves and sends nothing; it's only remembered in what this returns.
+    A kind that fails doesn't stop the other; the first failure is raised once both were tried.
 
     Parameters:
         conn (Connection): An open database connection; this function commits

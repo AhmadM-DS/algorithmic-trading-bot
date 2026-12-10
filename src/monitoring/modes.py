@@ -1,7 +1,6 @@
 """
 modes.py
-Strategy mode changes (MON-13, 6.5b D6): compare each strategy's mode with the last one saved, save each change in
-bot_events and say so in routine
+Strategy mode changes: each change since the last saved mode, saved in bot_events and announced in routine
 """
 
 #Standard Library

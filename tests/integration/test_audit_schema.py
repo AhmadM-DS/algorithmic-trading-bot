@@ -86,7 +86,7 @@ def test_cash_snapshot_needs_both_values(bot_conn, alpaca_cash, expected_cash):
         insert_audit(bot_conn, alpaca_cash=alpaca_cash, expected_cash=expected_cash)
 
 def test_share_check_may_be_skipped(bot_conn):
-    """Save a past day's run with no share check (A2 checks shares every cycle)"""
+    """Save a past day's run with no share check"""
 
     audit_id = insert_audit(bot_conn, share_mismatches=None)
 
@@ -144,7 +144,7 @@ def test_failures_without_a_ticker_column_value_are_saved(bot_conn, kind):
     assert bot_conn.execute("SELECT kind FROM audit_failures WHERE audit_id = ?", audit_id).fetchone()[0] == kind
 
 def test_end_of_day_position_failure_is_saved_with_its_ticker(bot_conn):
-    """Save an eod_position_open failure (a day position still open after the close, AUD-17) on its ticker"""
+    """Save an eod_position_open failure (a day position still open after the close) on its ticker"""
     audit_id = insert_audit(bot_conn, status="fail")
 
     insert_failure(bot_conn, audit_id, kind="eod_position_open", ticker="NVDA")

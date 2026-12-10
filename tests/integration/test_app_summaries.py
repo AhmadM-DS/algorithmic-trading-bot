@@ -1,7 +1,6 @@
 """
 test_app_summaries.py
-Integration tests for the daily summaries job (6.5b D2, D5): sent after the close once today's audit and labeler
-finished, late with a note at SUMMARY_LATEST_TIME, once a day even across a restart
+Integration tests for the daily summaries job
 """
 
 #Standard Library
@@ -83,7 +82,7 @@ def test_trades_summary_waits_for_the_audit_then_goes_out_late(bot_conn):
     assert (kind, lines[-1], asset) == ("summary_trades", "Audit not finished; numbers may change.", "day")
 
 def test_summary_row_is_committed_before_its_message_goes_out(bot_conn):
-    """Save and commit each summary's row before sending it (6.5b D2)"""
+    """Save and commit each summary's row before sending it"""
     log = []
     notes, state = RecordedNotes(log), bot_state()
     tick(state, services(bot_conn, notes=notes), at("09:00"))
@@ -95,7 +94,7 @@ def test_summary_row_is_committed_before_its_message_goes_out(bot_conn):
 
 def test_summary_saved_before_the_others_save_failed_isnt_sent_again(bot_conn):
     """Send the trades summary whose row was saved, hold the shadow one whose save failed (alerted as a failed job),
-    and on the next tick send only the shadow summary (6.5b D2)"""
+    and on the next tick send only the shadow summary"""
     notes, state = Notes(), bot_state()
     tick(state, services(bot_conn, notes=notes), at("09:00"))
 

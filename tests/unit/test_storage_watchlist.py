@@ -1,7 +1,6 @@
 """
 test_storage_watchlist.py
 Unit tests for the watchlist_screened detail: the run written by screened_detail is the run read_run reads back
-(6.6 D2)
 """
 
 #Standard Library

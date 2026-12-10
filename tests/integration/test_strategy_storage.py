@@ -85,7 +85,7 @@ def test_active_strategies_return_shadow_and_live_rows(bot_conn):
     assert active[0]["budget"] == 5000
 
 def test_off_strategy_is_returned_while_it_holds_positions(bot_conn):
-    """Return an off strategy while it holds open positions, so its sells still run (STR-10, 6.5c D2)"""
+    """Return an off strategy while it holds open positions, so its sells still run"""
     register_strategy(bot_conn, "vwap_bounce", "15Min", "day")
     as_admin(bot_conn, "UPDATE strategies SET mode = 'off' WHERE strategy = 'vwap_bounce'")
     open_position(bot_conn, get_strategy_rows(bot_conn)["vwap_bounce"]["strategy_id"])

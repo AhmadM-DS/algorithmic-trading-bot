@@ -17,7 +17,7 @@ DAY_PRIORITY = ["check_mode", "check_kill_switch", "check_database_write", "chec
                 "check_audit_failure", "check_drawdown", "check_daily_halt", "check_leverage", "check_buying_power",
                 "check_budget", "check_max_positions", "check_ticker_exposure", "check_positions_per_ticker",
                 "check_cooldown", "check_quantity", "check_order_size"]
-"""The day guardrails in the agreed priority order (redesign plan, R1, R2, A3 and 6.0 decisions)"""
+"""The day guardrails in their priority order"""
 
 def test_day_guardrails_follow_priority_order():
     """Keep the day guardrails in priority order, since failed_checks[0] becomes the skip reason"""
@@ -27,7 +27,7 @@ def test_day_guardrails_follow_priority_order():
     assert names == DAY_PRIORITY
 
 def test_only_day_rules_exist_yet():
-    """Have rules only for day trades until swing rules are built (RISK-8)"""
+    """Have rules only for day trades until swing rules are built"""
 
     holding_types = list(GUARDRAILS)
 

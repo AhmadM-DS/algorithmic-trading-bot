@@ -626,7 +626,7 @@ VALUES
     ('unknown', 'none', 'swing', 0, 'off');
 GO
 
--- Steps of 10 so later codes (E2's checks, the ML model) fit between without renumbering.
+-- Steps of 10 so later codes fit between without renumbering.
 INSERT INTO skip_reasons (skip_reason_id, code, [description], [priority])
 VALUES
     (1,  'shadow',                   'Strategy is in shadow mode',                  10),

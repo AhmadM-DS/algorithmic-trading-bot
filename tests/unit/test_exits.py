@@ -1,6 +1,6 @@
 """
 test_exits.py
-Unit tests for the pure parts of exits: share math, close times, the watch, E3's settings and a down database
+Unit tests for the pure parts of exits: share math, close times, the watch, the settings and a down database
 """
 
 #Standard Library

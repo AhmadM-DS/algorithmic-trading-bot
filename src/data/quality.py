@@ -1,6 +1,6 @@
 """
 quality.py
-Data quality checks on each ticker's candles every cycle (DATA-8)
+Data quality checks on each ticker's candles every cycle
 """
 
 #Standard Library

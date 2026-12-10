@@ -81,7 +81,7 @@ def ticker_id(conn, ticker="AAPL") -> int:
     return get_or_create_ticker(conn, ticker, date(2026, 11, 2))
 
 def add_bracket(conn, strategy_id, number=1, quantity=10, legs=True) -> dict:
-    """Save a bracket buy the way E1 does (buy row, then its two held legs) and return their order_ids"""
+    """Save a bracket buy the way order placement does (buy row, then its two held legs); return their order_ids"""
     ids = {"buy": insert_order(conn, client_order_id=f"momentum-AAPL-buy-{number}",
                                alpaca_order_id=f"alpaca-buy-{number}", side="buy", quantity=quantity,
                                order_type="market", time_in_force="day", submitted_at=SUBMITTED_AT,
@@ -93,7 +93,7 @@ def add_bracket(conn, strategy_id, number=1, quantity=10, legs=True) -> dict:
     return ids
 
 def add_legs(conn, strategy_id, buy_id, number=1, quantity=10):
-    """Save a buy's target and stop legs, as E1 does after Alpaca answers"""
+    """Save a buy's target and stop legs, as order placement does after Alpaca answers"""
     for order_type, price in (("limit", Decimal("5.20")), ("stop", Decimal("4.90"))):
         insert_order(conn, client_order_id=f"leg-{order_type}-{number}", alpaca_order_id=f"alpaca-{order_type}-{number}",
                      side="sell", quantity=quantity, order_type=order_type, time_in_force="day",
@@ -105,7 +105,7 @@ def leg_ids(conn, buy_id) -> dict:
     return {"target" if row.order_type == "limit" else "stop": row.order_id for row in rows}
 
 def add_sell(conn, strategy_id, position_id, number=1, quantity=10, exit_reason="end_of_day") -> int:
-    """Save a plain market sell the way E3 will, linked to the position it closes"""
+    """Save a plain market sell the way exits do, linked to the position it closes"""
     return insert_order(conn, client_order_id=f"momentum-AAPL-sell-{number}", alpaca_order_id=f"alpaca-sell-{number}",
                         side="sell", quantity=quantity, order_type="market", time_in_force="day",
                         submitted_at=SUBMITTED_AT, status="accepted", strategy_id=strategy_id,

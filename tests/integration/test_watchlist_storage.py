@@ -55,7 +55,7 @@ def test_other_integrity_errors_are_raised(bot_conn):
         insert_watchlist_hit(bot_conn, "NVDA", DAY_1, None, True, run_minute=0, screener_version=VERSION)
 
 def test_same_ticker_in_a_later_run_is_saved(bot_conn):
-    """Save a ticker again when a later run of the same screen finds it (6.6 D2)"""
+    """Save a ticker again when a later run of the same screen finds it"""
     insert_watchlist_hit(bot_conn, "NVDA", DAY_1, "biggest-gainers", True, run_minute=0, screener_version=VERSION)
 
     saved = insert_watchlist_hit(bot_conn, "NVDA", DAY_1, "biggest-gainers", True, run_minute=15,

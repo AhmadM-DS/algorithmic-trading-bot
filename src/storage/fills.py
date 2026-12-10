@@ -93,7 +93,7 @@ def trade_exists(conn, fill_id: str) -> bool:
 def find_order_row(conn, alpaca_order_id: str | None, client_order_id: str | None) -> dict | None:
     """Find the bot's row for an order, by Alpaca's ID first, then by client_order_id
 
-    client_order_id finds a buy whose Alpaca ID isn't saved yet (E1 saves the row before sending).
+    client_order_id finds a buy whose Alpaca ID isn't saved yet (the row is saved before sending).
 
     Parameters:
         conn (Connection): An open database connection
@@ -185,7 +185,7 @@ def set_legs_position(conn, parent_order_id: int, position_id: int) -> int:
         position_id (int): The position the buy opened
 
     Returns:
-        How many legs were linked (0 if E1 hasn't saved them yet)
+        How many legs were linked (0 if they aren't saved yet)
     """
     cursor = conn.cursor()
     cursor.execute(
@@ -408,8 +408,8 @@ def get_open_positions_for_ticker(conn, ticker_id: int) -> list:
 def get_unhandled_fills(conn) -> list:
     """Return fill events in broker_events that have no trades row yet, oldest first
 
-    These are fills whose handling failed or is still waiting (e.g. for E1 to save the order row). Messages saved
-    unreadable (no Alpaca order ID) are left out: the catch-up records their fills from Alpaca's activities.
+    These are fills whose handling failed or is still waiting for the order row. Messages saved unreadable (no
+    Alpaca order ID) are left out: the catch-up records their fills from Alpaca's activities.
 
     Parameters:
         conn (Connection): An open database connection
@@ -442,7 +442,7 @@ def get_last_event_time(conn) -> datetime | None:
 def get_open_orders(conn) -> list:
     """Return orders Alpaca knows that aren't in a final status yet, for the catch-up to look up
 
-    Orders still "submitting" / "unknown" / "not_sent" are left to E1's stuck-order sweep.
+    Orders still "submitting" / "unknown" / "not_sent" are left to the stuck-order sweep.
 
     Parameters:
         conn (Connection): An open database connection

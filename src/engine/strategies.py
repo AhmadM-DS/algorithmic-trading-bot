@@ -66,12 +66,11 @@ class StrategyRun:
         self.send_urgent(message)
 
     def channel(self, blocks_sell: bool):
-        """Return urgent for an alert that stops a held position's sell signal, else alert (6.5b D3)"""
+        """Return urgent for an alert that stops a held position's sell signal, else alert"""
         return self.urgent if blocks_sell else self.alert
 
 def _tickers(strategy_id: int, watchlist: Watchlist, positions: dict, held_only: frozenset) -> set:
-    """Return a strategy's tickers: every ticker it holds, so it can always sell (D2), plus the watchlist unless it
-    runs only for its sells (an off strategy, 6.5c D2)"""
+    """Return a strategy's tickers: every ticker it holds, plus the watchlist unless it runs only for its sells"""
     held = {ticker for (owner, ticker), shares in positions.items() if owner == strategy_id}
     return held if strategy_id in held_only else set(watchlist.tickers) | held
 
@@ -82,9 +81,8 @@ def _held(group: list, positions: dict) -> set:
 
 def _route(urgent: set, group, was_open: bool, messages: list, blocks_sell: bool, result: StrategyRun,
            escalation: str):
-    """Send a watch's messages about one group of failures (a time frame's fetch, run or data checks, or one
-    strategy's tickers) to critical while any of them stops a held position's sell signal, and until the group's
-    recovery is sent; a group already failing on health when that starts is escalated to critical once (6.5b D3)"""
+    """Send a watch's messages about one group of failures to urgent once any of them stops a held position's sell
+    signal, until the group recovers; else to alert"""
     if not was_open:
         urgent.discard(group)
     if blocks_sell and group not in urgent:
@@ -170,10 +168,7 @@ def _check_data(conn, candles: dict, time_frame: str, now: datetime, calendar: d
     """Grade each ticker's candles, save the rows DATA_HEALTH_SAVE asks for in one commit, count them in result,
     and return the tickers with no candles (or whose check raised: they're counted bad and as an error)
 
-    A ticker whose check starts raising is alerted once (until every check works again; urgent when a ticker in
-    held is involved, since it gets no signal), and a failed save once per time frame until it works again. A
-    failed save (a data error or a bug) drops the rows (data_health is monitoring, not a DB-20 write) and counts one
-    error; a lost connection is raised so the cycle ends.
+    A failed save drops the rows and counts one error; a lost connection is raised so the cycle ends.
     """
     stamp = pd.Timestamp(now)
     as_of = data_now(stamp, profile)

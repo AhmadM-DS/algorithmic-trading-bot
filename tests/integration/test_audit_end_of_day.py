@@ -1,7 +1,6 @@
 """
 test_audit_end_of_day.py
-Scenario tests for the end-of-day audit (AUD-5, 6, 7, 10, 12, 13): every way a position closes lands in the database
-exactly once and the audit agrees; and every way the books can go wrong is found, saved, alerted and resolved
+Scenario tests for the end-of-day audit
 """
 
 #Standard Library
@@ -39,7 +38,7 @@ def strategy_id(bot_conn):
 
 @pytest.fixture
 def swing_id(bot_conn):
-    """A swing strategy, for scenarios that hold a position overnight without testing AUD-17"""
+    """A swing strategy, for scenarios that hold a position overnight"""
     return add_strategy(bot_conn, "swinger", holding_type="swing")
 
 @pytest.fixture
@@ -97,7 +96,7 @@ def test_bracket_exit_lands_once_and_the_audit_passes(conn, strategy_id, alerts,
     assert alerts.sent == []
 
 def test_end_of_day_close_lands_once_and_the_audit_passes(conn, strategy_id, alerts, notes):
-    """Close with E3's end-of-day market sell; the audit agrees"""
+    """Close with the end-of-day market sell; the audit agrees"""
     ids = add_bracket(conn, strategy_id, legs=False)
     buy = buy_fill()
     stream(conn, buy)
@@ -314,7 +313,7 @@ def test_unexpected_error_saves_nothing_alerts_and_never_raises(conn, alerts, no
     assert "Nothing was saved" not in alerts.sent[0]
 
 def test_open_swing_position_at_the_close_is_a_share_mismatch_that_blocks_nothing(conn, swing_id, alerts, notes):
-    """Record a share mismatch at the close without blocking buys (A2 blocks live); the next match resolves it"""
+    """Record a share mismatch at the close without blocking buys; the next match resolves it"""
     add_bracket(conn, swing_id)
     buy = buy_fill()
     stream(conn, buy)
@@ -343,7 +342,7 @@ def eod_failures(conn) -> list:
     return [(row.ticker, json.loads(row.details)) for row in rows]
 
 def test_day_position_open_after_the_close_fails_and_blocks_its_ticker(conn, strategy_id, alerts, notes):
-    """Fail a day position still open after the close (AUD-17) and block its ticker's buys"""
+    """Fail a day position still open after the close and block its ticker's buys"""
     _, broker = hold_overnight(conn, strategy_id)
 
     report = audit(conn, broker, alerts, notes)

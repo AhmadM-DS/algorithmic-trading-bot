@@ -1,7 +1,6 @@
 """
 summaries.py
-The daily summaries (MON-2, MON-13): when each is due after the close, one message per asset, and the bot_events
-detail that records it went out
+The daily summaries: when each is due after the close, one message per asset, and the record that it went out
 """
 
 #Standard Library
@@ -22,8 +21,7 @@ LATE = "late"
 SUMMARY_KINDS = ("summary_trades", "summary_shadow")
 SUMMARY_EVENTS = ("restart_reason", "job_failed", "kill_switch", "drawdown_limit", "daily_halt_day",
                   "daily_halt_swing", "mode_changed")
-"""The bot_events a trades summary lists (6.5b D5): restarts and deploys, failed jobs, halts, the kill switch and
-mode changes"""
+"""The bot_events a trades summary lists"""
 _LATE_NOTES = {"summary_trades": "Audit not finished; numbers may change.",
                "summary_shadow": "Labeler not finished; numbers may change."}
 
@@ -40,7 +38,7 @@ class SummaryFacts(NamedTuple):
 
 def summary_due(calendar: dict, now: datetime, sent_day: date | None, ready: bool, latest: time) -> str | None:
     """Return whether today's summary of one kind is due: READY once its job finished after the close, LATE at
-    SUMMARY_LATEST_TIME if it still hasn't, else None (6.5b D5)
+    SUMMARY_LATEST_TIME if it still hasn't, else None
 
     Parameters:
         calendar (dict): Trading days from get_calendar
@@ -111,12 +109,7 @@ def _shadow_lines(facts: SummaryFacts, asset: str, asset_classes: dict) -> list:
     return lines or ["No shadow buys today."]
 
 def summary_messages(kind: str, facts: SummaryFacts, late: bool, asset_classes: dict, strategy_assets) -> dict:
-    """Return one summary message per asset: every asset with something today and every loaded strategy's asset,
-    so a quiet day still says so (6.5b D5)
-
-    The trades summary lists each strategy's fills, closed positions, wins and P/L (from v_strategy_daily_pnl), then
-    the bot's rate-limit peak, data checks and the day's events; the shadow summary lists each strategy's shadow buys
-    and their simulated outcomes. A late summary says what isn't finished.
+    """Return one summary message per asset: every asset with something today and every loaded strategy's asset
 
     Parameters:
         kind (str): One of SUMMARY_KINDS
@@ -169,7 +162,7 @@ def summary_day(detail: str | None) -> date | None:
         return None
 
 def summaries_sent(conn) -> dict:
-    """Return the New York date of the last summary of each kind, read from bot_events (6.5b D2)
+    """Return the New York date of the last summary of each kind, read from bot_events
 
     Parameters:
         conn (Connection): An open database connection
@@ -201,10 +194,9 @@ def _read_facts(conn, day: date, kind: str) -> SummaryFacts:
 
 def send_summaries(conn, calendar: dict, now: datetime, sent: dict, ready: dict, latest: time, asset_classes: dict,
                    strategy_assets, notify) -> dict:
-    """Send each kind's summary when it's due: save its digest_sent row and commit first, then send one message per
-    asset, so a failed save sends nothing and the next tick tries again (6.5b D2, D5); a kind that fails doesn't stop
-    the other, and the first failure is raised once both were tried. With no strategy loaded and nothing to say,
-    nothing is saved or sent; it's only remembered in what this returns.
+    """Send each kind's summary when it's due, saving its digest_sent row first so a failed save sends nothing
+
+    A kind that fails doesn't stop the other; the first failure is raised once both were tried.
 
     Parameters:
         conn (Connection): An open database connection; this function commits

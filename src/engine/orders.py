@@ -1,7 +1,6 @@
 """
 orders.py
-Send approved signals to Alpaca: buys through place_order with the decision's quantity, sells through
-close_position; and the sells that go out while there's no risk snapshot (D10)
+Send approved signals to Alpaca, and the sells that go out while there's no risk snapshot
 """
 
 #Standard Library
@@ -46,16 +45,11 @@ def _close_quietly(conn):
         db_log.warning(f"Couldn't close the orders probe's connection: {error}")
 
 def probe_orders(connect, failed_writes: set, now: datetime, watch: ChangeLog, *, cycle_conn, seconds: int):
-    """Clear "orders" from failed_writes once an order row can be inserted again (ORD-PROBE); the cycle runs it last,
-    only when "orders" was failing as the cycle began (so DB-20 alerts every outage), and the clear counts from the
-    next cycle
+    """Clear "orders" from failed_writes once an order row can be inserted again
 
-    Runs only while "orders" is failing (otherwise the watch forgets it, without a line). On its own connection,
-    whose queries wait at most seconds, it inserts one probe order row and always rolls it back and closes, never
-    committing. It never clears "order_answers" (a save after the send): only an order saved in full does. A
-    connection or database error, a lost connection included, leaves "orders" failing and is never raised; so does
-    a connect that hands back the cycle's own connection, which is left untouched, or one with autocommit on, which
-    is closed without inserting.
+    On its own connection it inserts one probe order row and always rolls it back, never committing. A connection
+    that is the cycle's own is left untouched, and one with autocommit on is closed without inserting. It never
+    clears "order_answers". A database error leaves "orders" failing and is never raised.
 
     Parameters:
         connect (callable): Opens a new database connection
@@ -201,17 +195,11 @@ def make_act(*, broker, book: ShareBook, now: datetime, exit_watch: ExitWatch, f
 def sell_without_snapshot(conn, candidate: Candidate, *, mode: str | None, broker, book: ShareBook, now: datetime,
                           calendar: dict, stamp: SignalStamp, exit_watch: ExitWatch, failed_writes: set,
                           alert) -> bool:
-    """Save and send a sell while there's no risk snapshot (D10), so a sell is never blocked by it
+    """Save and send a sell while there's no risk snapshot, so a sell is never blocked by it
 
-    Decided by the same rules as a reviewed sell: risk's sell rule (decide_sell: a shadow strategy never sells,
-    else the smaller of what the database and the cycle's Alpaca count hold) and the market-open check, merged in
-    the same priority order, and alerted the same way when the market is closed. Alpaca isn't asked when the sell
-    can't go out anyway (shadow, or market closed). Saved with no risk decision or order review; nothing skipped
-    is sent. With no usable count (none from Alpaca, or the ticker spent this cycle) nothing could decide it, so
-    it's neither saved nor sent: its positions go to the exit sweep (exit_reason "signal"), which sells them from
-    a fresh count, so a strategy that signals only once doesn't lose its sell.
-
-    A sell whose signal can't be saved still goes out, with no signal_id on its order.
+    Decided by the same rules as a reviewed sell, and saved with no risk decision or order review. With no usable
+    share count it's neither saved nor sent: the exit sweep sells its positions. A sell whose signal can't be saved
+    still goes out, with no signal_id on its order.
 
     Returns:
         True if an order save failed (a reviewed cycle then blocks the rest of its buys)

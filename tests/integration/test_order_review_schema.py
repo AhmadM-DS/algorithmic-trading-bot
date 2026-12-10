@@ -1,6 +1,6 @@
 """
 test_order_review_schema.py
-Integration tests for migration 009: E2's skip codes and the order_reviews table (ticket E2-1's acceptance criteria)
+Integration tests for migration 009: the pre-order review's skip codes and the order_reviews table
 """
 
 #Standard Library
@@ -25,8 +25,8 @@ def insert_review(conn, signal_id, signal_price=10, check_price=10.2, check_pric
 def new_signal(conn) -> int:
     return add_signal(conn, add_strategy(conn), db_now(conn))
 
-def test_e2_skip_codes_are_seeded(bot_conn):
-    """Seed the six codes exactly as the ticket lists them"""
+def test_review_skip_codes_are_seeded(bot_conn):
+    """Seed the six pre-order review codes"""
 
     rows = bot_conn.execute("SELECT skip_reason_id, code, [description], [priority] FROM skip_reasons "
                             "WHERE skip_reason_id BETWEEN 18 AND 23 ORDER BY skip_reason_id").fetchall()

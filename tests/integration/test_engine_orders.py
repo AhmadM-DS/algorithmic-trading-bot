@@ -1,7 +1,6 @@
 """
 test_engine_orders.py
-Integration tests for the sells that go out without a risk snapshot (D10): where the market hours start and end,
-what Alpaca's count allows, and how often Alpaca is asked
+Integration tests for the sells that go out without a risk snapshot
 """
 
 #Standard Library

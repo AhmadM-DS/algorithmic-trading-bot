@@ -161,10 +161,9 @@ def _status_alerts(conn, order: dict, update, alerts: list):
 def handle_update(conn, update, now: datetime, wait_seconds: int = UNKNOWN_ORDER_WAIT_SECONDS) -> HandleResult:
     """Apply one TradeUpdate to orders, trades and positions
 
-    A fill whose order row doesn't exist yet waits (E1 may still be saving it); after wait_seconds it's
-    treated as a trade the bot didn't make and recorded under the manual strategy. The order's position is
-    read again once its row is locked, so a fill of the same order handled by another process first is
-    added to, never doubled. Doesn't commit and doesn't send alerts: the caller commits, then sends the
+    A fill whose order row doesn't exist yet waits (order placement may still be saving it); after wait_seconds
+    it's recorded under the manual strategy. A fill of the same order handled by another process first is added to
+    its position, never doubled. Doesn't commit and doesn't send alerts: the caller commits, then sends the
     result's alerts.
 
     Parameters:

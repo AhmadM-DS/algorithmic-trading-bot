@@ -1,6 +1,6 @@
 """
 exit_samples.py
-Shared sample bracket positions, a calendar and a fake broker that keeps each order's state, for the E3 tests
+Shared sample bracket positions, a calendar and a fake broker that keeps each order's state, for the exit tests
 """
 
 #Standard Library

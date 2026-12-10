@@ -121,7 +121,7 @@ def test_strategy_failing_on_one_ticker_still_runs_the_rest_and_alerts_once(bot_
     assert (second.alerts, second.errors) == ([], 1)
 
 def test_sell_without_a_position_is_dropped(bot_conn):
-    """Keep only sells of tickers the strategy holds; a sell of nothing isn't saved (D5)"""
+    """Keep only sells of tickers the strategy holds; a sell of nothing isn't saved"""
     seller_id = add_strategy(bot_conn, name="seller")
 
     result = run(bot_conn, FakeDataClient("AAPL", "MSFT"), [(Seller(), seller_id)], watchlist=("AAPL",),
@@ -396,7 +396,7 @@ def test_data_check_of_a_ticker_that_left_the_list_is_not_called_working(bot_con
     assert (left.alerts, check_watch.failing) == ([], set())
 
 def test_strategy_failing_on_a_ticker_it_doesnt_hold_alerts_health(bot_conn):
-    """Send a strategy's failure on a ticker it doesn't hold to health: it only drops buys (6.5b D3)"""
+    """Send a strategy's failure on a ticker it doesn't hold to health"""
     channels = Channels()
     due = [(Faulty(), add_strategy(bot_conn, name="faulty"))]
 
@@ -618,7 +618,7 @@ def test_data_check_failing_before_the_ticker_is_held_escalates_to_critical(bot_
                                    ["15Min data checks still fail on MSFT, wh", "15Min data checks work again."])
 
 def note_for(*tickers) -> str:
-    """The sentence a failure on held tickers ends with (6.5c D10)"""
+    """The sentence a failure on held tickers ends with"""
     return held_note(set(tickers))
 
 def test_strategy_failing_on_a_held_ticker_says_its_sell_signals_stop(bot_conn):

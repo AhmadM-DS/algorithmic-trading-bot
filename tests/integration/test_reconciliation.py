@@ -86,7 +86,7 @@ def test_fill_saved_late_blocks_quietly_and_leaves_nothing(conn, alerts, start):
     assert (events(conn, MISMATCH), alerts.sent, watch.first_seen) == ([], [], {})
 
 def test_manual_trade_recorded_at_240_seconds_never_alerts(conn, alerts, start):
-    """Stay quiet through a manual buy that A1 records after its 180 s wait plus one 60 s catch-up"""
+    """Stay quiet through a manual buy the fill handler records after its 180 s wait plus one 60 s catch-up"""
     watch = ReconciliationWatch()
 
     for second in range(0, 241, 60):

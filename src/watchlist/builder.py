@@ -74,14 +74,9 @@ def build_watchlist(conn, screened: list, today, source: str, min_trades: int, m
                     earlier: Watchlist = Watchlist(), skipped: str = "") -> Watchlist:
     """Make today's watchlist after one screener run and save every hit of that run, plus a watchlist_screened row
 
-    The earlier runs' hits on the list keep their places; this run's new hits come next, then popular tickers up to
-    the cap, so a later run only pushes out popular tickers (6.6 D1). Only screener hits are saved to
-    watchlist_history, never popular fills: popularity is ranked by days in watchlist_history, so saving fills would
-    make a ticker rank itself higher. The watchlist_screened row records the run even when it found nothing, so a
-    restart knows it ran (6.6 D2). Run tradable.sync_tradable first so saved tickers' is_active is current; tradable
-    also keeps out a screener hit seen for the first time that Alpaca can't trade, gives its slot to the next popular
-    ticker, and sets its is_active = 0 right away (with a bot_events row). Doesn't commit; the caller commits and
-    sends the Discord message.
+    The earlier runs' hits keep their places; this run's new hits come next, then popular tickers up to the cap.
+    Only screener hits are saved to watchlist_history, never popular fills. A hit Alpaca can't trade is left out and
+    set inactive. Run tradable.sync_tradable first. Doesn't commit; the caller commits and sends the Discord message.
 
     Parameters:
         conn (Connection): An open database connection

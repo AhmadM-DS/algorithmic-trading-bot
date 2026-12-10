@@ -1,6 +1,6 @@
 """
 test_order_review_config.py
-Unit tests for E2's settings and the shared skip priority list
+Unit tests for the pre-order review's settings and the shared skip priority list
 """
 
 #Local Imports
@@ -23,6 +23,6 @@ def test_skip_priority_has_no_repeats():
     assert len(SKIP_PRIORITY) == len(set(SKIP_PRIORITY))
 
 def test_order_checks_rank_after_every_risk_buy_code():
-    """Rank E2's codes after risk's buy codes, as agreed in R1"""
+    """Rank the pre-order review's codes after risk's buy codes"""
     order_codes = ("market_closed", "too_late_to_buy", "not_tradable", "open_order", "stale_price", "price_moved")
     assert min(SKIP_PRIORITY.index(code) for code in order_codes) > SKIP_PRIORITY.index("invalid_exit_prices")

@@ -1,6 +1,6 @@
 """
 test_monitoring_restarts.py
-Unit tests for monitoring's restart_reason (MON-11 basic, 6.5 D5): why a process is starting again
+Unit tests for monitoring's restart_reason: why a process is starting again
 """
 
 #Standard Library

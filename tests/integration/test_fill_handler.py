@@ -1,6 +1,6 @@
 """
 test_fill_handler.py
-Integration tests for fills.handler: how each Alpaca update changes orders, trades and positions (A1 decisions 2, 5-9)
+Integration tests for fills.handler: how each Alpaca update changes orders, trades and positions
 """
 
 #Standard Library
@@ -73,7 +73,7 @@ def test_partial_fills_build_one_position_with_a_weighted_average(bot_conn, stra
     assert [t.quantity for t in trades(bot_conn)] == [4, 6]
 
 def test_buy_matched_by_client_order_id_before_its_alpaca_id_is_saved(bot_conn, strategy_id):
-    """Find the buy by client_order_id when E1 hasn't saved Alpaca's ID yet, and save it"""
+    """Find the buy by client_order_id when Alpaca's ID isn't saved yet, and save it"""
     ids = add_bracket(bot_conn, strategy_id, legs=False)
     bot_conn.execute("UPDATE orders SET alpaca_order_id = NULL, [status] = 'submitting' WHERE order_id = ?",
                      ids["buy"])
@@ -85,7 +85,7 @@ def test_buy_matched_by_client_order_id_before_its_alpaca_id_is_saved(bot_conn, 
            ("alpaca-buy-1", "filled")
 
 def test_leg_saved_after_the_buy_filled_copies_the_position_on_its_next_event(bot_conn, strategy_id):
-    """Link a leg E1 saved after the fill when the leg's own event arrives (decision 6's race)"""
+    """Link a leg saved after the fill when the leg's own event arrives"""
     ids = add_bracket(bot_conn, strategy_id, legs=False)
     handle_update(bot_conn, fill("alpaca-buy-1", 10, Decimal("5.01"), "exec-buy-1"), NOW)
     add_legs(bot_conn, strategy_id, ids["buy"])
@@ -128,8 +128,8 @@ def test_partial_sell_leaves_the_position_open(bot_conn, strategy_id):
     position, = positions(bot_conn)
     assert (position.status, position.exit_reason, position.realized_pnl) == ("open", None, None)
 
-def test_sell_from_e3_uses_the_orders_exit_reason(bot_conn, strategy_id):
-    """Close with the reason E3 saved on its sell order"""
+def test_exit_sell_uses_the_orders_exit_reason(bot_conn, strategy_id):
+    """Close with the reason exits saved on the sell order"""
     _, position_id = open_position(bot_conn, strategy_id)
     add_sell(bot_conn, strategy_id, position_id, exit_reason="end_of_day")
 
@@ -150,7 +150,7 @@ def test_same_fill_twice_is_saved_once(bot_conn, strategy_id):
     assert (len(trades(bot_conn)), positions(bot_conn)[0].entry_quantity) == (1, 10)
 
 def test_fill_for_an_unknown_order_waits_at_first(bot_conn):
-    """Wait for E1 to save the order row instead of calling it manual right away"""
+    """Wait for the order row to be saved instead of calling it manual right away"""
     recent = FILLED_AT + timedelta(seconds=30)
 
     result = handle_update(bot_conn, fill("alpaca-not-saved-yet", 10, Decimal("5.01"), "exec-1"), recent)

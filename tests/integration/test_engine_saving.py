@@ -164,7 +164,7 @@ def test_signal_saves_its_features_and_feature_version_in_the_same_commit(conn):
     assert (saved_features(conn, signal_id), conn.commits) == (("1.0.0", FEATURES), 1)
 
 def test_sell_saved_without_a_review_saves_its_features(conn):
-    """Save the features of a sell decided without a risk snapshot (D10) too"""
+    """Save the features of a sell decided without a risk snapshot too"""
     item = candidate(add_strategy(conn), side="sell", features={"entry_price": 10.0}, feature_version="1.0.0")
 
     signal_id = save_unreviewed_sell(conn, item, quantity=5, skip_reasons=(), stamp=stamp(aware(db_now(conn))),
