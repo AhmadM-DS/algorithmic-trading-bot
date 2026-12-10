@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 #Local Imports
 from audit.matching import DAY_KINDS, NOT_BLOCKING_KINDS, TICKER_LENGTH, Failure
-from data.market_calendar import NEW_YORK
+from data import NEW_YORK
 from errors import UNREADABLE_ERRORS
 from logger import audit_log
 

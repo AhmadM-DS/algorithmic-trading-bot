@@ -5,6 +5,7 @@ missed, save the result, catch up on missed days and remind while a failure is o
 """
 
 #Standard Library
+from functools import partial
 import json
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -23,12 +24,12 @@ from audit.shares import compare_shares
 from audit.watch import AuditWatch
 from config.constants import (ACTIVITY_LOOKBACK_DAYS, AUDIT_CATCH_UP_MAX_DAYS, AUDIT_MINUTES_AFTER_CLOSE,
                               AUDIT_REPEAT_MINUTES, AUDIT_RETRY_MINUTES, CASH_TOLERANCE, END_OF_DAY_CLOSE_MINUTES)
-from data.market_calendar import NEW_YORK, session_times
+from data import NEW_YORK, session_times
 from execution.broker import BrokerError
 from fills.events import from_activity, from_saved
 from fills.handler import Alert, HandleResult, process_update
 from logger import audit_log
-from notifications import send, send_critical
+from notifications import send
 from storage.audit import (count_audit_fills, count_catch_up_fills, get_cash_baseline, get_cash_movements,
                            get_database_shares, get_dated_activities, get_first_activity_time, get_latest_audits,
                            get_open_audits, get_open_failure_keys, get_open_failure_tickers, get_order_fill_mismatches,
@@ -368,7 +369,7 @@ def _database_failed(conn, audit_date: date, error: Exception, watch: AuditWatch
     return AuditReport(audit_date, "failed", cause=cause)
 
 def run_audit(conn, broker, audit_date: date, now: datetime, calendar: dict, *, check_now: bool = True,
-              checked_on: date | None = None, watch: AuditWatch | None = None, alert=send_critical,
+              checked_on: date | None = None, watch: AuditWatch | None = None, alert=partial(send, "critical"),
               notify=send) -> AuditReport:
     """Audit one New York trading day against Alpaca and save the result
 
@@ -584,7 +585,7 @@ def days_to_audit(conn, now: datetime, calendar: dict) -> tuple:
     recent = set(days[-AUDIT_CATCH_UP_MAX_DAYS:])
     return [day for day in needed if day in recent], [day for day in needed if day not in recent]
 
-def catch_up_audits(conn, broker, now: datetime, calendar: dict, watch: AuditWatch, *, alert=send_critical,
+def catch_up_audits(conn, broker, now: datetime, calendar: dict, watch: AuditWatch, *, alert=partial(send, "critical"),
                     notify=send) -> list:
     """Audit every trading day that still needs it (days_to_audit), oldest first
 
@@ -621,7 +622,7 @@ def catch_up_audits(conn, broker, now: datetime, calendar: dict, watch: AuditWat
             if report.cause in BATCH_STOPPING_CAUSES:
                 break
         if needed and all(report.cause is None for report in reports) and watch.recovered(DAY_CAUSES):
-            alert("Every day that couldn't be audited before audits again.")
+            alert("Every day the audit couldn't finish before has now been audited.")
     except pyodbc.Error as error:
         _rollback(conn)
         audit_log.error(f"Audit catch-up couldn't read the database: {type(error).__name__}: {error}")
@@ -650,7 +651,7 @@ def _cap_notice(too_old: list, watch: AuditWatch, notify):
         notify("audit", f"{len(too_old)} trading day(s) older than the {AUDIT_CATCH_UP_MAX_DAYS}-day catch-up limit "
                         f"were never audited (oldest {too_old[0]}). Check them by hand.", None)
 
-def audit_reminders(conn, now: datetime, calendar: dict, watch: AuditWatch, *, alert=send_critical,
+def audit_reminders(conn, now: datetime, calendar: dict, watch: AuditWatch, *, alert=partial(send, "critical"),
                     notify=send) -> bool:
     """Remind while an audit failure is open or a day couldn't be audited: at the first check after the open, then
     every AUDIT_REPEAT_MINUTES

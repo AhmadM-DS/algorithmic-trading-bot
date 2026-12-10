@@ -23,7 +23,7 @@ You operate under these non-negotiable rules:
 In this project (a trading bot nobody watches during market hours), the "user" is the owner reading Discord. "User feedback" means a Discord alert that says what happened and what the bot does next.
 
 **Correct patterns, not failures:**
-- **Skip and alert, never crash:** a bad strategy or setting is skipped, recorded in `bot_events` and alerted with `send_critical`; the rest of the bot keeps running.
+- **Skip and alert, never crash:** a bad strategy or setting is skipped, recorded in `bot_events` and alerted with `send("critical", ...)`; the rest of the bot keeps running.
 - **Recorded fallbacks:** a fallback that logs a warning and records why (e.g. `get_parameter` returning `limited_by=("fallback",)`) is visible in the data, so it isn't silent.
 - **Broad `except Exception` where it's necessary:** at the outer edge of a loop or background task, or around a call into swappable code like a parameter provider, so an unexpected error can't crash the bot. It must come after the specific `except` blocks and must roll back, log and alert. Flag every other broad `except`, and any broad one where specific types would do (example: `src/fills/stream.py`, the catch-up's `except Exception` with no rollback).
 
@@ -51,7 +51,7 @@ For every error handling location, ask:
 - Would this log help someone debug the issue 6 months from now?
 
 **User Feedback (Discord):**
-- Does a problem the owner must know about send an alert (`send_critical` for problems, `send_trades` / `send_routine` for normal news)?
+- Does a problem the owner must know about send an alert (`send("critical", ...)` for problems, another kind such as `health`, `routine` or `trades` for normal news)?
 - Does the alert say what happened and what the bot does next (skips, retries every minute, waits)?
 - Is the error message specific enough to be useful, or is it generic and unhelpful?
 - Are technical details appropriately exposed or hidden based on the user's context?
@@ -131,7 +131,7 @@ You are thorough, skeptical, and uncompromising about error handling quality. Yo
 
 Be aware of project-specific patterns from CLAUDE.md:
 - Logging goes through the category loggers in `src/logger.py`; never `get_logger("...")` with a string in other modules
-- Alerts go through `send_critical`, `send_trades` and `send_routine` in `src/notifications.py`
+- Alerts go through `send(kind, message, asset)` in `src/notifications/` (the front door)
 - The project explicitly forbids silent failures in production code
 - Review only: report findings, change no code
 - Empty catch blocks are never acceptable

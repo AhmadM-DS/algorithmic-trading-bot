@@ -6,6 +6,7 @@ start on an identity problem: the only deliberate stops at startup
 
 #Standard Library
 from dataclasses import dataclass
+from functools import partial
 import os
 from pathlib import Path
 import sys
@@ -15,11 +16,12 @@ from dotenv import dotenv_values
 
 #Local Imports
 import credentials
-from config.constants import (DEFAULT_ENVIRONMENT, DEV_DB_SERVERS, ENVIRONMENT_FILES, ENVIRONMENT_VARIABLE,
-                              REFUSAL_SECRETS_SOURCE, REFUSED_EXIT_CODE)
+from config.constants import (DEFAULT_ENVIRONMENT, DEV_DB_SERVERS, DISCORD_ROUTES, ENVIRONMENT_FILES,
+                              ENVIRONMENT_VARIABLE, REFUSAL_SECRETS_SOURCE, REFUSED_EXIT_CODE)
 from config.settings import ALLOWED_TRADING_MODES
 from logger import health_log, mask
-from notifications import send_critical
+from notifications import configure as configure_notifications
+from notifications import send
 from storage.connections import DATABASE_SETTINGS, database_setting_problems
 
 REPO_DIR = Path(__file__).resolve().parent.parent.parent
@@ -29,7 +31,12 @@ ENV_FLAG = "--env"
 
 class IdentityError(Exception):
     """Raised when it isn't clear (or isn't safe) which environment, account or database the process would run
-    against; the process refuses to start"""
+    against; the process refuses to start. trading_mode is the mode the settings file named, when it was read before
+    the problem (None otherwise), so the refusal alert finds its Discord channel"""
+
+    def __init__(self, message: str, trading_mode: str | None = None):
+        super().__init__(message)
+        self.trading_mode = trading_mode
 
 @dataclass(frozen=True)
 class Environment:
@@ -110,7 +117,7 @@ def load_environment(name: str, *, root: Path = REPO_DIR, environ=os.environ,
 
     Identity problems raise IdentityError, before anything connects: an unknown name, its settings file missing,
     TRADING_MODE not paper / live, an unknown SECRETS_SOURCE, or dev / test not on paper against a dev database
-    server. Credentials are configured before the dev / test check, so its refusal can reach the critical webhook.
+    server. Credentials are configured before the dev / test check, so its refusal alert can read the bot token.
     Anything else is a problem in the result and the process runs on: a secret left in the settings file (not
     loaded, masked; remove it) or a missing database setting.
 
@@ -144,46 +151,75 @@ def load_environment(name: str, *, root: Path = REPO_DIR, environ=os.environ,
         elif value is not None:
             environ[setting] = value
     trading_mode = _pick(environ, "TRADING_MODE", ALLOWED_TRADING_MODES, file_name)
-    source = _pick(environ, "SECRETS_SOURCE", tuple(credentials.STORES), file_name)
-    configure(name, source)
-    _check_dev_guard(name, trading_mode, environ)
+    try:
+        source = _pick(environ, "SECRETS_SOURCE", tuple(credentials.STORES), file_name)
+        configure(name, source)
+        _check_dev_guard(name, trading_mode, environ)
+    except IdentityError as error:
+        error.trading_mode = trading_mode
+        raise
     problems += database_setting_problems(environ)
     return Environment(name=name, trading_mode=trading_mode, settings_file=file_name, problems=tuple(problems))
 
-def refuse(process: str, error: IdentityError, *, notify=send_critical, exit=sys.exit):
-    """Stop a process that failed an identity check: log, one critical alert (the webhook, when it can be read),
-    then exit with REFUSED_EXIT_CODE, which systemd doesn't restart; nothing is written to the database
+def refuse(process: str, error: IdentityError, *, notify=partial(send, "critical"), exit=sys.exit):
+    """Stop a process that failed an identity check: log, one critical alert (through the bot, when its token can be
+    read), then exit with REFUSED_EXIT_CODE, which systemd doesn't restart; nothing is written to the database
 
     Parameters:
         process (str): One of PROCESSES
         error (IdentityError): What failed
-        notify (callable): Sends one critical message
+        notify (callable): Sends one critical message and returns whether it was posted; when it wasn't, the log
+            says it's the only record
         exit (callable): sys.exit or a fake
     """
     message = (f"Noctis {process} refused to start: {error}. Nothing was written to the database; fix the setting and "
                "start it again.")
     health_log.critical(message)
-    notify(message)
+    if not notify(message):
+        health_log.error("The refusal alert wasn't posted to Discord; this log is its only record")
     exit(REFUSED_EXIT_CODE)
 
-def _store_for_the_alert(name: str, configure):
-    """Point credentials at a known environment's REFUSAL_SECRETS_SOURCE when a refusal came before its own store was
-    set, so the alert can read the webhook; a failure is logged and the refusal goes on"""
-    if credentials.is_configured() or name not in ENVIRONMENT_FILES:
+def refusal_channel(name: str, error: IdentityError) -> str:
+    """Return the Discord environment a known environment's refusal goes to
+
+    dev and test go to dev. prod goes to the trading mode its settings file named, or to live when it named none that
+    could be read.
+
+    Parameters:
+        name (str): One of ENVIRONMENT_FILES
+        error (IdentityError): The refusal
+
+    Returns:
+        "dev", "paper" or "live"
+    """
+    if name in DEV_ENVIRONMENTS:
+        return "dev"
+    return error.trading_mode or "live"
+
+def _prepare_refusal_alert(process: str, name: str, error: IdentityError, configure, configure_notifications):
+    """Set up a known environment's refusal alert: credentials at REFUSAL_SECRETS_SOURCE when the refusal came before
+    its own store was set, then notifications at its Discord channels with the bot token from that store (saving
+    nothing). An unknown name is left alone; a failure is logged and the refusal goes on, only logged"""
+    if name not in ENVIRONMENT_FILES:
         return
     try:
-        configure(name, REFUSAL_SECRETS_SOURCE)
-    except Exception as error:
-        health_log.error(f"Couldn't set up the {REFUSAL_SECRETS_SOURCE} store for the refusal alert "
-                         f"({type(error).__name__}: {error}); the refusal is only logged", exc_info=error)
+        if not credentials.is_configured():
+            configure(name, REFUSAL_SECRETS_SOURCE)
+        configure_notifications(refusal_channel(name, error), credentials.get("DISCORD_BOT_TOKEN"), DISCORD_ROUTES,
+                                process=process, save_failed=False)
+    except Exception as failure:
+        health_log.error(f"Couldn't set up the refusal alert ({type(failure).__name__}: {failure}); the refusal is "
+                         "only logged", exc_info=failure)
 
 def enter_environment(process: str, argv: list, *, environ=os.environ, load=load_environment,
-                      configure=credentials.configure, notify=send_critical, exit=sys.exit) -> Environment:
+                      configure=credentials.configure, configure_notifications=configure_notifications,
+                      notify=partial(send, "critical"), exit=sys.exit) -> Environment:
     """Pick and load a process's environment, refusing to start (exit 78) on an identity problem
 
     A refusal that came before the environment's own store was set (a missing file, a bad TRADING_MODE or
-    SECRETS_SOURCE) first points credentials at REFUSAL_SECRETS_SOURCE for a known environment name, so the alert can
-    still go through the webhook. An unknown name has no store: its refusal is only logged.
+    SECRETS_SOURCE) first points credentials at REFUSAL_SECRETS_SOURCE for a known environment name. Then
+    notifications are set up for that environment's channels with the bot token from the store, so the alert goes to
+    its critical channel (refusal_channel). An unknown name has no store or channel: its refusal is only logged.
 
     Parameters:
         process (str): One of PROCESSES
@@ -191,6 +227,7 @@ def enter_environment(process: str, argv: list, *, environ=os.environ, load=load
         environ (dict): os.environ or a fake, for NOCTIS_ENV
         load (callable): load_environment or a fake
         configure (callable): credentials.configure or a fake, for the refusal alert's store
+        configure_notifications (callable): notifications.configure or a fake, for the refusal alert's channel
         notify (callable): Sends the refusal's critical message
         exit (callable): sys.exit or a fake
 
@@ -202,7 +239,7 @@ def enter_environment(process: str, argv: list, *, environ=os.environ, load=load
     try:
         env = load(name)
     except IdentityError as error:
-        _store_for_the_alert(name, configure)
+        _prepare_refusal_alert(process, name, error, configure, configure_notifications)
         refuse(process, error, notify=notify, exit=exit)
         return None
     _current = env

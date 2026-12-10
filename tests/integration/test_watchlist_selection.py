@@ -1,7 +1,5 @@
 from datetime import date, timedelta
 
-import pytest
-
 from storage.watchlist import get_popular_tickers, get_inactive_tickers
 from watchlist.builder import build_watchlist, restore_watchlist
 from watchlist import Watchlist

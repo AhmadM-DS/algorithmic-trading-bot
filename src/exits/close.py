@@ -15,7 +15,7 @@ from execution.broker import BrokerUnavailable, OrderRejected
 from execution.orders import OrderRequest, OrderResult, place_order, saving_the_answer
 from exits.shares import ShareBook
 from logger import trades_log
-from notifications import send_critical
+from notifications import send
 from storage.exits import get_position_orders
 from storage.fills import FINAL_STATUSES, update_order_from_broker
 from storage.orders import DONE_STATUSES
@@ -155,7 +155,7 @@ def close_position(position: dict, exit_reason: str, conn, broker, *, book: Shar
     held = book.available(ticker)
     if held < 0:
         if watch is None or watch.first_time(("short", ticker)):
-            send_critical(f"Alpaca shows {held} shares of {ticker} (a short). Nothing was sold for position "
+            send("critical", f"Alpaca shows {held} shares of {ticker} (a short). Nothing was sold for position "
                           f"{position_id} ({position['strategy']}); check the account by hand.")
         return ExitResult(position_id, "short", detail=f"Alpaca shows {held} {ticker}")
     if watch is not None:

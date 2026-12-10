@@ -6,6 +6,7 @@ loop, and record the stop; nothing here stops the bot on a bad setting or a fail
 
 #Standard Library
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 import re
 import subprocess
@@ -24,7 +25,7 @@ from logger import health_log, redact
 from monitoring import EmptyReader, RestartReason, read_restart_reason, restart_reason
 from monitoring import start as start_health_reader
 from notifications import configure as configure_notifications
-from notifications import send, send_critical
+from notifications import send
 from storage.connections import get_connection, to_db_time
 from storage.events import BOT_CRASHED, BOT_STARTED, BOT_STOPPED, SETTINGS_PROBLEM, insert_bot_event
 
@@ -140,7 +141,7 @@ def start_process(process: str, env: Environment, *, token: str | None, git_comm
         reader = EmptyReader(process)
     return settings, reader
 
-def report_crash(process: str, error: Exception, notify=send_critical, connect=get_connection,
+def report_crash(process: str, error: Exception, notify=partial(send, "critical"), connect=get_connection,
                  entered=environment_entered):
     """Alert an error that escaped a process's main(), then save a bot_crashed row (best effort) so the next start
     can say why it restarted; the caller re-raises

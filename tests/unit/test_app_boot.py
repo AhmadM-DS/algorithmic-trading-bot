@@ -18,7 +18,6 @@ WHERE = "the keyring (service 'noctis-dev')"
 PAPER_KEYS = {"ALPACA_API_KEY_PAPER": "fake-paper-key", "ALPACA_SECRET_KEY_PAPER": "fake-paper-secret"}
 LIVE_KEYS = {"ALPACA_API_KEY_LIVE": "fake-live-key", "ALPACA_SECRET_KEY_LIVE": "fake-live-secret"}
 OTHER_SECRETS = {"DB_PASSWORD": "fake-db-password", "DISCORD_BOT_TOKEN": "fake-bot-token",
-                 "DISCORD_CRITICAL_HOOK": "https://discord.com/api/webhooks/1/fake-webhook-token",
                  "FMP_API_KEY": "fake-fmp-key"}
 
 class Start:
@@ -49,14 +48,14 @@ def run_boot(process="bot", env=DEV, *, stop=None, extra_problems=(), start=None
 def test_each_process_needs_its_modes_alpaca_keys_and_its_own_secrets():
     """List the mode's Alpaca keys first, then the process's own secrets (the fill stream has no screener)"""
     assert process_secrets("bot", "paper") == ("ALPACA_API_KEY_PAPER", "ALPACA_SECRET_KEY_PAPER", "DB_PASSWORD",
-                                               "DISCORD_BOT_TOKEN", "DISCORD_CRITICAL_HOOK", "FMP_API_KEY")
+                                               "DISCORD_BOT_TOKEN", "FMP_API_KEY")
     assert process_secrets("fill_stream", "live") == ("ALPACA_API_KEY_LIVE", "ALPACA_SECRET_KEY_LIVE", "DB_PASSWORD",
-                                                      "DISCORD_BOT_TOKEN", "DISCORD_CRITICAL_HOOK")
+                                                      "DISCORD_BOT_TOKEN")
 
 def test_secrets_for_a_mode_are_every_secret_any_process_needs_in_it():
     """List what scripts/set_secrets.py asks for: the mode's keys and every process's secrets, once each"""
     assert secrets_for("paper") == ("ALPACA_API_KEY_PAPER", "ALPACA_SECRET_KEY_PAPER", "DB_PASSWORD",
-                                    "DISCORD_BOT_TOKEN", "DISCORD_CRITICAL_HOOK", "FMP_API_KEY")
+                                    "DISCORD_BOT_TOKEN", "FMP_API_KEY")
 
 def test_every_secret_name_is_needed_by_some_process():
     """Keep SECRET_NAMES and the processes' needs the same, so no secret is listed but never read"""
@@ -110,15 +109,14 @@ def test_missing_alpaca_key_for_the_fill_stream_says_fills_are_caught_up(use_sec
                                   "ones it missed)")
 
 def test_each_other_missing_secret_says_what_happens_without_it(use_secrets):
-    """Say for the token, the webhook and the screener key what the bot does without them"""
+    """Say for the bot token and the screener key what the bot does without them"""
     use_secrets({**PAPER_KEYS, "DB_PASSWORD": "fake-db-password"})
 
     problems = missing_secret_problems("bot", DEV)
 
     effects = [problem.split(": ", 1)[1].split(". Set it")[0] for problem in problems]
-    assert effects == ["Discord messages go out only through the critical webhook (critical) or the log (the rest); "
-                       "the token is read at startup, so restart the process once it's set",
-                       "critical alerts have no fallback when the bot token fails",
+    assert effects == ["no Discord message can be posted: each is logged, and critical ones are saved and sent once "
+                       "the token is set; the token is read at startup, so restart the process once it's set",
                        "the screener can't run; strategies see the popular fill and the tickers they hold, and the "
                        "screen is tried again every SCREEN_RETRY_MINUTES"]
 
@@ -210,8 +208,7 @@ def test_booted_repr_never_shows_the_alpaca_keys():
 
 def test_boot_hands_start_the_environment_every_problem_and_the_token(use_secrets):
     """Give start_process the caller's problems, the settings file's, then the missing secrets', and the token"""
-    use_secrets({**PAPER_KEYS, "DISCORD_BOT_TOKEN": "fake-bot-token", "DISCORD_CRITICAL_HOOK": "https://x.com/a/b",
-                 "FMP_API_KEY": "fake-fmp-key"})
+    use_secrets({**PAPER_KEYS, "DISCORD_BOT_TOKEN": "fake-bot-token", "FMP_API_KEY": "fake-fmp-key"})
     start = Start()
 
     run_boot(extra_problems=["Strategy class Broken couldn't be built"], start=start)

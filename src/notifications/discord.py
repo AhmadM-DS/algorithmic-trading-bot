@@ -71,16 +71,16 @@ def _retry_after(response) -> float | None:
 
 def post_message(http_post, url: str, content: str, *, headers: dict | None, timeout: float,
                  max_retry_seconds: float, sleep) -> PostFailure | None:
-    """Post one part to a Discord channel or webhook
+    """Post one part to a Discord channel
 
     On a 429 it waits Discord's retry_after and tries once more, but only when the wait is at most
     max_retry_seconds, so a long rate limit never stalls the caller. Only user mentions ping (never @everyone).
 
     Parameters:
         http_post: requests.post or a fake with the same arguments
-        url (str): The channel's messages URL or a webhook URL
+        url (str): The channel's messages URL
         content (str): One part, already redacted and within Discord's limit
-        headers (dict | None): The bot's Authorization header; None for a webhook
+        headers (dict | None): The bot's Authorization header
         timeout (float): Seconds to wait for Discord's answer
         max_retry_seconds (float): The longest retry_after worth waiting for
         sleep: time.sleep or a fake

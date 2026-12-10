@@ -12,7 +12,7 @@ from config.constants import (
     MAX_TICKER_FRACTION, RISK_PARAMETERS)
 from risk.context import ParameterValue, RiskContext
 from risk.decisions import RiskRequest
-from data.time_frames import to_minutes
+from data import to_minutes
 from risk.parameters import get_parameter
 
 def check_mode(request: RiskRequest, context: RiskContext, quantity: int) -> str | None:

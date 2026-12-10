@@ -1025,6 +1025,26 @@ def test_catch_up_goes_on_after_a_day_that_fails_unexpectedly(conn, swing_id, al
     assert [(r.audit_date, r.status) for r in reports] == [
         (date(2026, 10, 29), "failed"), (date(2026, 10, 30), "pass"), (DAY, "pass")]
 
+def test_catch_up_after_a_day_that_failed_unexpectedly_says_every_day_is_audited(conn, swing_id, alerts, notes,
+                                                                                  monkeypatch):
+    """Say every day is audited once a catch-up audits the day that failed unexpectedly before"""
+    add_bracket(conn, swing_id)
+    buy = buy_fill(at="2026-10-29T15:00:00Z")
+    stream(conn, buy)
+    real, calls = end_of_day.match_fills, []
+    def first_broken(alpaca, database):
+        calls.append(1)
+        if len(calls) == 1:
+            raise KeyError("symbol")
+        return real(alpaca, database)
+    monkeypatch.setattr(end_of_day, "match_fills", first_broken)
+    watch, broker = AuditWatch(), FakeAuditBroker([fill_activity(buy)], positions={"AAPL": 10})
+    catch_up_audits(conn, broker, AFTER_CLOSE, CALENDAR, watch, alert=alerts, notify=notes)
+
+    catch_up_audits(conn, broker, AFTER_CLOSE, CALENDAR, watch, alert=alerts, notify=notes)
+
+    assert alerts.sent[-1] == "Every day the audit couldn't finish before has now been audited."
+
 def test_catch_up_stops_when_the_database_connection_is_lost(conn, strategy_id, alerts, notes, monkeypatch):
     """Stop the batch at the first day whose save loses the database connection"""
     add_bracket(conn, strategy_id)

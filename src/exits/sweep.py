@@ -13,12 +13,12 @@ import pyodbc
 
 #Local Imports
 from config.constants import CLOSING_ALERT_MINUTES, END_OF_DAY_CLOSE_MINUTES
-from data.market_calendar import is_market_open, session_times
+from data import is_market_open, session_times
 from execution.broker import BrokerUnavailable, OrderRejected
 from exits.close import ExitResult, close_position
 from exits.shares import ShareBook
 from logger import trades_log
-from notifications import send, send_critical
+from notifications import send
 from storage.connections import is_connection_error, rollback_quietly
 from storage.exits import (get_closing_positions, get_open_buys, get_open_position, get_position_orders,
                            get_positions_by_holding_type)
@@ -150,7 +150,7 @@ def _alert_if_stuck(watch, position: dict, exit_reason: str, result: ExitResult,
     """Send one critical alert when a close has run CLOSING_ALERT_MINUTES without its sell going out"""
     if result.status in DONE_TRYING or not watch.stuck(position["position_id"], now, CLOSING_ALERT_MINUTES):
         return
-    send_critical(f"Position {position['position_id']} ({position['strategy']} {position['ticker']}) is still open "
+    send("critical", f"Position {position['position_id']} ({position['strategy']} {position['ticker']}) is still open "
                   f"{CLOSING_ALERT_MINUTES} minutes after the bot started closing it ({exit_reason}): "
                   f"{result.status} {result.detail}. Its stop may already be cancelled; the bot keeps trying "
                   "every minute.")
@@ -200,7 +200,7 @@ def run_exits(conn, broker, calendar: dict, now: datetime, watch, book: ShareBoo
     except pyodbc.Error as error:
         trades_log.error(f"Exits can't run: the database didn't answer: {error}")
         if due_types and watch.first_time(("database_down", stamp.date())):
-            send_critical(f"End-of-day close can't run: the database didn't answer ({error}). Open day positions "
+            send("critical", f"End-of-day close can't run: the database didn't answer ({error}). Open day positions "
                           "may stay overnight; the bot retries every minute.")
         return ExitReport("database_down", lost_connection=is_connection_error(error))
 
@@ -214,7 +214,7 @@ def run_exits(conn, broker, calendar: dict, now: datetime, watch, book: ShareBoo
     for position, exit_reason, leftover in plan:
         position_id, ticker = position["position_id"], position["ticker"]
         if leftover and watch.first_time(("leftover", position_id)):
-            send_critical(f"Day position {position_id} ({position['strategy']} {ticker}, "
+            send("critical", f"Day position {position_id} ({position['strategy']} {ticker}, "
                           f"opened {position['opened_at']:%Y-%m-%d %H:%M} UTC) was still open at today's open. "
                           "Closing it now.")
         signal_id = (watch.signal_id(position_id) or position.get("last_signal_id")) if exit_reason == "signal" \
@@ -246,8 +246,8 @@ def run_exits(conn, broker, calendar: dict, now: datetime, watch, book: ShareBoo
         results.append(result)
         if problem is None:
             if result.status in WENT_THROUGH and watch.close_worked(position_id):
-                send_critical(f"{named} works again: {result.status}.")
+                send("critical", f"{named} works again: {result.status}.")
         elif watch.close_failed(position_id):
-            send_critical(f"{named} {problem}. The other positions still close; the bot retries it every minute.")
+            send("critical", f"{named} {problem}. The other positions still close; the bot retries it every minute.")
         _alert_if_stuck(watch, position, exit_reason, result, stamp)
     return ExitReport("done", tuple(results), cancelled)

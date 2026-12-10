@@ -14,14 +14,6 @@ DEFAULT_FILTERS = {
     "float_min": 1_000_000,
     "float_max": 10_000_000,
 }
-DEFAULT_PROFIT_TARGET = 0.10
-DEFAULT_LOSS_LIMIT = -0.05
-DEFAULT_LOOKBACK_DAYS = 300
-PER_TRADE_PROFIT_TARGET_PCT = 0.05
-PER_TRADE_STOP_LOSS_PCT = 0.05
-RISK_FRACTION = 0.25
-INITIAL_CAPITAL = 10000
-TRADING_INTERVAL = 15
 RELATIVE_VOLUME_LOOKBACK_DAYS = 10
 RELATIVE_VOLUME_INTERVAL = "5m"
 FMP_TIMEOUT_SECONDS = 10
@@ -56,7 +48,7 @@ WATCHDOG_START = "09:00"
 WATCHDOG_END = "16:30"
 WATCHDOG_STALE_MINUTES = 5
 # Channel IDs (Discord → right-click a channel → Copy Channel ID) as quoted strings; None until the channel exists.
-# None sends critical through DISCORD_CRITICAL_HOOK and only logs the rest. "*" catches every kind not listed.
+# None saves critical for resending and only logs the rest. "*" catches every kind not listed.
 DISCORD_ROUTES = {
     "live": {
         "critical": "1576060282940424302",
@@ -101,7 +93,6 @@ DISCORD_ROUTES = {
 }
 MARKET_OPEN_TIME = "09:30"
 MARKET_CLOSE_TIME = "16:00"
-CLOSING_STATUS_TIME = "16:01"
 
 MAX_CALLS = 180
 ALPACA_PAGE_ROWS = 10_000

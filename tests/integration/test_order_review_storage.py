@@ -9,7 +9,6 @@ from datetime import date, datetime, timedelta, timezone
 
 #Third Party Libraries
 import pandas as pd
-import pytest
 import requests
 from alpaca.data.models import Trade
 

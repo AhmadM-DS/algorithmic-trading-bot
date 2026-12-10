@@ -25,13 +25,9 @@ NOW = ny("2026-11-25 10:15:30").to_pydatetime()
 """30 seconds after the 10:00-10:15 candle closed, so a 15Min strategy is due even with no memory"""
 
 @pytest.fixture(autouse=True)
-def criticals(monkeypatch):
+def criticals(capture_critical):
     """Keep the alerts place_order and close_position send themselves, so no test posts to Discord"""
-    sent = []
-    monkeypatch.setattr("execution.orders.send_critical", sent.append)
-    monkeypatch.setattr("exits.close.send_critical", sent.append)
-    monkeypatch.setattr("exits.sweep.send_critical", sent.append)
-    return sent
+    return capture_critical("execution.orders", "exits.close", "exits.sweep")
 
 PROBE_DENIED = pyodbc.ProgrammingError("42000", "The INSERT permission was denied on the object 'orders'")
 """What a probe whose order insert is refused raises (inputs(probe_error=...))"""

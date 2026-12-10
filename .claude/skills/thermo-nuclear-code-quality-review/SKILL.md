@@ -26,7 +26,7 @@ These override anything below that conflicts with them.
 
 - **Review only.** Report findings; change no code until the user approves. An approved restructure follows the tests-first refactor order: tests at the new front door first (seen failing), refactor with the old tests still passing, delete an old test only after showing a new one covers its case, never delete a contract test.
 - **Front doors and planned seams are not pass-throughs.** A package's `__init__.py` front door, and the seams `docs/redesign_plan.md` names on purpose (the swappable sizer, parameter providers a model can take over, settings switches like `MARKET_DATA_PLAN`), are intentional even with one implementation today. Don't flag them as thin wrappers.
-- **Skip-and-alert is correct, not a silent fallback.** A bad strategy or setting skipped with `send_critical` (never crashing the bot), and the parameter fallback that logs a warning and records `limited_by=("fallback",)`, are the project's chosen patterns.
+- **Skip-and-alert is correct, not a silent fallback.** A bad strategy or setting skipped with a critical alert (never crashing the bot), and the parameter fallback that logs a warning and records `limited_by=("fallback",)`, are the project's chosen patterns.
 - **Style:** every line the branch adds or changes must follow `docs/code_style.md`; flag those that don't. Don't flag style in lines the branch didn't touch.
 
 ## Non-Negotiable Additional Standards

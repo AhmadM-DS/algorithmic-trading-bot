@@ -18,11 +18,11 @@ import pyodbc
 from config.constants import ORDER_RETRY_WAITS, STUCK_ORDER_SECONDS, TIME_IN_FORCE
 from execution.broker import BrokerUnavailable, DuplicateOrder, OrderRejected
 from logger import trades_log
-from notifications import send_critical
+from notifications import send
 from storage.connections import is_connection_error
 from storage.orders import (get_stuck_orders, insert_order, save_broker_answer, save_rejection,
                             set_order_status)
-from watchlist.tradable import is_not_tradable_rejection, mark_not_tradable
+from watchlist import is_not_tradable_rejection, mark_not_tradable
 
 CENT = Decimal("0.01")
 SUB_PENNY = Decimal("0.0001")
@@ -170,7 +170,7 @@ def _lookup(broker, client_order_id: str):
         trades_log.warning(f"Lookup of {client_order_id} failed: {error}")
         return None
 
-def _submit_with_retries(send, broker, client_order_id: str, waits: list, sleep):
+def _submit_with_retries(submit, broker, client_order_id: str, waits: list, sleep):
     """Send the order, retrying with the same client_order_id until Alpaca answers
 
     Before each retry, asks Alpaca whether an earlier send got through, so an order is never placed twice.
@@ -188,7 +188,7 @@ def _submit_with_retries(send, broker, client_order_id: str, waits: list, sleep)
             if found is not None:
                 return found
         try:
-            return send()
+            return submit()
         except DuplicateOrder:
             trades_log.info(f"{client_order_id} was already at Alpaca; keeping that order")
             found = _lookup(broker, client_order_id)
@@ -265,14 +265,14 @@ def place_order(request: OrderRequest, conn, broker, now: datetime | None = None
     trades_log.info(f"{request.side.upper()} {request.strategy} {request.ticker}: {request.quantity} @ ~{request.price} "
                     f"= ${dollars:.2f}{exits} ({time_in_force}, {client_order_id})")
 
-    def send():
+    def submit():
         return _send(broker, request, client_order_id, time_in_force, stop_price, target_price)
 
     try:
-        answer = _submit_with_retries(send, broker, client_order_id, waits, sleep)
+        answer = _submit_with_retries(submit, broker, client_order_id, waits, sleep)
     except OrderRejected as error:
         trades_log.warning(f"Rejected {client_order_id}: {error}")
-        send_critical(f"Order rejected: {request.strategy} {request.side} {request.quantity} {request.ticker}. "
+        send("critical", f"Order rejected: {request.strategy} {request.side} {request.quantity} {request.ticker}. "
                       f"Alpaca said: {error}")
         with saving_the_answer():
             save_rejection(conn, order_id, str(error))
@@ -284,7 +284,7 @@ def place_order(request: OrderRequest, conn, broker, now: datetime | None = None
 
     if answer is None:
         trades_log.error(f"No answer for {client_order_id} after {len(waits) + 1} tries; status unknown")
-        send_critical(f"Order status unknown: {request.strategy} {request.side} {request.quantity} {request.ticker} "
+        send("critical", f"Order status unknown: {request.strategy} {request.side} {request.quantity} {request.ticker} "
                       f"({client_order_id}). Alpaca didn't answer; the bot will look it up next cycle.")
         with saving_the_answer():
             set_order_status(conn, order_id, "unknown")
@@ -353,6 +353,6 @@ def settle_stuck_orders(conn, broker, now: datetime | None = None,
 
         trades_log.info(f"Settled {client_order_id}: {row['status']} → {new_status}")
         if row["status"] == "unknown":
-            send_critical(f"Order {client_order_id} settled: it was unknown, Alpaca's answer is {new_status}.")
+            send("critical", f"Order {client_order_id} settled: it was unknown, Alpaca's answer is {new_status}.")
         settled.append((row["order_id"], new_status))
     return settled

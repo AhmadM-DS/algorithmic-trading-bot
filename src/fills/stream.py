@@ -20,9 +20,9 @@ from execution.broker import BrokerUnavailable
 from fills.catch_up import catch_up
 from fills.events import from_stream
 from fills.handler import Alert, process_update
-from logger import trades_log
+from logger import ChangeLog, trades_log
 from notifications import send
-from storage.connections import CONNECT_ERRORS, get_connection
+from storage.connections import CONNECT_ERRORS, get_connection, rollback_quietly
 from storage.events import BOT_CRASHED, insert_bot_event
 from storage.fills import save_broker_event
 
@@ -31,6 +31,8 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 LISTENER_STOPPED = "the trade-updates listener stopped"
+CATCH_UP_DATABASE = "database"
+CATCH_UP_RUN = "catch_up"
 
 def _aware_now() -> datetime:
     """Return the current time in UTC, timezone-aware"""
@@ -61,6 +63,7 @@ class FillStream:
         self.connect = connect
         self.notify = notify
         self.alerted = set()
+        self.catch_up_problems = ChangeLog(trades_log)
         self.stream_conn = None
         self.stream = None
         if api_key is not None:
@@ -86,10 +89,12 @@ class FillStream:
 
     def _drop_stream_connection(self):
         """Forget a broken connection so the next message opens a new one"""
-        try:
-            self.stream_conn.close()
-        except (pyodbc.Error, AttributeError):
-            pass
+        if self.stream_conn is not None:
+            try:
+                self.stream_conn.close()
+            except pyodbc.Error as error:
+                trades_log.warning(f"Couldn't close the broken stream connection ({type(error).__name__}: {error}); "
+                                   "dropping it")
         self.stream_conn = None
 
     def handle_message(self, data: dict):
@@ -132,12 +137,26 @@ class FillStream:
     async def _on_message(self, message: dict):
         self.handle_message(message["data"])
 
+    def _alert_critical(self, message: str):
+        """Send one critical alert (the catch-up's outage and recovery lines)"""
+        self.notify("critical", message)
+
+    def _close_catch_up(self, conn):
+        """Close the catch-up's connection; one that won't close is logged, never raised out of the loop"""
+        try:
+            conn.close()
+        except pyodbc.Error as error:
+            trades_log.warning(f"Couldn't close the catch-up's connection ({type(error).__name__}: {error})")
+
     def catch_up_once(self):
-        """Run one catch-up with a fresh connection; log and alert instead of raising"""
+        """Run one catch-up with a fresh connection; log instead of raising, and alert once when the database or the
+        catch-up stops working and once when a catch-up runs to the end again"""
         try:
             conn = self.connect()
         except CONNECT_ERRORS as error:
-            self.send_alerts([Alert("critical", f"The fill stream can't reach the database for its catch-up: {error}")])
+            self.catch_up_problems.failed(CATCH_UP_DATABASE, f"The fill stream can't reach the database for its "
+                                          f"catch-up ({type(error).__name__}: {error}). It tries again every minute.",
+                                          self._alert_critical)
             return
         try:
             result = catch_up(conn, self.broker, _utc_now())
@@ -147,14 +166,19 @@ class FillStream:
                                                         f"{result.untracked} option fills kept raw only")
                 conn.commit()
             self.send_alerts(result.alerts)
+            self.catch_up_problems.recovered(CATCH_UP_DATABASE, "The fill stream's catch-up reaches the database "
+                                             "again.", self._alert_critical)
+            self.catch_up_problems.recovered(CATCH_UP_RUN, "The fill stream's catch-up runs to the end again.",
+                                             self._alert_critical)
         except BrokerUnavailable as error:
             trades_log.warning(f"Catch-up skipped, Alpaca didn't answer: {error}")
         except Exception as error:
+            rollback_quietly(conn, "the fill stream's catch-up")
             trades_log.error(f"Catch-up failed: {type(error).__name__}: {error}")
-            self.send_alerts([Alert("critical", f"The fill stream's catch-up failed ({type(error).__name__}: {error}). "
-                                           "It tries again every minute.")])
+            self.catch_up_problems.failed(CATCH_UP_RUN, f"The fill stream's catch-up failed ({type(error).__name__}: "
+                                          f"{error}). It tries again every minute.", self._alert_critical)
         finally:
-            conn.close()
+            self._close_catch_up(conn)
 
     def run(self, *, upkeep, stop, catch_up_seconds: int = CATCH_UP_SECONDS, now=_aware_now,
             sleep=time.sleep) -> str:

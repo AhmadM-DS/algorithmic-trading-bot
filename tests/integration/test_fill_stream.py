@@ -7,6 +7,7 @@ Integration tests for fills.stream.FillStream: one message in, rows and alerts o
 from datetime import datetime, timezone
 from decimal import Decimal
 import threading
+from types import SimpleNamespace
 
 #Third Party Libraries
 import pyodbc
@@ -34,6 +35,12 @@ class BrokenConnection:
 
     def close(self):
         pass
+
+class UnclosableConnection(BrokenConnection):
+    """A broken connection that also fails to close"""
+
+    def close(self):
+        raise pyodbc.OperationalError("08S01", "communication link failure")
 
 class SilentBroker:
     """A broker with nothing to report"""
@@ -107,6 +114,16 @@ def test_database_outage_alerts_and_keeps_listening(sent):
     assert stream.stream_conn is None
     assert sent[0][0] == "critical" and "catch-up" in sent[0][1]
 
+def test_broken_connection_that_wont_close_is_logged_and_dropped(sent, caplog):
+    """Log a broken stream connection that fails to close, and still drop it so the next message opens a new one"""
+    stream = make_stream(UnclosableConnection(), sent)
+
+    stream.handle_message(message("fill", "alpaca-buy-1", status="filled", filled=10, execution_id="exec-1",
+                                  fill_quantity=10, price="5.01"))
+
+    assert stream.stream_conn is None
+    assert "Couldn't close the broken stream connection" in caplog.text
+
 def test_each_alert_is_sent_once_per_run(sent):
     """Send a repeated alert (a fill retried every minute) only the first time"""
     stream = make_stream(BrokenConnection(), sent)
@@ -127,6 +144,149 @@ def test_catch_up_that_finds_something_is_logged_as_a_bot_event(bot_conn, sent):
 
     event = bot_conn.execute("SELECT details FROM bot_events WHERE event_type = 'fill_catch_up'").fetchone()
     assert "2 status changes" in event.details
+
+def test_catch_up_that_fails_unexpectedly_rolls_back_and_alerts(bot_conn, sent, monkeypatch, caplog):
+    """Roll back a catch-up that raised something unexpected, log its type and alert once"""
+    conn = KeepOpen(bot_conn)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr("fills.stream.catch_up", broken)
+
+    make_stream(conn, sent).catch_up_once()
+
+    assert conn.rollbacks == 1
+    assert sent == [("critical", "The fill stream's catch-up failed (RuntimeError: bug). It tries again every minute.")]
+    assert "Catch-up failed: RuntimeError: bug" in caplog.text
+
+def test_catch_up_without_the_database_says_it_tries_again(sent):
+    """Say the catch-up tries again every minute when it can't reach the database"""
+    def down():
+        raise pyodbc.OperationalError("08001", "server not found")
+
+    make_stream(None, sent, connect=down).catch_up_once()
+
+    assert sent == [("critical", "The fill stream can't reach the database for its catch-up "
+                                 "(OperationalError: ('08001', 'server not found')). It tries again every minute.")]
+
+def test_catch_up_without_the_database_is_alerted_once_and_its_recovery_once(bot_conn, sent):
+    """Alert the first catch-up that can't reach the database, stay quiet while it stays down (even when the error
+    text changes), say once when it's back, and alert again if it goes down again"""
+    answers = [pyodbc.OperationalError("08001", "server not found"), pyodbc.OperationalError("08S01", "link failure"),
+               KeepOpen(bot_conn), pyodbc.OperationalError("08001", "server not found")]
+
+    def connect():
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    stream = make_stream(None, sent, connect=connect)
+
+    for _ in range(4):
+        stream.catch_up_once()
+
+    down = ("critical", "The fill stream can't reach the database for its catch-up "
+                        "(OperationalError: ('08001', 'server not found')). It tries again every minute.")
+    assert sent == [down, ("critical", "The fill stream's catch-up reaches the database again."), down]
+
+def test_failing_catch_up_is_alerted_once_and_its_recovery_once(bot_conn, sent, monkeypatch):
+    """Alert the first catch-up that fails, stay quiet while it keeps failing (even with a new error), say once when
+    one works again, and alert again if it fails again"""
+    answers = [RuntimeError("bug"), ValueError("other bug"), None, RuntimeError("bug")]
+
+    def flaky(*args, **kwargs):
+        answer = answers.pop(0)
+        if answer is not None:
+            raise answer
+        return SimpleNamespace(found_anything=False, alerts=[])
+
+    monkeypatch.setattr("fills.stream.catch_up", flaky)
+    stream = make_stream(KeepOpen(bot_conn), sent)
+
+    for _ in range(4):
+        stream.catch_up_once()
+
+    failed = ("critical", "The fill stream's catch-up failed (RuntimeError: bug). It tries again every minute.")
+    assert sent == [failed, ("critical", "The fill stream's catch-up runs to the end again."), failed]
+
+def scripted(monkeypatch, *answers):
+    """Make each catch-up raise or return the next answer (None for a run that finds nothing)"""
+    answers = list(answers)
+
+    def catch_up(*args, **kwargs):
+        answer = answers.pop(0)
+        if answer is not None:
+            raise answer
+        return SimpleNamespace(found_anything=False, alerts=[])
+
+    monkeypatch.setattr("fills.stream.catch_up", catch_up)
+
+def connections(*answers):
+    """Return a connect that raises or returns the next answer"""
+    answers = list(answers)
+
+    def connect():
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return connect
+
+DATABASE_DOWN = ("critical", "The fill stream can't reach the database for its catch-up "
+                             "(OperationalError: ('08001', 'server not found')). It tries again every minute.")
+RUN_FAILED = ("critical", "The fill stream's catch-up failed (RuntimeError: bug). It tries again every minute.")
+
+def test_catch_up_that_connects_but_fails_doesnt_say_the_database_is_back(bot_conn, sent, monkeypatch):
+    """Say the database is back only after a catch-up runs to the end, not as soon as a connection opens"""
+    scripted(monkeypatch, RuntimeError("bug"))
+    stream = make_stream(None, sent, connect=connections(pyodbc.OperationalError("08001", "server not found"),
+                                                          KeepOpen(bot_conn)))
+
+    for _ in range(2):
+        stream.catch_up_once()
+
+    assert sent == [DATABASE_DOWN, RUN_FAILED]
+
+def test_alpaca_down_neither_alerts_nor_ends_a_catch_up_failure(bot_conn, sent, monkeypatch):
+    """Leave a failing catch-up marked failing through a run Alpaca didn't answer, and say it recovered only after a
+    run that reaches the end"""
+    scripted(monkeypatch, RuntimeError("bug"), BrokerUnavailable("No answer from Alpaca"), None)
+    stream = make_stream(KeepOpen(bot_conn), sent)
+
+    stream.catch_up_once()
+    stream.catch_up_once()
+    after_alpaca_down = list(sent)
+    stream.catch_up_once()
+
+    assert after_alpaca_down == [RUN_FAILED]
+    assert sent == [RUN_FAILED, ("critical", "The fill stream's catch-up runs to the end again.")]
+
+def test_failing_again_after_the_database_returns_is_not_alerted_twice(bot_conn, sent, monkeypatch):
+    """Stay quiet when a catch-up that was failing fails again once the database is back, and say once each when
+    both work"""
+    scripted(monkeypatch, RuntimeError("bug"), RuntimeError("bug"), None)
+    stream = make_stream(None, sent, connect=connections(KeepOpen(bot_conn), pyodbc.OperationalError(
+        "08001", "server not found"), KeepOpen(bot_conn), KeepOpen(bot_conn)))
+
+    for _ in range(4):
+        stream.catch_up_once()
+
+    assert sent == [RUN_FAILED, DATABASE_DOWN, ("critical", "The fill stream's catch-up reaches the database again."),
+                    ("critical", "The fill stream's catch-up runs to the end again.")]
+
+def test_catch_up_whose_connection_wont_close_logs_and_goes_on(bot_conn, sent, caplog):
+    """Log a catch-up connection that fails to close instead of raising out of the catch-up loop"""
+    class WontClose(KeepOpen):
+        def close(self):
+            raise pyodbc.OperationalError("08S01", "communication link failure")
+
+    make_stream(WontClose(bot_conn), sent).catch_up_once()
+
+    assert sent == []
+    assert "Couldn't close the catch-up's connection" in caplog.text
 
 def test_catch_up_with_alpaca_down_only_logs(bot_conn, sent):
     """Skip the catch-up quietly when Alpaca doesn't answer; the next one tries again"""

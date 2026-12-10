@@ -19,7 +19,7 @@ import requests
 #Local Imports
 from engine_samples import LIVE_PROFILE
 from fill_samples import CommitCounter
-from label_samples import add_position, add_shadow_buy, add_signal, add_strategy, set_label
+from label_samples import add_position, add_shadow_buy, add_signal, add_strategy
 from labels import label_alerts, label_shadow_buys
 from logger import ChangeLog, signals_log
 

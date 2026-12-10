@@ -4,7 +4,7 @@ Integration tests for fills.handler: how each Alpaca update changes orders, trad
 """
 
 #Standard Library
-from datetime import datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 
 #Third Party Libraries
@@ -198,7 +198,9 @@ def test_manual_sell_spanning_two_positions_is_not_recorded(bot_conn, strategy_i
 
     assert result.outcome == "unresolved"
     assert [t.side for t in trades(bot_conn)] == ["buy"]
-    assert any(channel == "critical" and "spans positions" in text for channel, text, _ in result.alerts)
+    assert any(channel == "critical" and text.endswith("spans positions. Not recorded as a trade; fix by hand. Buys "
+                                                       "stay blocked until the share counts match.")
+               for channel, text, _ in result.alerts)
 
 def test_bot_sell_without_an_exit_reason_is_not_recorded(bot_conn, strategy_id):
     """Alert instead of closing a position with no reason (a sell saved before migration 007)"""
@@ -236,6 +238,23 @@ def test_leg_expiring_on_an_open_position_alerts(bot_conn, strategy_id):
 
     assert result.alerts[0][0] == "critical" and "no stop" in result.alerts[0][1]
 
+def test_target_leg_expiring_on_an_open_position_says_the_target_is_gone(bot_conn, strategy_id):
+    """Say the target is gone, not the stop, when the expired leg is the target"""
+    open_position(bot_conn, strategy_id)
+
+    result = handle_update(bot_conn, status_event("expired", "alpaca-limit-1", order_type="limit"), NOW)
+
+    assert result.alerts[0][1].endswith("expired while the position is still open: it has no target at Alpaca now.")
+
+def test_stop_limit_leg_expiring_on_an_open_position_says_the_stop_is_gone(bot_conn, strategy_id):
+    """Say the stop is gone for any leg that isn't the limit target, such as a stop-limit"""
+    ids, _ = open_position(bot_conn, strategy_id)
+    bot_conn.execute("UPDATE orders SET order_type = 'stop_limit' WHERE order_id = ?", ids["stop"])
+
+    result = handle_update(bot_conn, status_event("expired", "alpaca-stop-1", order_type="stop_limit"), NOW)
+
+    assert result.alerts[0][1].endswith("expired while the position is still open: it has no stop at Alpaca now.")
+
 def test_late_rejection_saves_a_reason_and_alerts(bot_conn, strategy_id):
     """Mark an accepted order rejected with a reason and alert"""
     ids = add_bracket(bot_conn, strategy_id)
@@ -271,6 +290,20 @@ def test_fill_saved_by_another_thread_at_the_same_time_is_a_quiet_duplicate(bot_
     result = process_update(conn, fill("alpaca-buy-1", 10, Decimal("5.01"), "exec-buy-1"), NOW)
 
     assert (result.outcome, result.alerts, conn.rollbacks) == ("duplicate", [], 1)
+
+def test_failed_handling_logs_the_error_type(bot_conn, strategy_id, monkeypatch, caplog):
+    """Name the exception type in the log line when handling a saved update fails"""
+    add_bracket(bot_conn, strategy_id)
+
+    def broken(*args, **kwargs):
+        raise ValueError("bad quantity")
+
+    monkeypatch.setattr("fills.handler.handle_update", broken)
+
+    result = process_update(CommitCounter(bot_conn), fill("alpaca-buy-1", 10, Decimal("5.01"), "exec-buy-1"), NOW)
+
+    assert result.outcome == "failed"
+    assert "ValueError: bad quantity" in caplog.text
 
 def test_second_fill_read_before_the_first_committed_adds_to_its_position(bot_conn, strategy_id, monkeypatch):
     """Add a second partial fill to the position the first opened, even when the order was read before the other

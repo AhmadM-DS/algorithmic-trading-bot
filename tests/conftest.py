@@ -1,7 +1,8 @@
 """
 conftest.py
 Setup shared by every test: each test starts with no secret store configured and no masked values; fake_store makes
-credentials' store read a fake, and use_secrets also configures credentials with it; use_features replaces the features
+credentials' store read a fake, and use_secrets also configures credentials with it; use_features replaces the features;
+capture_critical keeps the critical alerts modules send instead of posting them
 """
 
 #Third Party Libraries
@@ -63,6 +64,24 @@ def use_secrets(fake_store):
         return backend
 
     return configure
+
+@pytest.fixture
+def capture_critical(monkeypatch):
+    """Return a function that makes the named modules' send keep their critical messages in one list (returned)
+    instead of posting; other kinds are dropped. It catches calls made through the module's send name only: an
+    alert default bound at import, like partial(send, "critical"), still holds the real send, so pass a fake instead"""
+    sent = []
+
+    def record(kind, message, asset=None):
+        if kind == "critical":
+            sent.append(message)
+
+    def capture(*modules) -> list:
+        for module in modules:
+            monkeypatch.setattr(f"{module}.send", record)
+        return sent
+
+    return capture
 
 @pytest.fixture
 def use_features(monkeypatch):

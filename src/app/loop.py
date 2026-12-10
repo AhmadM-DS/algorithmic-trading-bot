@@ -4,6 +4,7 @@ The main loop: one tick per CYCLE_SECONDS boundary, skip a tick a long cycle ran
 """
 
 #Standard Library
+from functools import partial
 import signal
 import sys
 import time
@@ -12,7 +13,7 @@ import time
 from app.clock import next_tick, utc_now
 from config.constants import FORCE_STOP_AFTER_SECONDS, SHUTDOWN_POLL_SECONDS
 from logger import ChangeLog, health_log
-from notifications import send_critical
+from notifications import send
 
 STOP_SIGNALS = ("SIGINT", "SIGTERM", "SIGBREAK")
 
@@ -71,7 +72,7 @@ class Loop:
     """
 
     def __init__(self, tick, *, cycle_seconds: int, overrun_alert_count: int, stop: StopFlag, now=utc_now,
-                 sleep=time.sleep, poll_seconds: float = SHUTDOWN_POLL_SECONDS, alert=send_critical):
+                 sleep=time.sleep, poll_seconds: float = SHUTDOWN_POLL_SECONDS, alert=partial(send, "critical")):
         self.tick = tick
         self.cycle_seconds = cycle_seconds
         self.overrun_alert_count = overrun_alert_count

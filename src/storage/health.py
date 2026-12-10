@@ -13,7 +13,7 @@ import pandas as pd
 from logger import db_log
 from storage.connections import to_db_time
 from storage.watchlist import get_or_create_ticker
-from data.market_calendar import NEW_YORK
+from data import NEW_YORK
 
 def insert_data_health(conn, ticker, row):
     """Insert one data_health row from quality.check_candles
