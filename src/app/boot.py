@@ -17,17 +17,16 @@ from config.constants import SECRET_RETRY_SECONDS, SHUTDOWN_POLL_SECONDS
 from logger import health_log
 from notifications import send
 
-PROCESS_SECRETS = {"bot": ("DB_PASSWORD", "DISCORD_BOT_TOKEN", "DISCORD_CRITICAL_HOOK", "FMP_API_KEY"),
-                   "fill_stream": ("DB_PASSWORD", "DISCORD_BOT_TOKEN", "DISCORD_CRITICAL_HOOK")}
+PROCESS_SECRETS = {"bot": ("DB_PASSWORD", "DISCORD_BOT_TOKEN", "FMP_API_KEY"),
+                   "fill_stream": ("DB_PASSWORD", "DISCORD_BOT_TOKEN")}
 ALPACA_EFFECTS = {"bot": "the bot waits for the Alpaca keys, checking every {seconds} s; until they're set nothing "
                          "trades and no exits run (Alpaca's stop and target orders still protect open positions)",
                   "fill_stream": "the fill_stream waits for the Alpaca keys, checking every {seconds} s; fills are "
                                  "recorded once they're set (the catch-up finds the ones it missed)"}
 SECRET_EFFECTS = {"DB_PASSWORD": "the database can't be reached; every database step retries each tick until it's set",
-                  "DISCORD_BOT_TOKEN": "Discord messages go out only through the critical webhook (critical) or the "
-                                       "log (the rest); the token is read at startup, so restart the process once "
-                                       "it's set",
-                  "DISCORD_CRITICAL_HOOK": "critical alerts have no fallback when the bot token fails",
+                  "DISCORD_BOT_TOKEN": "no Discord message can be posted: each is logged, and critical ones are "
+                                       "saved and sent once the token is set; the token is read at startup, so "
+                                       "restart the process once it's set",
                   "FMP_API_KEY": "the screener can't run; strategies see the popular fill and the tickers they "
                                  "hold, and the screen is tried again every SCREEN_RETRY_MINUTES"}
 

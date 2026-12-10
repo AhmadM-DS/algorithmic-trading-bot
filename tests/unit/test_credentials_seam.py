@@ -13,13 +13,10 @@ import credentials
 from credentials import MissingSecret, SECRET_NAMES, alpaca_key_names
 from logger import redact
 
-HOOK = "https://discord.com/api/webhooks/123/fake-webhook-token"
-
 def test_secret_names_cover_every_secret_the_bot_reads():
-    """List the Alpaca keys for both modes, the database password, Discord's token and webhook, and the FMP key"""
+    """List the Alpaca keys for both modes, the database password, Discord's bot token and the FMP key"""
     assert set(SECRET_NAMES) == {"ALPACA_API_KEY_PAPER", "ALPACA_SECRET_KEY_PAPER", "ALPACA_API_KEY_LIVE",
-                                 "ALPACA_SECRET_KEY_LIVE", "DB_PASSWORD", "DISCORD_BOT_TOKEN",
-                                 "DISCORD_CRITICAL_HOOK", "FMP_API_KEY"}
+                                 "ALPACA_SECRET_KEY_LIVE", "DB_PASSWORD", "DISCORD_BOT_TOKEN", "FMP_API_KEY"}
 
 def test_secret_is_read_from_the_environments_service(use_secrets):
     """Read a secret from service noctis-<environment>, username = the secret's name"""
@@ -161,22 +158,6 @@ def test_secret_too_short_to_mask_is_returned_with_a_warning(caplog, use_secrets
     assert values == ("abc", "abc")
     assert redact("abc") == "abc"
     assert caplog.text.count("DB_PASSWORD is too short to mask") == 1
-
-def test_webhook_url_without_a_token_part_is_masked_whole(use_secrets):
-    """Mask a webhook URL whose path has fewer than two parts as a whole, without failing"""
-    use_secrets({"DISCORD_CRITICAL_HOOK": "https://example.com/hook"})
-
-    credentials.get("DISCORD_CRITICAL_HOOK")
-
-    assert redact("post to https://example.com/hook") == "post to ********"
-
-def test_webhook_token_is_masked_on_its_own(use_secrets):
-    """Hide the webhook URL's token part even when it shows up without the rest of the URL"""
-    use_secrets({"DISCORD_CRITICAL_HOOK": HOOK})
-
-    credentials.get("DISCORD_CRITICAL_HOOK")
-
-    assert redact(f"{HOOK} and fake-webhook-token") == "******** and ********"
 
 def test_where_names_the_store(use_secrets):
     """Say which store and service the secrets come from"""

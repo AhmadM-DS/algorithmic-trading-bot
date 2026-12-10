@@ -210,6 +210,3 @@ class ChangeLog:
     def forget(self, key):
         """Forget one failure without logging (its problem stopped coming up), so it's logged again the next time"""
         self.failing.discard(key)
-
-# Temporary: old modules log here until they are rewritten. Delete once nothing imports it.
-legacy_log = get_logger("legacy")

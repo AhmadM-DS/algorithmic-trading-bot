@@ -9,7 +9,7 @@ import numpy as np
 import math
 
 #Local Imports
-from data.market_calendar import NEW_YORK
+from data import NEW_YORK
 
 WINDOW_COUNTS = {"sma": 1, "ema": 1, "rsi": 1, "average_volume": 1, "volatility": 1, "macd": 3}
 

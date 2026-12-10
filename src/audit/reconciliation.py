@@ -6,6 +6,7 @@ Once per cycle: record share mismatches that last, repeat their alerts and resol
 #Standard Library
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import partial
 
 #Third Party Libraries
 import pyodbc
@@ -15,7 +16,7 @@ from audit.shares import ShareCounts, database_shares
 from audit.watch import ReconciliationWatch
 from config.constants import RECONCILIATION_FAILED_CHECKS, RECONCILIATION_REPEAT_MINUTES, RECONCILIATION_WAIT_SECONDS
 from logger import audit_log
-from notifications import send_critical
+from notifications import send
 from storage.reconciliation import MISMATCH, RESOLVED, get_open_mismatches, insert_reconciliation_event
 
 @dataclass(frozen=True)
@@ -57,7 +58,7 @@ def _resolved_message(ticker: str, counts: ShareCounts) -> str:
     return (f"Share mismatch on {ticker} resolved: Alpaca and the database both hold {counts.database}. "
             f"Buys of {ticker} are allowed again.")
 
-def reconcile(conn, context, watch: ReconciliationWatch, alert=send_critical) -> ReconciliationReport:
+def reconcile(conn, context, watch: ReconciliationWatch, alert=partial(send, "critical")) -> ReconciliationReport:
     """Record, repeat and resolve share mismatches from this cycle's risk snapshot
 
     The snapshot already blocks a mismatched ticker's buys. This saves a reconciliation_mismatch row and sends a
@@ -130,7 +131,7 @@ def reconcile(conn, context, watch: ReconciliationWatch, alert=send_critical) ->
     return ReconciliationReport("done", blocked=tuple(mismatches), recorded=tuple(t for t, _, _ in new),
                                 repeated=tuple(t for t, _, _ in repeated), resolved=tuple(t for t, _ in resolved))
 
-def reconcile_failed(watch: ReconciliationWatch, error: Exception, alert=send_critical) -> bool:
+def reconcile_failed(watch: ReconciliationWatch, error: Exception, alert=partial(send, "critical")) -> bool:
     """Count a check that couldn't run (no risk snapshot, or the database failed); alert once at the limit
 
     Parameters:

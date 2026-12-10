@@ -12,8 +12,7 @@ import pandas as pd
 
 #Local Imports
 from strategies.signals import Signal
-from data.market_calendar import NEW_YORK
-from data.time_frames import is_allowed, kind, to_minutes, TIME_FRAMES
+from data import NEW_YORK, TIME_FRAMES, is_allowed, kind, to_minutes
 from config.constants import (ENABLED_ASSET_CLASSES, ENABLED_HOLDING_TYPES, MARKET_OPEN_TIME, MARKET_CLOSE_TIME,
                               SEED_TOLERANCE)
 from indicators.indicators import candles_needed

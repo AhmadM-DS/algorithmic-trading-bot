@@ -14,7 +14,7 @@ import pyodbc
 #Local Imports
 from audit import compare_shares, database_shares, open_blocked_tickers
 from config.constants import DAILY_HALT_LIMITS, KILL_SWITCH_FRACTION, MAX_LEVERAGE, RISK_EQUITY_CAP
-from data.market_calendar import NEW_YORK
+from data import NEW_YORK
 from execution.broker import BrokerError
 from risk.context import BrokerPosition, OpenPosition, PendingBuy, RecentExit, RiskContext, RiskEvent, StrategyState
 from risk.parameters import get_parameter

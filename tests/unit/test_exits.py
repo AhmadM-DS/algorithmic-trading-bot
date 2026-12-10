@@ -176,10 +176,9 @@ def test_cancel_wait_is_positive():
 
     assert CANCEL_WAIT_SECONDS > 0
 
-def test_database_down_at_the_close_alerts_once(monkeypatch):
+def test_database_down_at_the_close_alerts_once(capture_critical):
     """Send one critical alert when the database is down during the end-of-day close, and sell nothing"""
-    sent = []
-    monkeypatch.setattr("exits.sweep.send_critical", sent.append)
+    sent = capture_critical("exits.sweep")
     watch = ExitWatch()
 
     reports = [run_exits(DownConnection(), None, CALENDAR, (NOW + timedelta(minutes=m)).replace(tzinfo=timezone.utc),
@@ -188,10 +187,9 @@ def test_database_down_at_the_close_alerts_once(monkeypatch):
     assert {report.status for report in reports} == {"database_down"}
     assert len(sent) == 1
 
-def test_database_down_before_the_close_doesnt_alert(monkeypatch):
+def test_database_down_before_the_close_doesnt_alert(capture_critical):
     """Stay quiet about a down database mid-day; the end-of-day alert is for the close"""
-    sent = []
-    monkeypatch.setattr("exits.sweep.send_critical", sent.append)
+    sent = capture_critical("exits.sweep")
 
     run_exits(DownConnection(), None, CALENDAR, datetime(2026, 11, 9, 17, 0, tzinfo=timezone.utc), ExitWatch())
 

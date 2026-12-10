@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 #Local Imports
 from config.constants import UNKNOWN_ORDER_WAIT_SECONDS
-from data.market_calendar import NEW_YORK
+from data import NEW_YORK
 from logger import trades_log
 from notifications import feed
 from storage.connections import is_duplicate_error
@@ -104,7 +104,7 @@ def _position_for_manual_sell(conn, order: dict, update, alerts: list) -> int | 
                                    f"({update.alpaca_order_id}) is more than position {first['position_id']} "
                                    f"({first['strategy']}, {first['shares_held']} shares) holds, so it spans "
                                    "positions. Not recorded as a trade; fix by hand. Buys stay blocked until the "
-                                   "share counts match (A2)."))
+                                   "share counts match."))
         return None
     return first["position_id"]
 
@@ -153,9 +153,10 @@ def _status_alerts(conn, order: dict, update, alerts: list):
                                    "rejected by Alpaca after it was accepted."))
     if (update.status == "expired" and order["parent_order_id"] is not None and order["position_id"] is not None
             and get_position(conn, order["position_id"])["status"] == "open"):
+        protection = "target" if order["order_type"] == "limit" else "stop"
         alerts.append(Alert("critical", f"The {order['order_type']} leg of position {order['position_id']} "
                                    f"({update.ticker}) expired while the position is still open: it has no "
-                                   "stop at Alpaca now."))
+                                   f"{protection} at Alpaca now."))
 
 def handle_update(conn, update, now: datetime, wait_seconds: int = UNKNOWN_ORDER_WAIT_SECONDS) -> HandleResult:
     """Apply one TradeUpdate to orders, trades and positions
@@ -278,7 +279,7 @@ def process_update(conn, update, now: datetime, save_raw: bool = True,
         if update.is_fill and is_duplicate_error(error) and FILL_ID_INDEX in str(error):
             return HandleResult("duplicate")
         trades_log.error(f"Couldn't handle {update.event_type} for {update.alpaca_order_id} ({update.ticker}): "
-                         f"{error}")
+                         f"{type(error).__name__}: {error}")
         return HandleResult("failed", [Alert("critical", f"Couldn't handle a {update.event_type} for {update.ticker} "
                                                     f"({update.alpaca_order_id}): {error}. Saved raw; "
                                                     "retried every minute.")])

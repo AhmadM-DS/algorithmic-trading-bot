@@ -11,7 +11,6 @@ import pytest
 import requests
 
 #Local Imports
-from execution import rate_limiter
 from execution.rate_limiter import ApiUsage, RateLimitedSession, RateLimiter
 
 class FakeClock:
@@ -50,16 +49,15 @@ def limiter(clock):
     return RateLimiter(max_calls=3, window_seconds=60, clock=clock, sleep=clock.sleep)
 
 @pytest.fixture
-def responses(monkeypatch):
+def responses(monkeypatch, capture_critical):
     """Answer each request with the next headers in the list, and record critical alerts"""
     queue = []
-    alerts = []
+    alerts = capture_critical("execution.rate_limiter")
 
     def fake_request(self, method, url, **kwargs):
         return FakeResponse(queue.pop(0))
 
     monkeypatch.setattr(requests.Session, "request", fake_request)
-    monkeypatch.setattr(rate_limiter, "send_critical", alerts.append)
     return queue, alerts
 
 def make_session(limiter):

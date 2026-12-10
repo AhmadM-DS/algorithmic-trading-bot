@@ -27,12 +27,9 @@ def conn(bot_conn):
     return CommitCounter(bot_conn)
 
 @pytest.fixture
-def alerts(monkeypatch):
+def alerts(capture_critical):
     """Capture Discord critical alerts instead of sending them"""
-    sent = []
-    monkeypatch.setattr("exits.close.send_critical", sent.append)
-    monkeypatch.setattr("execution.orders.send_critical", sent.append)
-    return sent
+    return capture_critical("exits.close", "execution.orders")
 
 def close(conn, broker, sample, exit_reason="signal", sleeps=None, **options):
     """Call close_position at midday with no real waiting"""

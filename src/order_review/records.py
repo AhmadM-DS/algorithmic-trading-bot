@@ -5,10 +5,11 @@ What the pre-order review writes: the buy's price check, one log line per skip, 
 
 #Standard Library
 from datetime import timezone
+from functools import partial
 
 #Local Imports
 from logger import trades_log
-from notifications import send_critical
+from notifications import send
 from order_review.checks import ORDER_CHECK_CODES
 from order_review.facts import OrderFacts
 from order_review.review import OrderReview
@@ -55,7 +56,7 @@ def _price_detail(review: OrderReview, facts: OrderFacts) -> str:
             f"limit {facts.max_price_age_seconds:.0f} s)")
 
 def log_review(request: RiskRequest, review: OrderReview, facts: OrderFacts, strategy_name: str,
-               alert=send_critical) -> str | None:
+               alert=partial(send, "critical")) -> str | None:
     """Write one trades.log line for a signal the pre-order checks skipped, and alert if a sell couldn't go out
 
     Risk's own skips aren't logged here (they're saved silently, as in R1 / R2). Only a sell skipped because
@@ -82,13 +83,13 @@ def log_review(request: RiskRequest, review: OrderReview, facts: OrderFacts, str
         alert_closed_sell(ticker, strategy_name, alert)
     return message
 
-def alert_closed_sell(ticker: str, strategy_name: str, alert=send_critical):
+def alert_closed_sell(ticker: str, strategy_name: str, alert=partial(send, "critical")):
     """Alert a sell skipped because the market is closed: that should never happen and could carry a day position
     overnight (the one message for a reviewed sell and a sell without a snapshot)"""
     alert(f"Sell of {ticker} for {strategy_name} skipped: the market is closed. If it's a day position it stays "
           "open overnight with only its bracket stop; check the account.")
 
-def record_price_state(conn, facts: OrderFacts, alert=send_critical) -> str | None:
+def record_price_state(conn, facts: OrderFacts, alert=partial(send, "critical")) -> str | None:
     """Alert once when the latest-price request starts failing and once when it works again
 
     The last prices_unavailable / prices_available bot_events row is the state, so an outage alerts once

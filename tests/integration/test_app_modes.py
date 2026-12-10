@@ -6,7 +6,7 @@ and one routine message per change, nothing repeated after a restart, a change m
 
 #Local Imports
 from app.jobs import tick
-from app_samples import Connector, at, bot_state, criticals, events, routines, services
+from app_samples import at, bot_state, criticals, events, routines, services
 from conftest import TEST_BOT_USER
 from cycle_samples import Notes
 from digest_samples import SpyConnector, recorded

@@ -45,7 +45,7 @@ class FeatureWatch(StrategyFailures):
         if new:
             count = "1 feature problem" if len(new) == 1 else f"{len(new)} feature problems"
             listed = _listed([f"{_label(key)}: {_text(errors[key])}" for key in new])
-            messages.append(f"{count}: {listed}. Left out; the signals are kept.")
+            messages.append(f"{count}: {listed}. Each is left out of its signal's features.")
         if recovered:
             messages.append(f"Features work again: {_listed([_label(key) for key in recovered])}.")
         return messages

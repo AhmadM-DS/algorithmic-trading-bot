@@ -12,14 +12,12 @@ import pytest
 
 #Local Imports
 import credentials
-from app import environment
+import notifications
 from app import environment
 from app.environment import (Environment, IdentityError, enter_environment, load_environment, pick_environment,
-                             refuse)
+                             refusal_channel, refuse)
+from config.constants import DISCORD_ROUTES
 from logger import redact
-from notifications.sender import Notifier
-
-HOOK = "https://discord.com/api/webhooks/1/fake-webhook-token"
 
 DEV_SETTINGS = {"TRADING_MODE": "paper", "SECRETS_SOURCE": "keyring", "DB_SERVER": "localhost\\SQLEXPRESS",
                 "DB_NAME": "noctis_dev", "DB_USER": "noctis_bot", "DB_TRUST_SERVER_CERT": "yes"}
@@ -28,19 +26,47 @@ PROD_SETTINGS = {**DEV_SETTINGS, "TRADING_MODE": "live", "DB_SERVER": "noctis.da
 DEV = Environment(name="dev", trading_mode="paper", settings_file=".env.dev")
 
 class FakeDiscord:
-    """Stands in for requests.post: keeps each URL posted to and answers 204"""
+    """Stands in for requests.post: keeps each (URL, headers) posted to and answers 204"""
 
     def __init__(self):
-        self.urls = []
+        self.posts = []
 
     def __call__(self, url, json=None, headers=None, timeout=None):
-        self.urls.append(url)
+        self.posts.append((url, headers))
         return type("Response", (), {"status_code": 204, "ok": True, "json": lambda self: {}})()
 
-def failing_load(message):
-    """Stands in for load_environment: raises one IdentityError"""
+@pytest.fixture(autouse=True)
+def fresh_notifier(monkeypatch):
+    """Give each test the unconfigured notifier back afterwards, since a refusal configures it"""
+    monkeypatch.setattr(notifications, "_notifier", notifications._notifier)
+
+def posted(message) -> bool:
+    """A refusal notify that reports its message posted"""
+    return True
+
+def recording(sent: list):
+    """Return a refusal notify that keeps each message in sent and reports it posted"""
+    def notify(message) -> bool:
+        sent.append(message)
+        return True
+
+    return notify
+
+def notifications_on(discord):
+    """Return notifications.configure posting to the fake Discord without waiting"""
+    def configure(*args, **kwargs):
+        return notifications.configure(*args, http_post=discord, sleep=lambda seconds: None, **kwargs)
+
+    return configure
+
+def critical_url(discord_environment):
+    """Return the URL the bot posts an environment's critical alerts to"""
+    return f"https://discord.com/api/v10/channels/{DISCORD_ROUTES[discord_environment]['critical']}/messages"
+
+def failing_load(message, trading_mode=None):
+    """Stands in for load_environment: raises one IdentityError, with the trading mode it read when given"""
     def load(name):
-        raise IdentityError(message)
+        raise IdentityError(message, trading_mode=trading_mode)
 
     return load
 
@@ -141,9 +167,16 @@ def test_unreadable_settings_file_refuses(tmp_path, monkeypatch, error):
 
 @pytest.mark.parametrize("mode", ["", "Lvie", "shadow"])
 def test_trading_mode_that_is_not_paper_or_live_refuses(tmp_path, mode):
-    """Refuse a missing or misspelled TRADING_MODE"""
-    with pytest.raises(IdentityError, match=f"TRADING_MODE {mode!r} in .env.dev isn't one of"):
+    """Refuse a missing or misspelled TRADING_MODE, naming no trading mode, so a prod refusal goes to live"""
+    with pytest.raises(IdentityError, match=f"TRADING_MODE {mode!r} in .env.dev isn't one of") as refusal:
         load(tmp_path, settings={**DEV_SETTINGS, "TRADING_MODE": mode})
+
+    assert refusal.value.trading_mode is None
+
+@pytest.mark.parametrize("name, trading_mode", [("dev", "live"), ("test", "live"), ("test", None)])
+def test_dev_and_test_refusals_go_to_dev_whatever_the_mode(name, trading_mode):
+    """Send dev's and test's refusals to dev, never to the paper or live channel, whatever mode they named"""
+    assert refusal_channel(name, IdentityError("refused", trading_mode=trading_mode)) == "dev"
 
 def test_trading_mode_is_trimmed_and_lowercased(tmp_path):
     """Read " Paper " as paper"""
@@ -180,7 +213,7 @@ def test_dev_server_is_matched_trimmed_and_in_any_case(tmp_path):
     assert env.name == "dev"
 
 def test_guard_refusal_comes_after_the_secret_store_is_set(tmp_path):
-    """Configure credentials before the dev guard, so its refusal alert can go through the webhook"""
+    """Configure credentials before the dev guard, so its refusal alert can read the bot token"""
     configure = Configure()
 
     with pytest.raises(IdentityError):
@@ -237,7 +270,7 @@ def test_refusal_logs_alerts_and_exits_with_the_no_restart_code(caplog):
     """Log the refusal, send one critical alert and exit with code 78 (systemd won't restart it)"""
     sent, codes = [], []
 
-    refuse("bot", IdentityError("dev runs only on paper"), notify=sent.append, exit=codes.append)
+    refuse("bot", IdentityError("dev runs only on paper"), notify=recording(sent), exit=codes.append)
 
     assert sent == ["Noctis bot refused to start: dev runs only on paper. Nothing was written to the database; fix "
                     "the setting and start it again."]
@@ -248,7 +281,7 @@ def test_enter_environment_refuses_an_identity_problem():
     """Refuse (alert, exit 78) when the picked environment can't be loaded"""
     sent, codes = [], []
 
-    enter_environment("fill_stream", ["--env", "staging"], environ={}, notify=sent.append, exit=codes.append)
+    enter_environment("fill_stream", ["--env", "staging"], environ={}, notify=recording(sent), exit=codes.append)
 
     assert codes == [78]
     assert sent[0].startswith("Noctis fill_stream refused to start: Unknown environment 'staging'")
@@ -268,7 +301,7 @@ def test_refused_environment_is_never_entered(monkeypatch):
     """Leave the process not entered when its environment is refused"""
     monkeypatch.setattr(environment, "_current", None)
 
-    enter_environment("fill_stream", ["--env", "staging"], environ={}, notify=lambda message: None,
+    enter_environment("fill_stream", ["--env", "staging"], environ={}, notify=posted,
                       exit=lambda code: None)
 
     assert environment.entered() is False
@@ -333,7 +366,7 @@ def test_settings_file_does_not_fill_in_shell_values(tmp_path, monkeypatch):
     with pytest.raises(IdentityError, match=re.escape("DB_SERVER is '${NOCTIS_SHELL_SERVER}'")):
         load(tmp_path, settings={**DEV_SETTINGS, "DB_SERVER": "${NOCTIS_SHELL_SERVER}"})
 
-@pytest.mark.parametrize("retired", ["DISCORD_TRADES_HOOK", "DISCORD_ROUTINE_HOOK"])
+@pytest.mark.parametrize("retired", ["DISCORD_TRADES_HOOK", "DISCORD_ROUTINE_HOOK", "DISCORD_CRITICAL_HOOK"])
 def test_retired_webhook_left_in_the_settings_file_is_a_problem_and_not_loaded(tmp_path, retired):
     """Report a webhook the bot no longer uses, keep it out of the environment variables and mask its value"""
     hook = "https://discord.com/api/webhooks/2/fake-retired-token"
@@ -349,7 +382,7 @@ def test_refusal_before_the_store_is_set_sets_it_up_for_the_alert():
     calls, codes = [], []
 
     enter_environment("bot", ["--env", "test"], environ={}, load=failing_load("test's settings file is missing"),
-                      configure=lambda name, source: calls.append((name, source)), notify=lambda message: None,
+                      configure=lambda name, source: calls.append((name, source)), notify=posted,
                       exit=codes.append)
 
     assert (calls, codes) == ([("test", DEV_SETTINGS["SECRETS_SOURCE"])], [78])
@@ -359,7 +392,7 @@ def test_refusal_of_an_unknown_environment_sets_up_no_store():
     calls = []
 
     enter_environment("bot", ["--env", "staging"], environ={}, configure=lambda name, source: calls.append(name),
-                      notify=lambda message: None, exit=lambda code: None)
+                      notify=posted, exit=lambda code: None)
 
     assert calls == []
 
@@ -369,7 +402,7 @@ def test_refusal_after_the_store_is_set_keeps_it(use_secrets):
     calls = []
 
     enter_environment("bot", ["--env", "dev"], environ={}, load=failing_load("dev runs only on paper"),
-                      configure=lambda name, source: calls.append(name), notify=lambda message: None,
+                      configure=lambda name, source: calls.append(name), notify=posted,
                       exit=lambda code: None)
 
     assert calls == []
@@ -382,19 +415,105 @@ def test_refusal_still_exits_when_setting_up_the_store_fails(caplog):
         raise RuntimeError("no backend")
 
     enter_environment("bot", ["--env", "dev"], environ={}, load=failing_load("TRADING_MODE '' isn't one of"),
-                      configure=broken, notify=lambda message: None, exit=codes.append)
+                      configure=broken, notify=posted, exit=codes.append)
 
     assert codes == [78]
     assert "RuntimeError: no backend" in caplog.text
 
-def test_refusal_alert_goes_through_the_webhook_in_the_store(fake_store):
-    """Post the refusal once through the webhook the environment's store holds, before exiting 78 (the real
-    credentials.configure, reading a fake store)"""
-    fake_store({"DISCORD_CRITICAL_HOOK": HOOK})
+def test_refusal_alert_goes_to_the_critical_channel_through_the_bot(fake_store):
+    """Post the refusal once to the environment's critical channel with the bot token its store holds, before exiting
+    78 (the real credentials.configure, reading a fake store)"""
+    fake_store({"DISCORD_BOT_TOKEN": "fake-bot-token"})
     discord, codes = FakeDiscord(), []
-    notifier = Notifier(http_post=discord, sleep=lambda seconds: None)
 
     enter_environment("bot", ["--env", "dev"], environ={}, load=failing_load("SECRETS_SOURCE 'vault' isn't one of"),
-                      notify=lambda message: notifier.send("critical", message), exit=codes.append)
+                      configure_notifications=notifications_on(discord), exit=codes.append)
 
-    assert (discord.urls, codes) == ([HOOK], [78])
+    assert (discord.posts, codes) == ([(critical_url("dev"), {"Authorization": "Bot fake-bot-token"})], [78])
+
+@pytest.mark.parametrize("trading_mode, channel", [("paper", "paper"), ("live", "live"), (None, "live")])
+def test_prod_refusal_goes_to_its_trading_modes_channel(fake_store, trading_mode, channel):
+    """Send prod's refusal to the trading mode its settings file named, or to live when it named none it could read"""
+    fake_store({"DISCORD_BOT_TOKEN": "fake-bot-token"}, environment="prod")
+    discord = FakeDiscord()
+
+    enter_environment("bot", ["--env", "prod"], environ={},
+                      load=failing_load("SECRETS_SOURCE 'vault' isn't one of", trading_mode=trading_mode),
+                      configure_notifications=notifications_on(discord), exit=lambda code: None)
+
+    assert [url for url, _ in discord.posts] == [critical_url(channel)]
+
+def test_refusal_while_discord_is_down_writes_no_file(fake_store, tmp_path):
+    """Save nothing when the refusal's alert can't be posted (503): a refusal writes nothing, and still exits 78"""
+    fake_store({"DISCORD_BOT_TOKEN": "fake-bot-token"})
+    codes = []
+    down = lambda url, json=None, headers=None, timeout=None: type("Response", (), {"status_code": 503, "ok": False})()
+
+    def configure(*args, **kwargs):
+        return notifications.configure(*args, http_post=down, sleep=lambda seconds: None, log_dir=tmp_path, **kwargs)
+
+    enter_environment("bot", ["--env", "dev"], environ={}, load=failing_load("dev runs only on paper"),
+                      configure_notifications=configure, exit=codes.append)
+
+    assert (codes, list(tmp_path.iterdir())) == ([78], [])
+
+def test_refusal_alert_that_isnt_delivered_says_so_in_the_log(caplog):
+    """Log an error when the refusal's alert couldn't be posted, so the log says it's the only record"""
+    error = IdentityError("dev runs only on paper")
+
+    environment.refuse("bot", error, notify=lambda message: False, exit=lambda code: None)
+
+    assert "The refusal alert wasn't posted to Discord; this log is its only record" in caplog.text
+
+def test_refusal_without_a_bot_token_is_only_logged(fake_store, caplog):
+    """Log the refusal and post nothing when the store has no bot token, and still exit 78"""
+    fake_store({})
+    discord, codes = FakeDiscord(), []
+
+    enter_environment("bot", ["--env", "dev"], environ={}, load=failing_load("dev runs only on paper"),
+                      configure_notifications=notifications_on(discord), exit=codes.append)
+
+    assert (discord.posts, codes) == ([], [78])
+    assert "refused to start: dev runs only on paper" in caplog.text
+
+def test_refusal_sets_up_notifications_that_save_nothing(fake_store):
+    """Set up the refusal's notifications for its environment with the store's token and no failed-message file,
+    since a refusal writes nothing"""
+    fake_store({"DISCORD_BOT_TOKEN": "fake-bot-token"})
+    calls = []
+
+    enter_environment("fill_stream", ["--env", "dev"], environ={}, load=failing_load("dev runs only on paper"),
+                      configure_notifications=lambda *args, **kwargs: calls.append((args, kwargs)),
+                      notify=posted, exit=lambda code: None)
+
+    assert calls == [(("dev", "fake-bot-token", DISCORD_ROUTES), {"process": "fill_stream", "save_failed": False})]
+
+def test_refusal_of_an_unknown_environment_sets_up_no_notifications():
+    """Leave notifications alone for an unknown environment name (there's no channel to post to)"""
+    calls = []
+
+    enter_environment("bot", ["--env", "staging"], environ={}, configure=lambda name, source: None,
+                      configure_notifications=lambda *args, **kwargs: calls.append(args), exit=lambda code: None)
+
+    assert calls == []
+
+def test_refusal_still_exits_when_setting_up_notifications_fails(caplog):
+    """Exit 78 and log why when notifications can't be set up for the refusal alert"""
+    codes = []
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("bad routes")
+
+    enter_environment("bot", ["--env", "dev"], environ={}, load=failing_load("dev runs only on paper"),
+                      configure=lambda name, source: None, configure_notifications=broken, exit=codes.append)
+
+    assert codes == [78]
+    assert "RuntimeError: bad routes" in caplog.text
+
+def test_identity_error_raised_after_the_trading_mode_was_read_carries_it(tmp_path):
+    """Keep the trading mode the settings file named on a later refusal, so the alert finds its channel"""
+    with pytest.raises(IdentityError) as raised:
+        load(tmp_path, name="prod", file_name=".env", settings={**PROD_SETTINGS, "SECRETS_SOURCE": "vault"})
+
+    assert raised.value.trading_mode == "live"
+

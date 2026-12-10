@@ -4,18 +4,14 @@ The one place that reads secrets: from the store SECRETS_SOURCE names, kept once
 alert
 """
 
-#Standard Library
-from urllib.parse import urlsplit
-
 #Local Imports
 from config.constants import MIN_MASK_CHARS
 from credentials.stores import STORES, service_name
 from logger import ChangeLog, health_log, mask
 
 SECRET_NAMES = ("ALPACA_API_KEY_PAPER", "ALPACA_SECRET_KEY_PAPER", "ALPACA_API_KEY_LIVE", "ALPACA_SECRET_KEY_LIVE",
-                "DB_PASSWORD", "DISCORD_BOT_TOKEN", "DISCORD_CRITICAL_HOOK", "FMP_API_KEY")
-RETIRED_SECRET_NAMES = ("DISCORD_TRADES_HOOK", "DISCORD_ROUTINE_HOOK")
-WEBHOOK_NAME = "DISCORD_CRITICAL_HOOK"
+                "DB_PASSWORD", "DISCORD_BOT_TOKEN", "FMP_API_KEY")
+RETIRED_SECRET_NAMES = ("DISCORD_TRADES_HOOK", "DISCORD_ROUTINE_HOOK", "DISCORD_CRITICAL_HOOK")
 NOT_CONFIGURED = "no secret store (credentials.configure wasn't called)"
 
 class MissingSecret(Exception):
@@ -32,12 +28,6 @@ def alpaca_key_names(trading_mode: str) -> tuple:
     """
     suffix = trading_mode.strip().upper()
     return f"ALPACA_API_KEY_{suffix}", f"ALPACA_SECRET_KEY_{suffix}"
-
-def _webhook_token(url: str) -> str | None:
-    """Return the last part of a webhook URL's path (Discord's token), or None when the path has fewer than two
-    parts"""
-    parts = [part for part in urlsplit(url).path.split("/") if part]
-    return parts[-1] if len(parts) >= 2 else None
 
 class NoStore:
     """The store before configure: holds nothing, so every secret reads as missing"""
@@ -99,15 +89,10 @@ class Credentials:
         return value
 
     def _mask(self, name: str, value: str):
-        """Hide the value, and a webhook's token part on its own, in every later log line and alert; warn when the
-        value is too short to hide"""
+        """Hide the value in every later log line and alert; warn when it's too short to hide"""
         if not mask(value):
             health_log.warning(f"{name} is too short to mask (under {MIN_MASK_CHARS} characters), so it isn't hidden "
                                "in logs and alerts; use a longer one")
-        if name == WEBHOOK_NAME:
-            token = _webhook_token(value)
-            if token:
-                mask(token)
 
 _current = Credentials()
 

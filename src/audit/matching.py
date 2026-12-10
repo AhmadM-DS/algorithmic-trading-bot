@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 #Local Imports
-from data.market_calendar import NEW_YORK
+from data import NEW_YORK
 from fills.events import UNREADABLE_ERRORS
 from storage.fills import TICKER_LENGTH, fits_ticker
 

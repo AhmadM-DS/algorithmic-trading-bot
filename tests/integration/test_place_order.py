@@ -88,11 +88,9 @@ def conn(bot_conn):
     return CommitCounter(bot_conn)
 
 @pytest.fixture
-def alerts(monkeypatch):
+def alerts(capture_critical):
     """Capture Discord critical alerts instead of sending them"""
-    sent = []
-    monkeypatch.setattr("execution.orders.send_critical", sent.append)
-    return sent
+    return capture_critical("execution.orders")
 
 def buy_request(conn, **overrides):
     """Return a day buy of 10 AAPL at $5.00 with stop $4.90 and target $5.20"""

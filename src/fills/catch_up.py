@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 #Local Imports
 from config.constants import CATCH_UP_MARGIN_SECONDS, UNKNOWN_ORDER_WAIT_SECONDS
-from data.market_calendar import NEW_YORK
+from data import NEW_YORK
 from fills.events import UNREADABLE_ERRORS, from_activity, from_broker_order, from_saved
 from fills.handler import process_update
 from logger import trades_log

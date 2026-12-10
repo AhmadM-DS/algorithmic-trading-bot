@@ -10,8 +10,7 @@ from datetime import datetime
 import pyodbc
 
 #Local Imports
-from data.market_calendar import session_times
-from data.prices import PriceUnavailable, get_latest_trades
+from data import PriceUnavailable, get_latest_trades, session_times
 from logger import trades_log
 from order_review.facts import OpenOrder, OrderFacts, TradePrice
 from storage.connections import is_connection_error

@@ -25,6 +25,14 @@ def test_every_kind_has_a_route_in_every_environment():
 
     assert (problems, unrouted) == ([], [])
 
+@pytest.mark.parametrize("environment", ENVIRONMENTS)
+def test_critical_has_a_channel_in_every_environment(environment):
+    """Set a real critical channel in every environment: a critical with no channel is never sent to health, so
+    None there would leave money-path alerts off Discord until it's set"""
+    clean, _ = check_routes(DISCORD_ROUTES)
+
+    assert resolve(clean.get(environment), "critical", None).channel_id is not None
+
 def test_bot_kind_finds_its_channel():
     """Return the channel set for a bot-wide kind"""
 

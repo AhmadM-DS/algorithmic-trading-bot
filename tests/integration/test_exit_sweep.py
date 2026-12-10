@@ -30,12 +30,9 @@ def conn(bot_conn):
     return CommitCounter(bot_conn)
 
 @pytest.fixture
-def alerts(monkeypatch):
+def alerts(capture_critical):
     """Capture Discord critical alerts instead of sending them"""
-    sent = []
-    for module in ("exits.close", "exits.sweep", "execution.orders"):
-        monkeypatch.setattr(f"{module}.send_critical", sent.append)
-    return sent
+    return capture_critical("exits.close", "exits.sweep", "execution.orders")
 
 def sweep(conn, broker, at, watch=None, calendar=CALENDAR, book=None):
     """Run one sweep at a naive UTC time with no real waiting, from book's count (a fresh one unless given)"""
@@ -70,10 +67,17 @@ FRIDAY_AFTERNOON = datetime(2026, 11, 6, 20, 0)
 """The trading day before CALENDAR's Monday"""
 
 @pytest.fixture
-def health(monkeypatch):
-    """Capture the sweep's health alerts"""
+def health(monkeypatch, alerts):
+    """Capture the sweep's other alerts as (kind, message), its critical ones still in alerts"""
     sent = []
-    monkeypatch.setattr("exits.sweep.send", lambda kind, message, asset=None: sent.append((kind, message)))
+
+    def record(kind, message, asset=None):
+        if kind == "critical":
+            alerts.append(message)
+        else:
+            sent.append((kind, message))
+
+    monkeypatch.setattr("exits.sweep.send", record)
     return sent
 
 def test_closed_market_does_nothing(conn, alerts):

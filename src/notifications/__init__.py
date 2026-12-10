@@ -29,7 +29,7 @@ def configure(environment: str, token: str | None, routes: dict, *, process: str
 
     Parameters:
         environment (str): "live", "paper" or "dev"
-        token (str | None): The Discord bot token; None or empty sends critical through the webhook and logs the rest
+        token (str | None): The Discord bot token; None or empty logs every message and saves critical ones
         routes (dict): DISCORD_ROUTES
         process (str): One of PROCESSES ("bot", "fill_stream"); an unknown one saves no failed messages
         save_failed (bool): False for a process that saves no failed messages by design (the watchdog alerts again
@@ -44,8 +44,8 @@ def configure(environment: str, token: str | None, routes: dict, *, process: str
     global _notifier
     clean, problems = check_routes(routes)
     if environment not in clean:
-        problems.append(f"No routes for environment {environment!r}. Expected one of {sorted(clean)}; critical goes "
-                        f"through the webhook and the rest is only logged")
+        problems.append(f"No routes for environment {environment!r}. Expected one of {sorted(clean)}; critical is "
+                        f"saved for resending and the rest is only logged")
     failed_log = None
     if save_failed and process in PROCESSES:
         failed_log = FailedLog(Path(log_dir) / f"notifications_failed_{process}.log")
@@ -86,15 +86,3 @@ def report_failed() -> int:
         How many parts were still unsent
     """
     return _notifier.report_failed()
-
-def send_critical(message: str) -> bool:
-    """Send an act-now message (old helper, kept until the old modules are gone)"""
-    return send("critical", message)
-
-def send_routine(message: str) -> bool:
-    """Send a routine message (old helper, kept until the old modules are gone)"""
-    return send("routine", message)
-
-def send_trades(message: str) -> bool:
-    """Send an old module's trade message to routine; new code uses send("trades", ..., asset)"""
-    return send("routine", message)

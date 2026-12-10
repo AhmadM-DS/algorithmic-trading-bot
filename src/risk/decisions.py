@@ -7,7 +7,7 @@ Hold what the engine asks risk (RiskRequest) and what risk answers (Decision)
 from dataclasses import dataclass
 
 #Local Imports
-from strategies.signals import Signal
+from strategies import Signal
 from risk.parameters import ParameterValue
 
 @dataclass(frozen=True)
