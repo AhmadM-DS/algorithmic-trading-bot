@@ -20,8 +20,7 @@ def schema_file_columns() -> set:
     return found
 
 def test_schema_file_has_every_column_the_migrations_build(admin_conn):
-    """Keep sql/schema.sql in step with the migrations: a column only a migration adds breaks a database built from
-    the file"""
+    """Keep sql/schema.sql in step with the migrations, column for column"""
     cursor = admin_conn.cursor()
     cursor.execute("SELECT c.TABLE_NAME, c.COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS c "
                    "JOIN INFORMATION_SCHEMA.TABLES t "

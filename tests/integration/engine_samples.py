@@ -19,13 +19,14 @@ LIVE_PROFILE = {"feed": "sip", "lag_minutes": 0, "min_time_frame_minutes": 1, "p
                 "max_price_age_seconds": 60}
 
 def ny(text):
+    """Return a New York time as UTC"""
     return pd.Timestamp(text, tz="America/New_York").tz_convert("UTC")
 
 CALENDAR = {day.date(): {"open": ny(f"{day.date()} 09:30"), "close": ny(f"{day.date()} 16:00")}
             for day in pd.bdate_range("2026-11-02", "2026-11-25")}
 
 def alpaca_bars(symbol, ny_times=("09:30", "09:45", "10:00", "10:15"), day="2026-11-25"):
-    """Alpaca-shaped 15Min bars for one ticker on one day, closes 1.0, 2.0, 3.0 ..."""
+    """Return Alpaca-shaped 15Min bars for one ticker on one day, closing at 1.0, 2.0, 3.0 and up"""
     stamps = pd.to_datetime([f"{day} {t}" for t in ny_times]).tz_localize("America/New_York").tz_convert("UTC")
     frame = pd.DataFrame({"symbol": symbol, "timestamp": stamps, "open": 1.0, "high": 1.0, "low": 1.0,
                           "close": [float(i + 1) for i in range(len(stamps))], "volume": 100.0,
@@ -33,9 +34,7 @@ def alpaca_bars(symbol, ny_times=("09:30", "09:45", "10:00", "10:15"), day="2026
     return frame.set_index(["symbol", "timestamp"])
 
 class FakeDataClient:
-    """Returns the bars it was built with for every request (SPY's too, like the market, unless market=False), or
-    raises error for the time frames in fail; answers latest-trade requests with prices traded at traded_at, or
-    raises price_error; records each bars request"""
+    """A data client: its bars for every request (SPY too unless market=False), trades at traded_at, or errors"""
 
     def __init__(self, *tickers, error=None, fail=(), prices=None, traded_at=None, price_error=None, market=True):
         symbols = [*tickers, *(["SPY"] if market and tickers and "SPY" not in tickers else [])]
@@ -132,8 +131,7 @@ class HalfHourBuyer(Buyer):
     LOOKBACK_WINDOW = 1
 
 class TradingBroker(FakeExitBroker):
-    """FakeExitBroker that also reads a $1,000 account and takes bracket buys (or rejects them, or can't be asked
-    for the account, or for the share counts; or refuses sells)"""
+    """FakeExitBroker plus a $1,000 account and bracket buys; can reject buys, refuse sells or fail the reads"""
 
     def __init__(self, orders=(), positions=None, account_error=False, reject_buys=False, positions_error=None,
                  sell_error=None):

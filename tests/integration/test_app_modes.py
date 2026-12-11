@@ -81,8 +81,7 @@ def test_failed_save_says_nothing_and_the_next_tick_says_it_once(bot_conn):
     assert (first, mode_messages(notes)) == ([], ["Strategy buyer switched from shadow to live."])
 
 def test_unreadable_saved_mode_is_said_as_unknown_once(bot_conn):
-    """Announce a strategy whose last saved row can't be read as switched from unknown, so a real change isn't
-    saved quietly as a first load, and save a readable row"""
+    """Announce a strategy whose last saved row can't be read as switched from unknown, and save a readable row"""
     notes, state = Notes(), bot_state()
     tick(state, services(bot_conn, notes=notes), at("09:00"))
     buyer = bot_conn.execute("SELECT strategy_id FROM strategies WHERE strategy = 'buyer'").fetchone()[0]

@@ -88,8 +88,7 @@ def _flat(params) -> list:
     return list(params[0]) if len(params) == 1 and isinstance(params[0], (list, tuple)) else list(params)
 
 class Recorded(CycleConnection):
-    """The test connection, recording ("save", details) for each bot_events insert and ("commit",) for each commit
-    into log; the save whose details start with fail_on raises"""
+    """The test connection, logging ("save", details) per bot_events insert and each commit; fail_on's save raises"""
 
     def __init__(self, conn, log: list, fail_on: str | None = None):
         super().__init__(conn)

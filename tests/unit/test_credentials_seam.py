@@ -73,8 +73,7 @@ def test_unreachable_store_counts_as_missing(caplog, use_secrets):
     assert len(backend.reads) == 2
 
 def test_unexpected_store_error_counts_as_missing_and_logs_its_traceback(caplog, use_secrets):
-    """Return None for any other error from the store (e.g. a Windows credential error), logged once with its
-    traceback, so a store bug never crashes startup or drops an alert"""
+    """Return None and log the traceback once for any other store error, so it never crashes startup"""
     backend = use_secrets({"FMP_API_KEY": "fake-fmp-key"}, errors=[RuntimeError("bug in the store"),
                                                                    RuntimeError("bug in the store")])
 

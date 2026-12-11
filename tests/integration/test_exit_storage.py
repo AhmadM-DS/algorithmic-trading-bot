@@ -82,6 +82,7 @@ def test_closing_positions_use_the_latest_reason(bot_conn):
     assert row["last_exit_reason"] == "end_of_day"
 
 def add_buy(conn, number, strategy, status):
+    """Insert an AAPL buy order for a strategy with a status"""
     insert_order(conn, client_order_id=f"buy-{number}", alpaca_order_id=f"alpaca-buy-{number}", side="buy", quantity=5,
                  order_type="market", time_in_force="day", submitted_at=OPEN, status=status, strategy_id=strategy,
                  ticker_id=ticker_id(conn, "AAPL"))

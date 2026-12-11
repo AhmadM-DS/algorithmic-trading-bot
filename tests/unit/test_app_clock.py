@@ -101,8 +101,7 @@ def test_calendar_range_with_no_strategies_uses_the_margin():
     assert calendar_range(today, [], margin_days=10, days_ahead=40)[0] == today - timedelta(days=10)
 
 def test_calendar_range_reaches_back_for_the_trading_days_the_audit_needs():
-    """Go back far enough for the audit's catch-up (35 trading days x 365/250 = 52 calendar days, plus the margin) when
-    no strategy needs more"""
+    """Reach back far enough for the audit's catch-up (52 calendar days plus margin) when no strategy needs more"""
     today = date(2026, 11, 30)
 
     start, _ = calendar_range(today, [strategy("15Min", 50)], margin_days=10, days_ahead=40, trading_days=35)
@@ -126,8 +125,7 @@ def test_calendar_range_skips_a_strategy_with_a_bad_time_frame():
     assert start == today - timedelta(days=5)
 
 def test_calendar_range_reaches_back_for_the_features_candles(use_features):
-    """Cover the features' candles on each strategy's time frame (27 daily ones = 28 trading days = 41 calendar
-    days) when its own lookback is shorter, or they'd have no row"""
+    """Cover the features' candles on each strategy's time frame when its own lookback is shorter"""
     use_features({"reads_27": None}, candles=27)
     today = date(2026, 11, 30)
 
@@ -137,8 +135,7 @@ def test_calendar_range_reaches_back_for_the_features_candles(use_features):
 
 @pytest.mark.parametrize("time_frame", TIME_FRAMES)
 def test_calendar_range_covers_the_features_candles_on_every_day_of_a_year(time_frame):
-    """Reach far enough back for the features' candles on every trading day of 2026 and 2027, real holidays
-    counted"""
+    """Reach back far enough for the features' candles on every trading day of 2026 and 2027"""
     for today in (day for day in TRADING_DAYS if day.year >= 2026):
         start, _ = calendar_range(today.date(), [strategy(time_frame, 3)], margin_days=CALENDAR_MARGIN_DAYS,
                                   days_ahead=40)

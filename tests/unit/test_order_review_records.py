@@ -24,6 +24,7 @@ def test_price_skip_logs_the_numbers(caplog):
     assert line in caplog.text
 
 def test_missing_price_logs_that_there_was_no_trade():
+    """Log that there was no trade when the price is missing"""
     request, facts = _request(), _facts(price=None)
 
     line = log_review(request, review_order(request, _context(), facts), facts, "momentum", alert=lambda m: None)

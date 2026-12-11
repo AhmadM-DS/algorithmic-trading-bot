@@ -318,8 +318,7 @@ def test_bug_saving_data_health_drops_the_rows_and_the_strategies_still_run(bot_
     assert [message[:52] for message in result.alerts] == ["Couldn't save 15Min data_health rows: ValueError: ca"]
 
 def test_alert_is_sent_when_it_happens_so_a_lost_connection_later_cannot_lose_it(bot_conn):
-    """Send each alert as it's raised: a time frame's fetch failure still reaches the owner when a later time frame
-    loses the connection and the step ends"""
+    """Send each alert as it's raised, so a later lost connection can't lose it"""
     lost = pyodbc.OperationalError("08S01", "Communication link failure")
     conn, sent = FailingConnection(bot_conn, "INSERT INTO data_health", lost), []
     due = [(Buyer(), add_strategy(bot_conn, name="buyer")), (HalfHourBuyer(), add_strategy(bot_conn, name="half_hour"))]
@@ -405,8 +404,7 @@ def test_strategy_failing_on_a_ticker_it_doesnt_hold_alerts_health(bot_conn):
     assert channels.starts() == (["faulty failed on 1 ticker: MSF"], [])
 
 def test_strategy_failing_on_a_ticker_it_holds_alerts_critical_until_it_recovers(bot_conn):
-    """Send a strategy's failure on a ticker it holds to critical, since its sell signal stops, and the recovery
-    there too"""
+    """Alert a strategy's failure on a ticker it holds on critical, and its recovery there too"""
     channels, error_watch = Channels(), ErrorWatch()
     faulty_id = add_strategy(bot_conn, name="faulty")
     held = {(faulty_id, "MSFT"): 5}
@@ -429,8 +427,7 @@ def test_another_strategys_position_doesnt_make_a_failure_critical(bot_conn):
     assert channels.starts() == (["faulty failed on 1 ticker: MSF"], [])
 
 def test_failed_fetch_of_a_time_frame_holding_a_position_alerts_critical_until_it_recovers(bot_conn):
-    """Send a fetch failure to critical when a strategy of that time frame holds a position (its sell signals
-    stop), and its recovery there too; the other time frame's strategies are unaffected"""
+    """Alert a fetch failure on critical when its time frame holds a position, and its recovery there too"""
     channels, fetch_watch = Channels(), ChangeLog(api_log)
     buyer_id = add_strategy(bot_conn, name="buyer")
     due = [(Buyer(), buyer_id), (HalfHourBuyer(), add_strategy(bot_conn, name="half_hour"))]
@@ -467,8 +464,7 @@ def test_bug_in_a_time_frame_holding_a_position_alerts_critical(bot_conn, monkey
     assert channels.starts() == ([], ["Couldn't run the 15Min strateg"])
 
 def test_data_check_failing_on_a_held_ticker_alerts_critical_until_it_works(bot_conn, monkeypatch):
-    """Send a data check failure to critical when a strategy of that time frame holds the ticker (it gets no
-    signal), and the recovery there too"""
+    """Alert a data check failure on critical when its time frame holds the ticker, and its recovery there too"""
     import engine.strategies
     real = engine.strategies.check_candles
 
@@ -502,8 +498,7 @@ def test_data_check_failing_on_a_ticker_nobody_holds_alerts_health(bot_conn, mon
     assert channels.starts() == (["15Min data checks failed on 1 "], [])
 
 def test_fetch_failing_before_a_position_opens_escalates_to_critical_once(bot_conn):
-    """Escalate a fetch failure alerted on health to critical once when a strategy of that time frame opens a
-    position while it still fails (its sell signals stop), and send the recovery there too"""
+    """Escalate a fetch failure from health to critical once a position opens while it fails, recovery too"""
     channels, fetch_watch = Channels(), ChangeLog(api_log)
     buyer_id = add_strategy(bot_conn, name="buyer")
     down = FakeDataClient("AAPL", error=requests.exceptions.ConnectionError("down"), fail={"15Min"})
@@ -560,8 +555,7 @@ def test_bug_failing_before_a_position_opens_escalates_to_critical(bot_conn, mon
     assert channels.starts() == (["Couldn't run the 15Min strateg"], ["Still failing, and a position "])
 
 def test_strategy_failing_before_it_holds_the_ticker_escalates_to_critical_once(bot_conn):
-    """Escalate a strategy's failure alerted on health to critical once it holds the ticker (its sell signal
-    stops), and send the recovery there too"""
+    """Escalate a strategy's failure from health to critical once it holds the ticker, recovery too"""
     channels, error_watch = Channels(), ErrorWatch()
     faulty_id = add_strategy(bot_conn, name="faulty")
     held = {(faulty_id, "MSFT"): 5}
@@ -590,8 +584,7 @@ def test_strategy_recovery_goes_where_its_failure_went(bot_conn):
     assert channels.starts() == ([], ["faulty failed on 1 ticker: MSF", "faulty recovered on 1 ticker: "])
 
 def test_data_check_failing_before_the_ticker_is_held_escalates_to_critical(bot_conn, monkeypatch):
-    """Escalate a data check failure alerted on health to critical once a strategy of that time frame holds the
-    ticker, and send the recovery there too"""
+    """Escalate a data check failure from health to critical once the ticker is held, recovery too"""
     import engine.strategies
     real = engine.strategies.check_candles
 

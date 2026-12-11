@@ -44,8 +44,9 @@ class ReviewRun:
     entry_model_errors: list = field(default_factory=list)
 
 def sells_in_order(candidates: list) -> list:
-    """Return the sell candidates by strategy, then ticker; never touches the buy order, so a bad setting can't stop a
-    sell
+    """Return the sell candidates by strategy, then ticker
+
+    Never reads the buy order, so a bad setting can't stop a sell.
 
     Parameters:
         candidates (list): This cycle's Candidates

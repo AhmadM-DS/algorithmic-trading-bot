@@ -168,8 +168,7 @@ def test_selling_from_the_snapshots_count_alerts_health_once():
     assert second == []
 
 def test_no_count_at_all_alerts_critical_once():
-    """Alert critical once when there's no count at all: no sell can go out. The text doesn't say why there's no
-    snapshot count, since a bug reading Alpaca's leaves the snapshot's unused too"""
+    """Alert critical once when there's no share count at all: no sell can go out"""
     watch = ShareCountWatch()
 
     first, second = watch.update("none", DOWN), watch.update("none", DOWN)
@@ -210,8 +209,7 @@ def test_losing_the_snapshot_too_escalates_to_critical():
     assert watch.update("none", DOWN)[0][0] is True
 
 def test_snapshot_coming_back_closes_the_critical_alert_and_opens_the_health_one():
-    """Tell critical that sells go out again once the snapshot's count is back, and health that they're counted from
-    it, since Alpaca still doesn't answer"""
+    """Tell critical that sells go out again once the snapshot's count is back, and health they use it"""
     watch = ShareCountWatch()
     watch.update("none", DOWN)
 

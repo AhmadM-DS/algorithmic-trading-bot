@@ -43,8 +43,7 @@ class Watchlist:
 
 @dataclass(frozen=True)
 class Restored:
-    """Today's watchlist rebuilt from what was saved, and the screener runs already done today (minutes after the
-    open)"""
+    """Today's watchlist rebuilt from what was saved, and today's screener runs done (minutes after the open)"""
     watchlist: Watchlist
     runs: frozenset
 

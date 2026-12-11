@@ -41,8 +41,7 @@ def seen_before() -> CycleState:
     return CycleState(last_candle={name: PREVIOUS_CLOSE for name in names})
 
 class CycleConnection(FailingConnection):
-    """The test connection as the cycle sees it: commits counted, close recorded (never made), and optionally a
-    statement that fails"""
+    """The test connection as the cycle sees it: commits counted, close recorded but never made, may fail a statement"""
 
     def __init__(self, conn, sql="never runs", error=None):
         super().__init__(conn, sql, error)
@@ -52,9 +51,7 @@ class CycleConnection(FailingConnection):
         self.closed += 1
 
 class ProbeSavepoint:
-    """The orders probe's own connection in a cycle test: the test's one transaction behind a savepoint, so its
-    rollback undoes only the probe; commits counted and never made, close does nothing; with error, its order
-    insert raises it"""
+    """The probe's connection: a savepoint in the test's transaction, commits never made, insert raises error"""
 
     def __init__(self, conn, error=None):
         self._conn, self.error = conn, error
@@ -84,8 +81,7 @@ class ProbeSavepoint:
         pass
 
 class Opener:
-    """A cycle's connect: the cycle's connection on the first call, a ProbeSavepoint on each later one (over
-    probe_conn if given, else the cycle's connection)"""
+    """A cycle's connect: the cycle's connection first, then a ProbeSavepoint (over probe_conn if given)"""
 
     def __init__(self, conn, probe_error=None, probe_conn=None):
         self.conn, self.probe_error = conn, probe_error
@@ -117,8 +113,7 @@ def inputs(conn, runnable, *, now=NOW, broker=None, notes=None, retries=None, co
            watchlist=("AAPL",), profile=LIVE_PROFILE, buy_order="strategy_priority",
            strategy_priority=(), market_data_plan="live", entry_model=None, screened=(),
            probe_error=None) -> CycleInputs:
-    """One tick's inputs at NOW with AAPL on the watchlist (and pass_all in the entry slot unless entry_model is given);
-    unless connect is given, the orders probe gets a ProbeSavepoint whose order insert raises probe_error if given"""
+    """Return one tick's inputs at NOW for AAPL; unless connect is given, the probe's insert raises probe_error"""
     return CycleInputs(trading_client=object(), data_client=data_client or FakeDataClient("AAPL"),
                        broker=broker or FakeBroker(), calendar=CALENDAR,
                        watchlist=Watchlist(tuple(watchlist), frozenset(screened)),
@@ -144,8 +139,7 @@ class Swinger(Buyer):
     DEFAULT_HOLDING_TYPE = "swing"
 
 def saved_signals(conn) -> list:
-    """Every saved signal as (strategy, side, ticker, taken, quantity, primary skip code, decisions, reviews), in
-    the order saved"""
+    """Return every saved signal as (strategy, side, ticker, taken, quantity, skip code, decisions, reviews)"""
     rows = conn.execute(
         "SELECT st.strategy, s.side, t.ticker, s.taken, s.quantity, r.code, "
         "(SELECT COUNT(d.risk_decision_id) FROM risk_decisions d WHERE d.signal_id = s.signal_id) AS decisions, "
@@ -156,8 +150,7 @@ def saved_signals(conn) -> list:
     return [tuple(row) for row in rows]
 
 def buy_rows(conn) -> list:
-    """(signal quantity, account_exposure its risk decision saw, order carries the signal_id, requested shares) per
-    buy signal, in the order saved"""
+    """Return (quantity, account_exposure seen, order's signal_id, requested shares) per buy, in save order"""
     rows = conn.execute(
         "SELECT s.signal_id, s.quantity, d.account_exposure, o.signal_id AS order_signal, o.requested_quantity "
         "FROM signals s JOIN risk_decisions d ON d.signal_id = s.signal_id "
@@ -167,8 +160,7 @@ def buy_rows(conn) -> list:
             for row in rows]
 
 def held_by_seller(conn, mode="live") -> dict:
-    """A "seller" (live unless told) holding 10 AAPL from a bracket buy this morning; returns bracket_position's
-    sample"""
+    """Give "seller" (live unless told) 10 AAPL from a bracket buy this morning; return bracket_position's sample"""
     strategy_id = add_strategy(conn, name="seller", mode=mode)
     return bracket_position(conn, strategy_id, shares=10, opened_at=datetime(2026, 11, 25, 15, 0))
 
@@ -265,8 +257,7 @@ class SoldByHand(TradingBroker):
         return counts
 
 def two_holders(conn) -> tuple:
-    """"other" holding 10 AAPL from yesterday and "seller" holding 10 AAPL from today (both live); returns
-    (every broker order, seller's broker orders)"""
+    """Give "other" 10 AAPL from yesterday and "seller" 10 from today; return (all broker orders, seller's)"""
     other_id = add_strategy(conn, name="other", mode="live")
     leftover = bracket_position(conn, other_id, shares=10, number=1, opened_at=datetime(2026, 11, 24, 15, 0))
     seller_id = add_strategy(conn, name="seller", mode="live")

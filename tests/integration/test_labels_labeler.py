@@ -44,8 +44,7 @@ TARGET_HIT = ((100.0, 101.0, 99.5, 100.8), (100.8, 104.2, 100.5, 103.9))
 """Enters at 100.00, reaches the 104.00 target in the second minute"""
 
 class Bars:
-    """A data client that answers every bars request with the frames it was built with, or raises error (for every
-    request, or only for requests starting on the UTC dates in refuse)"""
+    """A data client answering every bars request with its frames, or raising error (only on refuse's dates)"""
 
     def __init__(self, *frames, error: Exception | None = None, refuse=()):
         self.frames, self.error, self.refuse, self.requests = list(frames), error, set(refuse), []
@@ -70,9 +69,7 @@ class Alerts:
         self.sent.append(message)
 
 def label(conn, client, now=AFTER_CLOSE, asset_classes=None, alerts=None, watch=None):
-    """Run the labeler once with a 1-cent cost, the live profile and every strategy a stock strategy, and send its
-    alerts through label_alerts as the job does (its commits counted, not made, so the test still rolls back; a
-    CommitCounter given as conn is used as it is)"""
+    """Run the labeler once (1-cent cost, live profile, commits counted) and send its alerts as the job does"""
     conn = conn if isinstance(conn, CommitCounter) else CommitCounter(conn)
     run = label_shadow_buys(conn, client, CALENDAR, now, profile=LIVE_PROFILE,
                             asset_classes=asset_classes or {"momentum": "stock"}, cost_per_share=0.01, retry_days=3)
@@ -102,8 +99,7 @@ def events(conn, event_type: str) -> list:
                                                 "ORDER BY bot_event_id", event_type).fetchall()]
 
 def test_shadow_buy_is_labeled_once_with_its_simulated_pnl(bot_conn):
-    """Prove a shadow buy gets (exit - entry - 2 x cost) x its shadow size, marked simulated with the version, and a
-    second run leaves it as it is"""
+    """Label a shadow buy once with its simulated P/L, marked simulated with the version"""
     strategy = add_strategy(bot_conn, mode="shadow")
     signal_id = add_shadow_buy(bot_conn, strategy, sized=3)
 
@@ -134,8 +130,7 @@ def test_buy_with_no_risk_decision_counts_one_share(bot_conn):
     assert labels(bot_conn)[signal_id][0] == Decimal("3.9800")
 
 def test_live_buys_sells_and_other_skips_are_left_alone(bot_conn):
-    """Prove only shadow buys are labeled: a live buy keeps its actual label in the view, a sell and a buy skipped
-    for another reason get nothing"""
+    """Label only shadow buys: live buys keep their actual label, sells and other skips get nothing"""
     strategy = add_strategy(bot_conn)
     live = add_signal(bot_conn, strategy)
     add_position(bot_conn, strategy, live, realized_pnl="5")
@@ -239,9 +234,7 @@ NEXT_DAY = datetime(2026, 12, 2, 15, 15, 7, tzinfo=timezone.utc)
 """10:15:07 New York the day after the first buys"""
 
 def test_one_days_refused_request_doesnt_stop_the_next_day(bot_conn):
-    """Prove a day whose candle request Alpaca refuses (a 4xx) or can't be read fails only that day's buys: the next
-    day still labels, and the refused day's buy is counted, named in the alert and given up after
-    LABEL_RETRY_DAYS"""
+    """Fail only the day whose candles are refused or unreadable, giving its buy up after LABEL_RETRY_DAYS"""
     strategy = add_strategy(bot_conn, mode="shadow")
     old = add_shadow_buy(bot_conn, strategy, ticker="MSFT")
     new = add_shadow_buy(bot_conn, strategy, generated_at=NEXT_DAY)
@@ -267,8 +260,7 @@ def test_alpaca_outage_status_still_stops_the_run(bot_conn, status):
         label(bot_conn, Bars(error=alpaca_error(status)))
 
 def test_failures_alert_once_per_cause_listing_the_buys_and_once_when_fixed(bot_conn):
-    """Prove many buys failing for one cause send one alert naming them all, nothing on the next run, and one
-    recovery once they label"""
+    """Alert many buys failing for one cause once, naming them, and once when they label"""
     strategy = add_strategy(bot_conn, mode="shadow")
     first, second = add_shadow_buy(bot_conn, strategy), add_shadow_buy(bot_conn, strategy, ticker="MSFT")
     unreadable = (100.0, float("nan"), float("nan"), float("nan"))
@@ -311,8 +303,7 @@ class _Cursor:
         return getattr(self.real, name)
 
 def test_database_error_on_one_buy_rolls_it_back_and_the_others_still_label(bot_conn):
-    """Prove a refused save on one buy (not a lost connection) is rolled back and counted, each other buy is saved
-    and committed on its own, and a lost connection still stops the run"""
+    """Roll back and count a refused save on one buy, commit each other buy alone; a lost connection stops the run"""
     strategy = add_strategy(bot_conn, mode="shadow")
     first, second = add_shadow_buy(bot_conn, strategy), add_shadow_buy(bot_conn, strategy, ticker="MSFT")
     denied = pyodbc.ProgrammingError("42000", "The UPDATE permission was denied on the object 'signals'")
@@ -337,8 +328,7 @@ def test_unreadable_buy_older_than_the_retry_days_is_given_up(bot_conn):
     assert (run.errors, run.given_up, list(statuses(bot_conn).values())) == (1, 1, ["given_up"])
 
 def test_buys_of_two_days_get_one_request_each_from_their_own_first_candle(bot_conn):
-    """Prove each trading day is its own request, starting at that day's first buy and labeled from its own
-    candles"""
+    """Request each trading day's candles on its own, from that day's first buy"""
     strategy = add_strategy(bot_conn, mode="shadow")
     first, second = add_shadow_buy(bot_conn, strategy), add_shadow_buy(bot_conn, strategy, generated_at=NEXT_DAY)
     client = Bars(bars("AAPL", *TARGET_HIT), bars("AAPL", (50.0, 50.1, 40.0, 41.0), start="2026-12-02 15:15"))

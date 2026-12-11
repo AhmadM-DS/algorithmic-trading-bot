@@ -26,8 +26,7 @@ class FakeClock:
         self.now_value += timedelta(seconds=seconds)
 
 class Ticks:
-    """A tick function that records when it ran, takes `durations` seconds each (default 1), and stops the loop
-    after `count` ticks"""
+    """A tick function that records when it ran, takes durations seconds each, and stops after count ticks"""
 
     def __init__(self, clock: FakeClock, stop: StopFlag, count: int, durations=(), errors=()):
         self.clock, self.stop, self.count = clock, stop, count
@@ -130,8 +129,7 @@ def test_second_stop_request_after_the_wait_quits_at_once(caplog):
     assert "quitting at once" in caplog.text
 
 def test_second_stop_request_too_soon_is_ignored(caplog):
-    """Ignore a second request within force_after_seconds (a double press could cut a close between cancelling
-    its stop and target and sending the sell), and say when one would work"""
+    """Ignore a second stop request within force_after_seconds, and say when one would work"""
     exits, clock = [], [100.0]
     stop = StopFlag(exit=exits.append, clock=lambda: clock[0], force_after_seconds=30)
 

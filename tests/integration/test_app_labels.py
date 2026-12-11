@@ -7,10 +7,11 @@ how an outage is retried, and that every cycle gets the entry model built at sta
 #Standard Library
 from datetime import timedelta
 
-#Local Imports
-from app.jobs import tick
+#Third Party Libraries
 import pyodbc
 
+#Local Imports
+from app.jobs import tick
 from app_samples import (Connector, CycleRecorder, Recorder, at, bot_state, criticals, label_recorder, services,
                          warnings)
 from config.constants import AUDIT_RETRY_MINUTES
@@ -44,8 +45,7 @@ def test_labeler_runs_after_the_audit(bot_conn):
     assert order == ["audit", "labels"]
 
 def test_labeler_gets_the_data_client_calendar_profile_and_strategies(bot_conn):
-    """Prove the labeler is given the data client, calendar and plan's profile, and each loaded strategy's asset
-    class"""
+    """Give the labeler the data client, calendar, plan's profile and each loaded strategy's asset class"""
     label = label_recorder()
     run, state = services(bot_conn, label=label), bot_state(MARKET_DATA_PLAN="live")
 
@@ -58,8 +58,7 @@ def test_labeler_gets_the_data_client_calendar_profile_and_strategies(bot_conn):
     assert first["asset_classes"] == {Buyer.NAME: "stock"}
 
 def test_labeler_outage_alerts_once_and_is_retried_after_the_retry_minutes(bot_conn):
-    """Prove a failed run alerts once (and its recovery) on health, isn't tried on every tick, and runs again after
-    AUDIT_RETRY_MINUTES"""
+    """Alert a failed labeler run and its recovery once on health, and retry only after AUDIT_RETRY_MINUTES"""
     notes, failures = Notes(), [ConnectionError("no route to Alpaca")]
 
     def label(conn, data_client, calendar, now, **kwargs):
@@ -91,8 +90,7 @@ def test_every_cycle_gets_the_entry_model_built_at_startup(bot_conn):
     assert cycle.inputs[0].entry_model is cycle.inputs[1].entry_model is state.settings.entry_model
 
 def test_labeler_waits_for_the_market_to_close(bot_conn):
-    """Prove a startup or a retry during market hours doesn't run the labeler (it could delay the cycle and the
-    end-of-day close); it runs once the market is closed"""
+    """Run the labeler only once the market is closed, never at a startup or retry in market hours"""
     label = label_recorder()
     run, state = services(bot_conn, label=label), bot_state()
 
@@ -103,8 +101,7 @@ def test_labeler_waits_for_the_market_to_close(bot_conn):
     assert label_times(label) == [at("16:01")]
 
 def test_labeler_waits_for_the_strategies_to_load(bot_conn):
-    """Prove the labeler doesn't run while the strategies can't load (every buy's asset class would be unknown, so
-    old buys would be given up), and runs once they load"""
+    """Run the labeler only once the strategies load, so old buys aren't given up for an unknown asset class"""
     label = label_recorder()
     down = pyodbc.OperationalError("08001", "TCP Provider: No connection could be made")
     run, state = services(bot_conn, label=label, connect=Connector(bot_conn, errors=[down])), bot_state()

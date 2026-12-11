@@ -51,6 +51,7 @@ def add_strategy(conn, name="momentum", budget=250, mode="live") -> int:
                         (name, budget, mode)).fetchone()[0]
 
 def ticker_id(conn, ticker="AAPL") -> int:
+    """Return the ticker's id, adding it if new"""
     return get_or_create_ticker(conn, ticker, date(2026, 11, 6))
 
 def closed_position(conn, strategy_id, pnl, closed_at, exit_reason="signal", ticker="AAPL", holding_type="day") -> int:

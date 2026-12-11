@@ -25,9 +25,7 @@ from risk_samples import add_strategy
 ANSWER_DENIED = pyodbc.ProgrammingError("42000", "The UPDATE permission was denied on the object 'orders'")
 
 class ProbeConnection:
-    """Wraps a real bot_role connection: commits are counted and never made; rollbacks, closes and the timeout are
-    recorded and made (a close after a REVERT, as pyodbc's pool can't reuse a connection closed while impersonating);
-    a statement starting with sql raises error"""
+    """Wraps a bot_role connection: commits counted, never made; the rest made; a statement starting sql raises"""
 
     def __init__(self, conn, sql="never runs", error=None):
         self._conn = conn
@@ -66,6 +64,7 @@ class ProbeConnection:
 
     def close(self):
         self.closed += 1
+        # pyodbc's pool can't reuse a connection closed while impersonating
         self._conn.execute("REVERT;")
         self._conn.close()
 
@@ -123,8 +122,7 @@ def probe_lines(caplog) -> list:
             if record.levelno >= logging.INFO and "probe" in record.getMessage().lower()]
 
 def test_probe_that_inserts_clears_orders_and_keeps_no_row(bot_connect, admin_conn):
-    """Clear only "orders" when the probe row inserts, never commit it, roll it back and close the connection, so no
-    row is left"""
+    """Clear only "orders" when the probe row inserts, rolled back and never committed, and close the connection"""
     conn = ready(ProbeConnection(bot_connect()))
     failed_writes = {"orders", "signals"}
 
@@ -142,8 +140,7 @@ def test_probe_queries_wait_at_most_the_given_seconds(bot_connect):
     assert conn.timeouts == [7]
 
 def test_probe_on_an_autocommit_connection_inserts_nothing_and_keeps_orders_failing(bot_connect, caplog):
-    """Keep "orders" failing and insert nothing when autocommit is on, since the insert would commit a row the probe
-    can't roll back; the connection is still closed"""
+    """Keep "orders" failing, insert nothing and still close on autocommit, since the insert would commit the row"""
     conn = ready(AutocommitOn(bot_connect()))
     failed_writes = {"orders"}
 
@@ -166,8 +163,7 @@ def test_probe_whose_autocommit_cannot_be_read_keeps_orders_failing_and_closes(b
     ("INSERT INTO orders", pyodbc.OperationalError("08S01", "Communication link failure")),
     ("SELECT MIN(strategy_id)", pyodbc.ProgrammingError("42000", "The SELECT permission was denied"))])
 def test_probe_that_times_out_loses_its_connection_or_cannot_borrow_keeps_orders_failing(bot_connect, sql, error):
-    """Keep "orders" failing, raising nothing, rolling back and closing once, when the insert times out, the
-    connection drops mid-insert, or the borrow read fails"""
+    """Keep "orders" failing, raising nothing, rolling back and closing once, on a timeout, a drop or a failed borrow"""
     conn = ready(ProbeConnection(bot_connect(), sql, error))
     failed_writes = {"orders"}
 
@@ -176,8 +172,7 @@ def test_probe_that_times_out_loses_its_connection_or_cannot_borrow_keeps_orders
     assert (failed_writes, conn.rollbacks, conn.closed) == ({"orders"}, 1, 1)
 
 def test_probe_never_clears_order_answers(bot_connect):
-    """Clear only "orders" and leave "order_answers" (a save after the send) failing, even when the probe row
-    inserts"""
+    """Never clear "order_answers", even when the probe row inserts"""
     conn = ready(ProbeConnection(bot_connect()))
     failed_writes = {"orders", "order_answers"}
 
@@ -186,8 +181,7 @@ def test_probe_never_clears_order_answers(bot_connect):
     assert failed_writes == {"order_answers"}
 
 def test_probe_whose_connection_fails_to_close_still_clears_orders(bot_connect, caplog):
-    """Clear "orders", raise nothing and log the close failure when the row inserted but the connection then failed
-    to close"""
+    """Clear "orders", raise nothing and log the close failure when the row inserted but closing then failed"""
     conn = ready(DeadOnClose(bot_connect()))
     failed_writes = {"orders"}
     caplog.set_level(logging.INFO, logger="db")
@@ -229,8 +223,7 @@ def test_probe_that_cannot_connect_keeps_orders_failing(caplog):
     assert (failed_writes, [level for level, _ in probe_lines(caplog)]) == ({"orders"}, ["WARNING"])
 
 def test_probe_whose_password_is_missing_keeps_orders_failing_and_names_the_error(caplog):
-    """Keep "orders" failing, raising nothing, when the connection can't be built (a secret missing), and log the
-    error's type"""
+    """Keep "orders" failing without raising when the connection can't be built, and log the error's type"""
     def no_password():
         raise MissingSecret("DB_PASSWORD isn't in the secret store")
     failed_writes = {"orders"}
@@ -273,8 +266,7 @@ def test_probe_logs_once_when_it_starts_failing_and_once_when_it_works(bot_conne
     assert ([level for level, _ in probe_lines(caplog)], failed_writes) == (["WARNING", "INFO"], set())
 
 def test_probe_failure_is_logged_again_after_an_order_cleared_orders(bot_connect, caplog):
-    """Forget a failing probe, without a line and without connecting, once an order row saved and cleared "orders",
-    so the next outage's first failed probe is logged"""
+    """Forget a failing probe once an order save cleared "orders", so the next outage's first failure is logged"""
     watch, failed_writes = ChangeLog(db_log), {"orders"}
     caplog.set_level(logging.INFO, logger="db")
     probe(lambda: ProbeConnection(bot_connect(), "INSERT INTO orders", PROBE_DENIED), failed_writes, watch)
@@ -288,8 +280,7 @@ def test_probe_failure_is_logged_again_after_an_order_cleared_orders(bot_connect
     assert (opened, [level for level, _ in probe_lines(caplog)]) == ([], ["WARNING", "WARNING"])
 
 def test_cycle_probe_runs_last_so_its_clear_counts_from_the_next_cycle(bot_conn):
-    """Probe once at the end of the cycle: that cycle's buy stays blocked and "orders" is cleared, so the next
-    cycle's buy is sent; the probe row is rolled back and never committed"""
+    """Probe at the cycle's end: that cycle's buy stays blocked, "orders" clears for the next, the row uncommitted"""
     for name in ("buyer", "alpha"):
         add_strategy(bot_conn, name=name, mode="live")
     ticker_id(bot_conn)
@@ -321,8 +312,7 @@ def test_cycle_probe_leaves_an_orders_failure_from_its_own_cycle_for_the_next(bo
     assert (after_first, len(second.probes), state.failed_writes) == ((0, {"orders"}), 1, set())
 
 def test_cycle_probe_skips_an_outage_that_failed_again_in_its_cycle(bot_conn):
-    """Don't probe when "orders" was failing as the cycle began and a sell's order row failed again during it, so
-    a working probe can't hide that new failure behind a "works again" alert"""
+    """Skip the probe when "orders" failed again during the cycle, so a working probe can't hide it"""
     sample = held_by_seller(bot_conn)
     broker, state = TradingBroker(sample["orders"], positions={"AAPL": 10}), seen_before()
     state.failed_writes.add("orders")
@@ -369,8 +359,7 @@ def test_cycle_probe_that_fails_keeps_orders_failing_for_the_next_cycle(bot_conn
         (1, [], "database_write_failed", {"orders"})
 
 def test_cycle_probe_keeps_buys_blocked_while_a_sent_buys_answer_is_still_unsaved(bot_conn):
-    """Keep buys blocked when an AAPL buy reached Alpaca but its answer couldn't be saved ("order_answers", which
-    the probe never clears): a second strategy's MSFT buy isn't sent"""
+    """Keep buys blocked while a sent buy's answer is unsaved ("order_answers"), which the probe never clears"""
     for name in ("buyer", "alpha"):
         add_strategy(bot_conn, name=name, mode="live")
     broker, state = TradingBroker(), seen_before()

@@ -9,6 +9,7 @@ from config.constants import (ENABLED_HOLDING_TYPES, LAST_BUY_MINUTES_BEFORE_CLO
 from order_review.checks import BUY_CHECKS
 
 def test_every_enabled_holding_type_has_buy_checks():
+    """Give every enabled holding type its buy checks"""
     assert set(ENABLED_HOLDING_TYPES) <= set(BUY_CHECKS)
 
 def test_last_buy_times_fit_in_a_trading_day():
@@ -20,6 +21,7 @@ def test_max_price_move_is_a_share_of_the_stop_distance():
     assert 0 < MAX_PRICE_MOVE_OF_STOP < 1
 
 def test_skip_priority_has_no_repeats():
+    """List no skip reason twice"""
     assert len(SKIP_PRIORITY) == len(set(SKIP_PRIORITY))
 
 def test_order_checks_rank_after_every_risk_buy_code():

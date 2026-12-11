@@ -28,6 +28,7 @@ class AlertRecorder:
 
 @pytest.fixture
 def conn(bot_conn):
+    """Return the test connection with its commits counted"""
     return CommitCounter(bot_conn)
 
 def build(conn, broker=None, trading_mode="PAPER", failed_writes=frozenset()):
@@ -36,9 +37,11 @@ def build(conn, broker=None, trading_mode="PAPER", failed_writes=frozenset()):
                          failed_writes=failed_writes)
 
 def state(context, strategy_id):
+    """Return a strategy's state from the snapshot"""
     return context.strategy(strategy_id)
 
 def event_types(context):
+    """Return the snapshot's event types"""
     return [event.event_type for event in context.events]
 
 def move_budget_set_at(conn, strategy_id, days):
@@ -47,11 +50,13 @@ def move_budget_set_at(conn, strategy_id, days):
              (-days, strategy_id))
 
 def buy(strategy_id, ticker="AAPL", price=10.0):
+    """Return a buy RiskRequest"""
     signal = Signal(side="buy", time_frame="15Min", holding_type="day", stop_price=None, target_price=None,
                     entry_price=price, reason="test", strategy_version="1.0.0", ticker=ticker, features={})
     return RiskRequest(signal=signal, strategy_id=strategy_id, price=price)
 
 def sell(strategy_id, ticker="AAPL", price=10.0):
+    """Return a sell RiskRequest"""
     signal = Signal(side="sell", time_frame="15Min", holding_type="day", stop_price=None, target_price=None,
                     entry_price=price, reason="test", strategy_version="1.0.0", ticker=ticker, features={})
     return RiskRequest(signal=signal, strategy_id=strategy_id, price=price)
@@ -343,6 +348,7 @@ def test_risk_decision_saves_every_parameter_used(conn):
            [("cooldown_stop_loss", 2.0), ("drawdown_limit", 0.05), ("position_fraction", 0.2)]
 
 def manual_strategy(conn):
+    """Return the manual strategy's id"""
     return conn.execute("SELECT strategy_id FROM strategies WHERE strategy = 'manual'").fetchone()[0]
 
 def test_snapshot_finds_a_share_mismatch(conn):
@@ -391,8 +397,7 @@ def test_snapshot_holds_tickers_with_an_open_audit_failure(conn):
     assert context.audit_failure_tickers == frozenset({"AAPL"})
 
 def test_snapshot_blocks_a_day_position_left_open_until_a_later_check_finds_it_closed(conn):
-    """Block buys of a ticker with an open-position failure, and lift it once a later run with the now
-    checks no longer finds the position"""
+    """Block a ticker's buys while a day position is left open, until a later now check finds it closed"""
     open_audit_failure(conn, "eod_position_open", "AAPL")
     blocked = build(conn, FakeBroker()).audit_failure_tickers
     conn.execute("INSERT INTO audit_log (audit_date, audit_type, fills_at_alpaca, fills_in_db, missing_in_db, "

@@ -30,7 +30,6 @@ def test_failed_audit_is_retried_within_the_hour():
     assert isinstance(AUDIT_RETRY_MINUTES, int) and 0 < AUDIT_RETRY_MINUTES <= 60
 
 def test_audit_stays_quiet_before_every_end_of_day_close():
-    """Keep the audit out of the market's last minutes from at least 15 minutes before the earliest end-of-day close
-    starts, so a catch-up that starts just before the quiet time has room to finish"""
+    """Start the audit's quiet time at least 15 minutes before the earliest end-of-day close"""
 
     assert AUDIT_QUIET_MINUTES_BEFORE_CLOSE >= max(END_OF_DAY_CLOSE_MINUTES.values()) + 15

@@ -23,6 +23,7 @@ def insert_review(conn, signal_id, signal_price=10, check_price=10.2, check_pric
                  (signal_id, signal_price, check_price, check_price_at, price_feed, price_move, max_price_move))
 
 def new_signal(conn) -> int:
+    """Return a new signal's id"""
     return add_signal(conn, add_strategy(conn), db_now(conn))
 
 def test_review_skip_codes_are_seeded(bot_conn):
@@ -59,10 +60,12 @@ def test_review_without_a_recent_trade_is_saved(bot_conn):
     assert bot_conn.execute("SELECT COUNT(*) FROM order_reviews WHERE signal_id = ?", signal_id).fetchone()[0] == 1
 
 def test_review_needs_an_existing_signal(bot_conn):
+    """Refuse a review of a signal that doesn't exist"""
     with pytest.raises(pyodbc.IntegrityError, match="fk_order_reviews_signal_id"):
         insert_review(bot_conn, 999999)
 
 def test_second_review_of_a_signal_is_refused(bot_conn):
+    """Refuse a second review of a signal"""
     signal_id = new_signal(bot_conn)
     insert_review(bot_conn, signal_id)
 
@@ -92,6 +95,7 @@ def test_check_price_its_time_and_move_go_together(bot_conn, missing):
         insert_review(bot_conn, signal_id, **{column: None for column in missing})
 
 def test_reviewed_at_defaults_to_utc_now(bot_conn):
+    """Default reviewed_at to the database's UTC now"""
     signal_id = new_signal(bot_conn)
     before = db_now(bot_conn)
 

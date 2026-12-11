@@ -27,8 +27,7 @@ def test_every_kind_has_a_route_in_every_environment():
 
 @pytest.mark.parametrize("environment", ENVIRONMENTS)
 def test_critical_has_a_channel_in_every_environment(environment):
-    """Set a real critical channel in every environment: a critical with no channel is never sent to health, so
-    None there would leave money-path alerts off Discord until it's set"""
+    """Set a critical channel in every environment, since a critical is never sent to health"""
     clean, _ = check_routes(DISCORD_ROUTES)
 
     assert resolve(clean.get(environment), "critical", None).channel_id is not None
@@ -111,8 +110,7 @@ def test_check_routes_keeps_good_entries():
     ({"live": {"trades": {"day": ""}}}, {"live": {"trades": {}}}),
 ])
 def test_check_routes_skips_each_bad_entry_and_keeps_the_rest(routes, kept):
-    """Skip an unknown environment, kind or asset, a channel that isn't an ID string, and a per-asset kind without
-    its asset table; keep everything else"""
+    """Skip each bad route entry and keep the rest"""
 
     clean, problems = check_routes(routes)
 

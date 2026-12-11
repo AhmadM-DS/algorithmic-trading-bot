@@ -328,6 +328,7 @@ class FakeResponse:
     elapsed = timedelta(seconds=0.1)
 
     class request:
+        """The request this response answers"""
         method = "POST"
 
 @pytest.fixture
@@ -437,6 +438,7 @@ def test_get_tradable_tickers_returns_only_tradable_symbols():
     assert client.calls == [("get_all_assets", {"status": "active", "asset_class": "us_equity"})]
 
 def test_get_tradable_tickers_raises_when_alpaca_cant_be_asked():
+    """Raise BrokerUnavailable when Alpaca can't be asked for tradable tickers"""
     client = FakeTradingClient(error=requests.exceptions.Timeout("read timed out"))
 
     with pytest.raises(BrokerUnavailable):

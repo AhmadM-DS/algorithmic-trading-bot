@@ -55,8 +55,7 @@ PATCHED = {}
 """{patch version: the features whose values it fixed}, the only values a patch may change (docs/ml.md, versions)"""
 
 def golden_inputs() -> tuple[Signal, MarketInputs]:
-    """One fixed buy at 10:45 New York on Tuesday Dec 1, 2026, with 30 uneven 15Min candles from Monday on, SPY's
-    beside them, a live strategy and a screener hit"""
+    """Return one fixed buy at 10:45 New York on Dec 1, 2026, with 30 uneven candles, SPY's and a screener hit"""
     starts = [*pd.date_range("2026-11-30 14:45", "2026-11-30 20:45", freq="15min", tz="UTC"),
               *pd.date_range("2026-12-01 14:30", "2026-12-01 15:30", freq="15min", tz="UTC")]
     closes = [20 + (i * 7 % 11) / 10 for i in range(len(starts))]
@@ -97,8 +96,7 @@ def test_every_version_is_pinned_with_its_candles_and_values():
     assert max(PINNED, key=version) == FEATURE_VERSION
 
 def test_a_minor_or_patch_bump_keeps_every_earlier_feature():
-    """Change or drop a feature's meaning only in a new major: within one, each later version keeps every earlier
-    feature with its candles and values, except the values a patch says it fixed"""
+    """Keep every earlier feature's candles and values within a major, except the values a patch fixed"""
     ordered = sorted(PINNED, key=version)
     for earlier, later in zip(ordered, ordered[1:]):
         if version(earlier)[0] != version(later)[0]:

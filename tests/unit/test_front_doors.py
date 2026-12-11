@@ -29,14 +29,12 @@ def import_fresh(name: str, src: Path) -> str | None:
     return f"{name}: {(result.stderr.strip().splitlines() or ['no error text'])[-1]}"
 
 def import_each_fresh(names: list, src: Path = SRC) -> list:
-    """Import each module in its own new Python, side by side, so no import can hide another's loop; return the
-    failures in the order given"""
+    """Import each module in its own new Python and return the failures in the order given"""
     with ThreadPoolExecutor() as pool:
         return [failure for failure in pool.map(lambda name: import_fresh(name, src), names) if failure]
 
 def is_module(src: Path, name: str) -> bool:
-    """Return whether a dotted name is a module file or package under src/, matching case even where the disk
-    doesn't, so a constant like TIME_FRAMES isn't taken for time_frames.py"""
+    """Return whether a dotted name is a module or package under src/, matching case exactly"""
     *folders, last = name.split(".")
     folder = src.joinpath(*folders)
     if not folder.is_dir():
@@ -71,8 +69,7 @@ def test_code_outside_a_package_imports_only_its_front_door():
     assert found == []
 
 def test_reaching_inside_is_found_in_every_import_form(tmp_path):
-    """Find a module inside a front-door package however it's imported, and leave names its front door exports,
-    including a constant spelled like a module in another case"""
+    """Find a module reached inside a front door in any import form, and leave the names it exports"""
     (tmp_path / "data").mkdir()
     (tmp_path / "data" / "__init__.py").write_text("from data.market_calendar import session_times\n")
     (tmp_path / "data" / "market_calendar.py").write_text("def session_times(): pass\n")
@@ -96,15 +93,13 @@ def test_a_package_reaching_inside_itself_is_allowed(tmp_path):
     assert reaches_inside(tmp_path / "data" / "__init__.py", src=tmp_path) == []
 
 def test_every_package_and_entry_point_imports_from_scratch():
-    """Import each package and entry point with nothing of src/ loaded yet, so an import loop fails here and never
-    stops the bot at startup"""
+    """Import each package and entry point from scratch, so an import loop fails here, not at startup"""
     failures = import_each_fresh(packages() + list(ENTRY_POINTS))
 
     assert failures == []
 
 def test_import_loop_is_found_whatever_was_imported_before(tmp_path):
-    """Report a loop that only fails when its module is imported first, even when another name in the list imports
-    the loop's other half first"""
+    """Report a loop that fails only when its module is imported first, whatever was imported before"""
     (tmp_path / "loop_a.py").write_text("import loop_b\nA = 1\n")
     (tmp_path / "loop_b.py").write_text("from loop_a import A\nB = 1\n")
 

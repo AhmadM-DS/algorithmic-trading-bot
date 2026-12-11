@@ -36,8 +36,7 @@ def started(conn, notes: Notes, time: str):
     return state
 
 def test_window_with_fills_and_shadow_signals_sends_both_digests_and_saves_them(bot_conn):
-    """At 10:00 send the 09:30-10:00 trades and shadowing digests to the day channels and save one digest_sent row
-    per kind"""
+    """At 10:00 send the 09:30-10:00 trades and shadowing digests to the day channels and save a row per kind"""
     notes = Notes()
     state = started(bot_conn, notes, "09:00")
     add_fill(bot_conn, buyer_id(bot_conn), "buy", TEN - timedelta(minutes=10))
@@ -107,8 +106,7 @@ def test_digest_from_an_earlier_day_is_not_caught_up(bot_conn):
     assert [message.split("\n")[0] for _, message, _ in digests(notes)] == ["Trades 09:30-10:00 ET"]
 
 def test_failed_save_sends_nothing_and_the_next_tick_sends_it(bot_conn):
-    """Send no digest when its digest_sent row can't be saved (alerted as a failed job), and send it on the next
-    tick once the save works"""
+    """Send no digest whose row can't be saved (alerted as a failed job), and send it once the save works"""
     notes = Notes()
     state = started(bot_conn, notes, "09:00")
     add_fill(bot_conn, buyer_id(bot_conn), "buy", TEN - timedelta(minutes=10))
@@ -156,8 +154,7 @@ def test_sender_failing_on_one_asset_still_sends_the_others(bot_conn):
     assert [(kind, asset) for kind, _, asset in digests(notes)] == [("trades", "swing")]
 
 def test_bug_in_one_kind_still_sends_the_other_and_is_retried_alone(bot_conn, monkeypatch):
-    """Send the shadowing digest when the trades digest hits a bug (alerted as a failed job), and send only the
-    trades digest once the bug is gone"""
+    """Send the shadowing digest when the trades one hits a bug, and only the trades one once the bug is gone"""
     import monitoring.digests
     notes = Notes()
     state = started(bot_conn, notes, "09:00")
@@ -188,8 +185,7 @@ def test_digest_row_is_committed_before_its_message_goes_out(bot_conn):
     assert committed_before_sent(log, "shadowing", "shadowing 2026-11-25")
 
 def test_digest_saved_before_another_kinds_save_failed_isnt_sent_again(bot_conn):
-    """Send the trades digest whose row was saved, hold the shadowing one whose save failed, and on the next tick
-    send only the shadowing digest"""
+    """Send the saved trades digest, hold the shadowing one whose save failed, and send it alone next tick"""
     notes = Notes()
     state = started(bot_conn, notes, "09:00")
     add_fill(bot_conn, buyer_id(bot_conn), "buy", TEN - timedelta(minutes=10))
@@ -242,8 +238,7 @@ class OptionBuyer(Buyer):
     ASSET_CLASS = "option"
 
 def test_loaded_option_strategys_digest_goes_to_the_options_channel(bot_conn, monkeypatch):
-    """Route a loaded option strategy's fills to options and the stock strategy's to its holding type, each in its
-    own message"""
+    """Send a loaded option strategy's fills to options and the stock one's to its holding type, apart"""
     monkeypatch.setattr("strategies.base.ENABLED_ASSET_CLASSES", ["stock", "option"])
     notes, state = Notes(), bot_state()
     run = services(bot_conn, notes=notes, strategies=[Buyer(), OptionBuyer()])

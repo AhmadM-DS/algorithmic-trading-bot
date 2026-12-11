@@ -55,11 +55,10 @@ def calendar_for(day: date, open_hour=14, close_hour=21) -> dict:
                   "close": pd.Timestamp(datetime(day.year, day.month, day.day, close_hour, 0), tz="UTC")}}
 
 def buy_request(strategy_id, ticker="AAPL", price=10.0):
+    """Return a buy RiskRequest for a ticker at a price"""
     signal = Signal(side="buy", time_frame="15Min", holding_type="day", stop_price=9.8, target_price=10.4,
                     entry_price=price, reason="test", strategy_version="1.0.0", ticker=ticker, features={})
     return RiskRequest(signal=signal, strategy_id=strategy_id, price=price)
-
-# --- open orders and pending buys
 
 def test_open_orders_include_unsettled_and_leave_out_done_orders_and_legs(bot_conn):
     """List submitting / unknown / accepted orders; leave out filled, not_sent and bracket legs"""
@@ -95,9 +94,8 @@ def test_snapshot_counts_a_pending_buy_against_the_budget(bot_conn):
 
     assert (context.exposure(strategy_id), context.position_count(strategy_id)) == (50.0, 1)
 
-# --- facts
-
 def test_facts_hold_session_orders_inactive_tickers_and_prices(bot_conn):
+    """Build facts holding the session's orders, inactive tickers and prices"""
     strategy_id = add_strategy(bot_conn)
     add_order(bot_conn, strategy_id)
     ticker_id(bot_conn, "ZZZQ")
@@ -112,6 +110,7 @@ def test_facts_hold_session_orders_inactive_tickers_and_prices(bot_conn):
             facts.latest_trade("AAPL").price, facts.prices_available) == (True, True, True, 10.05, True)
 
 def test_failed_price_call_leaves_buys_without_prices(bot_conn):
+    """Leave buys without prices when the price call fails"""
     now = datetime(2026, 11, 9, 15, 0, tzinfo=timezone.utc)
     client = FakeDataClient(error=requests.exceptions.ConnectionError("down"))
 
@@ -120,15 +119,15 @@ def test_failed_price_call_leaves_buys_without_prices(bot_conn):
     assert (facts.prices_available, facts.latest_trades) == (False, {})
 
 def test_no_buy_signals_ask_alpaca_nothing(bot_conn):
+    """Ask Alpaca nothing when there are no buy signals"""
     client = FakeDataClient(error=AssertionError("asked Alpaca"))
 
     facts = build_order_facts(bot_conn, client, datetime(2026, 11, 8, 15, tzinfo=timezone.utc), {}, [], PROFILE)
 
     assert (facts.prices_available, facts.market_open()) == (None, False)
 
-# --- saving and the price outage alert
-
 def test_review_is_saved_with_a_naive_utc_time(bot_conn):
+    """Save a review's time as naive UTC"""
     strategy_id = add_strategy(bot_conn)
     signal_id = add_signal(bot_conn, strategy_id, db_now(bot_conn))
     now = aware(db_now(bot_conn))
@@ -144,10 +143,12 @@ def test_review_is_saved_with_a_naive_utc_time(bot_conn):
            (10.05, (now - timedelta(seconds=5)).replace(tzinfo=None), 0.01)
 
 def outage_facts(available):
+    """Return order facts with prices available or not"""
     return OrderFacts(as_of=datetime(2026, 11, 9, 15, tzinfo=timezone.utc), session_open=None, session_close=None,
                       price_feed="iex", max_price_age_seconds=120, latest_trades={}, prices_available=available)
 
 def test_price_outage_alerts_once_and_once_more_when_back(bot_conn):
+    """Alert a price outage once and once more when prices are back"""
     conn, sent = CommitCounter(bot_conn), []
 
     results = [record_price_state(conn, outage_facts(available), alert=sent.append)
@@ -156,9 +157,8 @@ def test_price_outage_alerts_once_and_once_more_when_back(bot_conn):
     assert (results, len(sent), conn.commits) == ([PRICES_DOWN, None, PRICES_BACK, None], 2, 2)
 
 def test_no_price_request_changes_nothing(bot_conn):
+    """Change nothing when no prices were requested"""
     assert record_price_state(bot_conn, outage_facts(None), alert=lambda message: None) is None
-
-# --- tradable tickers
 
 def test_sync_switches_tickers_off_and_back_on(bot_conn):
     """Mirror Alpaca both ways, one bot_events row per change, one note for all of them"""
@@ -177,6 +177,7 @@ def test_sync_switches_tickers_off_and_back_on(bot_conn):
     assert (len(events(bot_conn, "ticker_not_tradable")), len(events(bot_conn, "ticker_tradable"))) == (1, 1)
 
 def test_sync_never_touches_the_admins_blacklist(bot_conn):
+    """Never touch the admin's blacklist when syncing tradable tickers"""
     ticker_id(bot_conn, "GME")
     bot_conn.execute("REVERT;")
     bot_conn.execute("UPDATE tickers SET fill_override = 0 WHERE ticker = 'GME'")
@@ -188,6 +189,7 @@ def test_sync_never_touches_the_admins_blacklist(bot_conn):
     assert bot_conn.execute("SELECT fill_override FROM tickers WHERE ticker = 'GME'").fetchone()[0] == False
 
 def test_empty_tradable_list_changes_nothing(bot_conn):
+    """Change nothing when Alpaca's tradable list is empty"""
     ticker_id(bot_conn, "AAPL")
 
     changes = sync_tradable(CommitCounter(bot_conn), set(), notify=lambda kind, message, asset=None: None)
@@ -195,6 +197,7 @@ def test_empty_tradable_list_changes_nothing(bot_conn):
     assert changes == {"off": [], "on": []}
 
 def test_new_screener_hit_alpaca_cant_trade_stays_off_the_watchlist(bot_conn):
+    """Keep a new screener hit Alpaca can't trade off the watchlist"""
     final = build_watchlist(bot_conn, ["ZZZQ", "KTTA"], date(2026, 11, 9), "biggest-gainers", 3, 20,
                             tradable={"KTTA"}, run_minute=0,
                     screener_version="1.0.0")
@@ -211,6 +214,7 @@ def test_new_untradable_screener_hit_is_marked_off_right_away(bot_conn):
     assert (states, details) == ({"ZZZQ": False, "KTTA": True}, ["ZZZQ: screener hit not in Alpaca's tradable list"])
 
 def test_hit_already_marked_off_gets_no_second_event(bot_conn):
+    """Save no second event for a hit already marked not tradable"""
     ticker_id(bot_conn, "ZZZQ")
     set_ticker_active(bot_conn, "ZZZQ", False)
 

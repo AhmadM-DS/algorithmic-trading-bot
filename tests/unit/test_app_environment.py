@@ -307,8 +307,7 @@ def test_refused_environment_is_never_entered(monkeypatch):
     assert environment.entered() is False
 
 def test_settings_left_out_of_the_file_are_not_taken_from_the_shell(tmp_path):
-    """Refuse a TRADING_MODE the settings file doesn't set, even when the shell has one (identity comes from the
-    file only)"""
+    """Refuse a TRADING_MODE the settings file doesn't set, even when the shell has one"""
     settings = {name: value for name, value in DEV_SETTINGS.items() if name != "TRADING_MODE"}
 
     with pytest.raises(IdentityError, match="TRADING_MODE '' in .env.dev isn't one of"):
@@ -329,8 +328,7 @@ def test_dev_guard_ignores_a_database_server_only_in_the_shell(tmp_path):
         load(tmp_path, settings=settings, environ={"DB_SERVER": DEV_SETTINGS["DB_SERVER"]})
 
 def test_database_setting_only_in_the_shell_is_dropped_and_reported(tmp_path):
-    """Drop a database setting the settings file doesn't set, and report it missing, so the shell can't pick the
-    database"""
+    """Drop and report missing a database setting only the shell sets"""
     settings = {name: value for name, value in PROD_SETTINGS.items() if name != "DB_NAME"}
 
     env, environ, _ = load(tmp_path, name="prod", file_name=".env", settings=settings, environ={"DB_NAME": "noctis"})
@@ -421,8 +419,7 @@ def test_refusal_still_exits_when_setting_up_the_store_fails(caplog):
     assert "RuntimeError: no backend" in caplog.text
 
 def test_refusal_alert_goes_to_the_critical_channel_through_the_bot(fake_store):
-    """Post the refusal once to the environment's critical channel with the bot token its store holds, before exiting
-    78 (the real credentials.configure, reading a fake store)"""
+    """Post the refusal once to the environment's critical channel with its store's bot token, before exit 78"""
     fake_store({"DISCORD_BOT_TOKEN": "fake-bot-token"})
     discord, codes = FakeDiscord(), []
 
@@ -477,8 +474,7 @@ def test_refusal_without_a_bot_token_is_only_logged(fake_store, caplog):
     assert "refused to start: dev runs only on paper" in caplog.text
 
 def test_refusal_sets_up_notifications_that_save_nothing(fake_store):
-    """Set up the refusal's notifications for its environment with the store's token and no failed-message file,
-    since a refusal writes nothing"""
+    """Set up the refusal's notifications with the store's token and no failed-message file"""
     fake_store({"DISCORD_BOT_TOKEN": "fake-bot-token"})
     calls = []
 

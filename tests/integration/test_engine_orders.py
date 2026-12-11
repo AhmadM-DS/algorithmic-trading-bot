@@ -55,8 +55,7 @@ def saved(conn) -> list:
                                        ("2026-11-25 16:00", False), ("2026-11-25 09:29:59", False),
                                        ("2026-11-21 12:00", False)])
 def test_sell_goes_out_only_in_regular_hours(conn, now, sent):
-    """Send from the open up to (not at) the close; at the close, before the open or on a weekend it's saved
-    skipped as market_closed"""
+    """Send a sell from the open up to (not at) the close; otherwise save it skipped as market_closed"""
     candidate, orders = held(conn)
     broker = TradingBroker(orders, positions={"AAPL": 10})
 
@@ -99,8 +98,7 @@ def test_alpaca_is_asked_for_share_counts_once_per_cycle(conn):
     assert broker.calls.count(("positions",)) == 1
 
 def test_shadow_sell_after_the_close_is_decided_as_a_reviewed_one(conn):
-    """Save a shadow strategy's sell after the close with both reasons (shadow first) and alert the closed market,
-    as the reviewed path does, without asking Alpaca"""
+    """Save a shadow sell after the close with both reasons and alert the closed market, without asking Alpaca"""
     candidate, orders = held(conn)
     broker, sent = TradingBroker(orders, positions={"AAPL": 10}), []
     moment = ny("2026-11-25 16:30").to_pydatetime()

@@ -39,6 +39,7 @@ def insert_trade(conn):
     )
 
 def insert_broker_event(conn):
+    """Insert one broker event"""
     conn.execute("INSERT INTO broker_events (event_type, raw_json) VALUES ('fill', '{}')")
 
 def insert_signal_feature(conn):
@@ -55,6 +56,7 @@ def insert_signal_feature(conn):
                  (signal_id,))
 
 def insert_account_activity(conn):
+    """Insert one account activity"""
     conn.execute("INSERT INTO account_activities (alpaca_activity_id, activity_type, activity_at, raw_json) "
                  "VALUES ('20261030134220960::7f050d7a', 'FILL', ?, '{}')", FILLED_AT)
 

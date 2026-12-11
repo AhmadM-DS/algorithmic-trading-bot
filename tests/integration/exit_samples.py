@@ -30,8 +30,7 @@ CALENDAR = {
 """Friday Nov 6 and Monday Nov 9, 2026 (9:30-16:00 New York)"""
 
 class CommitCounter:
-    """Wraps the test connection: counts commits and rollbacks instead of making them, so each test still rolls
-    back"""
+    """Wraps the test connection, counting commits and rollbacks instead of making them"""
 
     def __init__(self, conn):
         self._conn = conn
@@ -48,11 +47,7 @@ class CommitCounter:
         return getattr(self._conn, name)
 
 class FakeExitBroker:
-    """Stands in for AlpacaBroker: keeps each order's state, cancels it, and plays scripted answers to get_order
-
-    polls maps an Alpaca ID to the answers its get_order calls return after a cancel, one per call, the last one
-    repeating; an order with no script just becomes canceled.
-    """
+    """Stands in for AlpacaBroker; after a cancel, get_order plays polls' answers (the last repeats), else canceled"""
 
     def __init__(self, orders=(), positions=None, polls=None, cancel_error=None, positions_error=None,
                  sell_error=None):
@@ -102,6 +97,7 @@ class FakeExitBroker:
         return [(call[1], call[2]) for call in self.calls if call[0] == "sell"]
 
 def alpaca_unavailable():
+    """Return the error raised when Alpaca doesn't answer"""
     return BrokerUnavailable("No answer from Alpaca: read timed out")
 
 def add_strategy(conn, name="momentum", holding_type="day") -> int:
@@ -111,18 +107,16 @@ def add_strategy(conn, name="momentum", holding_type="day") -> int:
                         (name, holding_type)).fetchone()[0]
 
 def strategy_id(conn, name) -> int:
+    """Return a strategy's id by name"""
     return conn.execute("SELECT strategy_id FROM strategies WHERE strategy = ?", name).fetchone()[0]
 
 def ticker_id(conn, ticker="AAPL") -> int:
+    """Return the ticker's id, adding it if new"""
     return get_or_create_ticker(conn, ticker, TODAY)
 
 def bracket_position(conn, strategy, ticker="AAPL", shares=10, number=1, opened_at=OPEN, holding_type="day",
                      price="5.00") -> dict:
-    """Save a filled bracket buy, its held stop and open target, and the position it opened
-
-    Returns:
-        {"position": the open position dict, "orders": the three BrokerOrders as Alpaca has them}
-    """
+    """Save a filled bracket buy, its held stop, open target and position; return the position and BrokerOrders"""
     tid = ticker_id(conn, ticker)
     position_id = insert_position(conn, strategy_id=strategy, ticker_id=tid, signal_id=None, time_frame="15Min",
                                   holding_type=holding_type, opened_at=opened_at, quantity=shares,

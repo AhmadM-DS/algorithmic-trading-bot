@@ -12,9 +12,12 @@ from types import SimpleNamespace
 from app.startup import build_strategies, read_git_commit, report_crash
 
 class Good:
+    """A strategy class that builds"""
     NAME = "good"
 
 class Broken:
+    """A strategy class whose setup raises"""
+
     def __init__(self):
         raise RuntimeError("bad setup")
 

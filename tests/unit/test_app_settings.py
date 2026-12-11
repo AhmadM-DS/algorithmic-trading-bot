@@ -117,8 +117,7 @@ def test_orders_probe_seconds_at_its_bounds_is_kept():
     assert [(settings.orders_probe_seconds, problems) for settings, problems in results] == [(1, []), (15, [])]
 
 def test_orders_probe_seconds_outside_one_to_fifteen_falls_back():
-    """Use the default for an ORDERS_PROBE_SECONDS of 0, 16 (a slow probe would hold up the next cycle's exits), a
-    bool or text, and say what was wrong"""
+    """Use the default for an ORDERS_PROBE_SECONDS outside 1-15, a bool or text, and say what was wrong"""
 
     results = [check_app_settings(with_value("ORDERS_PROBE_SECONDS", value)) for value in (0, 16, True, "5")]
 
@@ -141,8 +140,7 @@ def test_digest_minutes_that_split_a_day_evenly_are_kept():
         (5, []), (15, []), (120, []), (1440, [])]
 
 def test_digest_minutes_that_dont_split_a_day_evenly_fall_back():
-    """Use the default for a DIGEST_MINUTES under 5, one that leaves a part window (7, 50), a bool or text, and say
-    what was wrong"""
+    """Use the default for a DIGEST_MINUTES under 5 or not splitting a day, a bool or text, and say why"""
 
     results = [check_app_settings(with_value("DIGEST_MINUTES", value)) for value in (4, 0, 7, 50, True, "60")]
 

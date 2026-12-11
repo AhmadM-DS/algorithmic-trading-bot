@@ -65,7 +65,7 @@ def _utc(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc)
 
 def _effective_budget(row: dict, pnl: dict, scale: float) -> float:
-    """Return the budget risk may use: shrunk by losses since it was set, scaled down when the account can't cover it"""
+    """Return the budget risk may use: cut by losses since set; a live one also scaled to what the account covers"""
     budget = float(row["budget"])
     after_losses = budget + min(0.0, float(pnl["total"])) if pnl else budget
     share = budget * scale if row["mode"] == "live" else budget

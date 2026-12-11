@@ -30,10 +30,12 @@ BUY_AT, SELL_AT = "2026-11-02T14:31:04Z", "2026-11-02T15:10:00Z"
 
 @pytest.fixture
 def conn(bot_conn):
+    """Return the test connection with its commits counted"""
     return CommitCounter(bot_conn)
 
 @pytest.fixture
 def strategy_id(bot_conn):
+    """Return a new strategy's id"""
     return add_strategy(bot_conn)
 
 @pytest.fixture
@@ -43,10 +45,12 @@ def swing_id(bot_conn):
 
 @pytest.fixture
 def alerts():
+    """Return a recorder for the audit's alerts"""
     return Alerts()
 
 @pytest.fixture
 def notes():
+    """Return a recorder for the audit's notes"""
     return Notes()
 
 def stream(conn, update):
@@ -391,16 +395,14 @@ def test_day_position_still_open_the_next_day_is_not_alerted_again(conn, strateg
     assert sum("problems:" in message and "eod_position_open" in message for message in notes.of("audit")) == 1
 
 def sell_next_morning(conn, strategy_id):
-    """Sell the held AAPL position through the stream on NEXT_DAY's morning (the sweep's leftover sell); return the
-    fill"""
+    """Sell the held AAPL position through the stream on NEXT_DAY's morning and return the fill"""
     add_sell(conn, strategy_id, positions(conn)[0].position_id)
     sell = fill("alpaca-sell-1", 10, Decimal("5.10"), "exec-sell", side="sell", at="2026-11-03T14:35:00Z")
     stream(conn, sell)
     return sell
 
 def test_closed_day_position_clears_the_failure_at_the_next_now_check(conn, strategy_id, alerts, notes):
-    """Resolve the failure, post it as resolved in the audit channel, and lift the block once a later run with the
-    now checks finds the position closed"""
+    """Resolve the failure, post it resolved and lift the block once a later now check finds the position closed"""
     buy, broker = hold_overnight(conn, strategy_id)
     audit(conn, broker, alerts, notes)
     sell = sell_next_morning(conn, strategy_id)
@@ -414,8 +416,7 @@ def test_closed_day_position_clears_the_failure_at_the_next_now_check(conn, stra
 
 def test_closed_day_position_lifts_its_block_while_another_problem_keeps_the_day_open(conn, strategy_id, alerts,
                                                                                        notes):
-    """Lift the open-position block once a later check finds the position closed, even though the day stays open for
-    a problem only the owner can resolve"""
+    """Lift the open-position block once a later check finds it closed, though another problem keeps the day open"""
     buy, _ = hold_overnight(conn, strategy_id)
     audit(conn, FakeAuditBroker([fill_activity(buy), UNREADABLE], positions={"AAPL": 10}), alerts, notes)
     sell = sell_next_morning(conn, strategy_id)
@@ -426,8 +427,7 @@ def test_closed_day_position_lifts_its_block_while_another_problem_keeps_the_day
     assert open_blocked_tickers(conn) == frozenset()
 
 def test_re_audit_after_a_later_check_doesnt_bring_back_a_closed_positions_block(conn, strategy_id, alerts, notes):
-    """Don't carry an open-position failure a later check already found closed when the still-open day is audited
-    again"""
+    """Leave out an open-position failure a later check found closed when the open day is audited again"""
     buy, _ = hold_overnight(conn, strategy_id)
     wrong_price = fill_activity(buy, price="5.01")
     audit(conn, FakeAuditBroker([wrong_price], positions={"AAPL": 10}), alerts, notes)
@@ -530,8 +530,7 @@ def test_owners_adjustment_explains_cash_and_resolves_the_failure(conn, strategy
     assert "resolved" in notes.of("audit")[-1]
 
 def test_catch_up_audits_each_missed_trading_day_skipping_the_holiday(conn, strategy_id, alerts, notes):
-    """Audit every trading day since the first order and trade, oldest first, skipping Thanksgiving and today before
-    the close"""
+    """Audit each trading day since the first order or trade, oldest first, but the holiday and today before close"""
     add_bracket(conn, strategy_id)
     as_admin(conn, "UPDATE orders SET submitted_at = '2026-11-25 14:59'")
     stream(conn, buy_fill(at="2026-11-25T15:00:00Z"))
@@ -763,8 +762,7 @@ def test_missing_cash_skips_only_the_cash_check(conn, alerts, notes):
     assert "cash not checked" in row.notes
 
 def test_catch_up_never_raises(conn, alerts, notes, monkeypatch):
-    """Return a failed report for today and alert once when something unexpected breaks the catch-up, so startup goes
-    on and its caller knows to try again"""
+    """Return a failed report and alert once when something unexpected breaks the catch-up, never raising"""
     def broken(*args, **kwargs):
         raise RuntimeError("calendar is empty")
     monkeypatch.setattr(end_of_day, "days_to_audit", broken)
@@ -902,8 +900,7 @@ def test_today_is_audited_only_from_the_audit_time(conn):
     assert (before, after) == ([date(2026, 10, 30)], [DAY])
 
 def test_audits_trades_notes_go_to_the_trades_channel(conn, alerts, notes):
-    """Send the handler's "manual trade recorded" note to the trades channel of its holding type, and the audit's own
-    alert to critical"""
+    """Send the handler's manual-trade note to its holding type's trades channel and the audit's alert to critical"""
     manual_buy = fill("dash-buy", 3, Decimal("7.00"), "exec-dash-buy", at=BUY_AT)
 
     audit(conn, FakeAuditBroker([fill_activity(manual_buy)], positions={"AAPL": 3}), alerts, notes)
@@ -968,8 +965,7 @@ def test_reminder_names_days_that_couldnt_be_audited(conn, alerts, notes):
 OPTION = "AAPL261120C00150000"
 
 def test_option_fill_is_an_untracked_symbol_failure_and_the_rest_is_audited(conn, strategy_id, alerts, notes):
-    """Fail with a no-ticker failure for a fill whose symbol doesn't fit the ticker column (an option), never try to
-    record it, leave its position out of the share check, and still audit the rest"""
+    """Fail a symbol too long for the ticker column with no ticker; never record or share-check it; audit the rest"""
     updates = round_trip(conn, strategy_id)
     option = {**fill_activity(updates[0], fill_id="exec-opt"), "symbol": OPTION}
 
@@ -987,8 +983,7 @@ def test_option_fill_is_an_untracked_symbol_failure_and_the_rest_is_audited(conn
 @pytest.mark.parametrize("error", [pyodbc.DataError("22001", "String or binary data would be truncated"),
                                    RuntimeError("handler bug: truncated")])
 def test_fill_that_cant_be_saved_leaves_the_others_recorded(conn, alerts, notes, monkeypatch, error):
-    """Record the day's other missed fills when one can't be recorded (a data error or a bug); that one stays
-    missing_in_db and its alert names it"""
+    """Record the day's other missed fills when one can't be; that one stays missing_in_db and is named"""
     first = fill("dash-a", 3, Decimal("7.00"), "exec-a", at=BUY_AT)
     second = fill("dash-b", 2, Decimal("7.00"), "exec-b", at=SELL_AT)
     real = end_of_day.process_update
@@ -1060,8 +1055,7 @@ def test_catch_up_stops_when_the_database_connection_is_lost(conn, strategy_id, 
                                     {"id": "broken", "activity_type": "FEE", "date": "2026-10-30",
                                      "net_amount": "garbled"}])
 def test_unreadable_activity_fails_only_its_own_day(conn, alerts, notes, broken):
-    """Attach an activity that can't be read to the day its time, date or ID names, not to every day of the
-    lookback"""
+    """Attach an unreadable activity to the day its time, date or ID names, not to every lookback day"""
     own_day = audit(conn, FakeAuditBroker([broken]), alerts, notes, audit_date=date(2026, 10, 30), check_now=False)
     later_day = audit(conn, FakeAuditBroker([broken]), alerts, notes, check_now=False)
 
@@ -1078,8 +1072,7 @@ def test_undatable_unreadable_activity_alerts_once(conn, alerts, notes):
     assert len(alerts.sent) == 1
 
 def test_re_audit_that_couldnt_read_an_activity_keeps_the_older_block(conn, strategy_id, alerts, notes, monkeypatch):
-    """Keep a missing_in_db block when the re-audit of that day couldn't read an activity: the missing fill may be
-    the one it couldn't read"""
+    """Keep a missing_in_db block when the re-audit couldn't read an activity: it may be the missing fill"""
     add_bracket(conn, strategy_id)
     buy, target = buy_fill(), leg_fill()
     stream(conn, buy)
@@ -1107,8 +1100,7 @@ def test_problem_gone_from_a_replacing_run_is_alerted_as_resolved(conn, strategy
     assert "price_mismatch" in gone and "resolved" in gone and "missing_at_alpaca" not in gone
 
 def test_now_checks_on_an_earlier_day_ask_for_activities_up_to_now(conn, alerts, notes):
-    """Ask for activities up to now when cash is checked on an earlier day, so a fee posted after the day's end is in
-    the expected cash as it is in Alpaca's"""
+    """Ask for activities up to now when cash is checked on an earlier day, so a later fee is expected"""
     broker = FakeAuditBroker()
 
     audit(conn, broker, alerts, notes, now=datetime(2026, 11, 3, 13, tzinfo=timezone.utc))
@@ -1148,8 +1140,7 @@ def test_reminder_names_trading_days_with_no_audit_row(conn, strategy_id):
     assert sent is True and "2026-11-02" in reminders.sent[0]
 
 def test_saved_but_unhandled_fill_is_recorded_from_its_own_event(conn, strategy_id, alerts, notes):
-    """Record a fill the stream saved but never handled from its own saved event, so it keeps its order and
-    strategy, without saving it again as an audit_fill"""
+    """Record a saved but unhandled fill from its own event, with its order and strategy, not as an audit_fill"""
     add_bracket(conn, strategy_id)
     buy, target = buy_fill(), leg_fill()
     stream(conn, buy)
@@ -1165,8 +1156,7 @@ def test_saved_but_unhandled_fill_is_recorded_from_its_own_event(conn, strategy_
     assert conn.execute("SELECT COUNT(*) FROM broker_events WHERE event_type = 'audit_fill'").fetchone()[0] == 0
 
 def test_fill_activity_missing_a_fill_field_is_an_unreadable_failure(conn, strategy_id, alerts, notes):
-    """Fail a FILL activity that can't become a fill (no side) as unreadable_activity, never as a crash: it isn't
-    saved to account_activities, so its failure keeps it whole; its trade then has no Alpaca fill to match"""
+    """Fail a FILL activity with no side as unreadable_activity, never a crash; its failure row keeps it whole"""
     updates = round_trip(conn, strategy_id)
     no_side = {key: value for key, value in fill_activity(updates[1]).items() if key != "side"}
 
@@ -1206,8 +1196,7 @@ def test_activities_of_a_past_day_without_the_now_checks_end_at_the_days_end(con
     assert broker.calls[0][2] == day_window(DAY)[1]
 
 def test_lost_connection_while_recording_a_fill_saves_nothing_and_stops(conn, strategy_id, alerts, notes, monkeypatch):
-    """Treat a lost connection while recording a fill as a database outage: no run saved, cause "database", one
-    outage alert, not a per-fill alert"""
+    """Treat a lost connection while recording a fill as a database outage: no run saved, one outage alert"""
     add_bracket(conn, strategy_id)
     buy, target = buy_fill(), leg_fill()
     stream(conn, buy)
@@ -1229,8 +1218,7 @@ def test_unreadable_activity_failure_is_resolved_when_the_day_reads_cleanly(conn
     assert "resolved" in notes.of("audit")[-1]
 
 def test_activity_too_big_for_its_columns_is_unreadable_and_the_rest_is_audited(conn, strategy_id, alerts, notes):
-    """Fail an activity whose type or amount doesn't fit its column as unreadable_activity, before any insert, so it
-    can't stop the run"""
+    """Fail an activity too big for its columns as unreadable_activity before any insert, so it can't stop the run"""
     updates = round_trip(conn, strategy_id)
     too_big = [dated_activity("DIVCGLTAXES", "-0.02", number=1), dated_activity("FEE", "1" + "0" * 16, number=2)]
 
@@ -1250,8 +1238,7 @@ def test_cash_check_starts_from_the_newest_passing_run(conn, alerts, notes):
     assert (report.status, audit_rows(conn)[-1].expected_cash) == ("pass", Decimal("1000.0080"))
 
 def test_adjustment_entered_before_the_starting_run_is_not_counted_again(conn, alerts, notes):
-    """Leave out an adjustment entered before the starting run read Alpaca's cash: that cash already holds it,
-    even when the adjustment is dated after the audited day"""
+    """Leave out an adjustment entered before the starting run read the cash, whatever date it carries"""
     as_admin(conn, "INSERT INTO cash_adjustments (amount, effective_date, reason, note) "
                    "VALUES (50, '2026-11-03', 'deposit', 'already in the cash')")
     audit(conn, FakeAuditBroker(cash="1050"), alerts, notes)
@@ -1300,8 +1287,7 @@ def test_fill_that_stays_unrecorded_alerts_once_across_re_audits(conn, strategy_
     assert sum("Couldn't handle" in message or "couldn't record" in message for message in alerts.sent) == 1
 
 def test_re_audit_without_the_share_check_lifts_a_fixed_tickers_block(conn, swing_id, alerts, notes, monkeypatch):
-    """Unblock a ticker whose fill problem a re-audit of that day found gone, though the re-audit didn't check shares:
-    the old run's share failures move to the re-audit's run (marked as carried) and the old run is resolved"""
+    """Unblock a ticker a re-audit without the share check found fixed, resolving the old run and carrying shares"""
     add_bracket(conn, swing_id)
     buy, target = buy_fill(), leg_fill()
     stream(conn, buy)
@@ -1323,8 +1309,7 @@ def test_re_audit_without_the_share_check_lifts_a_fixed_tickers_block(conn, swin
     assert "missing_in_db on AAPL fill exec-leg" in notes.of("audit")[-1] and "resolved" in notes.of("audit")[-1]
 
 def test_option_the_stream_kept_raw_is_one_untracked_failure_and_never_recorded(conn, alerts, notes):
-    """Audit a day whose option fill the stream already kept raw: one untracked_symbol failure, no audit_fill, no
-    second raw row"""
+    """Count an option fill the stream kept raw as one untracked_symbol failure, with no audit_fill or second row"""
     option = fill("alpaca-opt-1", 1, Decimal("1.25"), "exec-opt", quantity=1, ticker=OPTION, at=BUY_AT)
     stream(conn, option)
 
@@ -1352,8 +1337,7 @@ def test_day_with_no_fills_says_so_in_its_line(conn, alerts, notes):
                                  "end-of-day positions closed ✅"]
 
 def test_failed_audit_points_critical_to_the_audit_channel(conn, strategy_id, alerts, notes):
-    """Send one critical pointer with the count and blocked tickers; the line and the problem list go to the audit
-    channel"""
+    """Send one critical pointer with the count and blocked tickers, and the details to the audit channel"""
     buy, _ = hold_overnight(conn, strategy_id)
 
     audit(conn, FakeAuditBroker([fill_activity(buy, price="5.01")], positions={"AAPL": 10}), alerts, notes)
@@ -1435,8 +1419,7 @@ def test_line_names_late_fills(conn, swing_id, alerts, notes):
     assert len(alerts.sent) == 1 and "recorded 1 fill" in alerts.sent[0]
 
 def test_catch_up_day_before_the_last_says_which_run_the_now_checks_are_left_to(conn, swing_id, alerts, notes):
-    """Say on an earlier day of a batch which run shares, cash and positions are left to, instead of claiming them
-    (that run may not happen if the batch stops)"""
+    """Say on an earlier day of a batch which run the now checks are left to, instead of claiming them"""
     add_bracket(conn, swing_id)
     buy = buy_fill(at="2026-10-30T15:00:00Z")
     stream(conn, buy)
@@ -1585,8 +1568,7 @@ def test_not_run_line_goes_out_once_per_outage(conn, alerts, notes):
     assert sum(message.startswith("Audit of 2026-11-02 not run") for message in notes.of("audit")) == 1
 
 def test_new_day_position_on_a_ticker_whose_old_one_was_decided_is_alerted(conn, strategy_id, alerts, notes):
-    """Send the critical pointer for a day position left open again, though an older open-position failure on the
-    ticker still sits in a run kept open by another problem (a later check had found that one closed)"""
+    """Alert a ticker's new open day position though its older, closed one still sits in an open run"""
     buy, _ = hold_overnight(conn, strategy_id)
     audit(conn, FakeAuditBroker([fill_activity(buy), UNREADABLE], positions={"AAPL": 10}), alerts, notes)
     sell = sell_next_morning(conn, strategy_id)

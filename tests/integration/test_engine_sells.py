@@ -26,8 +26,7 @@ READ_DENIED = pyodbc.ProgrammingError("42000", "The SELECT permission was denied
 """A database error reading positions that isn't a lost connection"""
 
 def test_approved_sell_closes_the_position_with_its_signal_and_clears_a_failed_order_write(bot_conn):
-    """Close the position through close_position with its signal, and let that saved order clear "orders" (the
-    orders probe can't, so only the sell does)"""
+    """Close the position with its signal, and let that saved order clear "orders", which the probe can't"""
     sample = held_by_seller(bot_conn)
     broker, state = TradingBroker(sample["orders"], positions={"AAPL": 10}), seen_before()
     state.failed_writes.add("orders")
@@ -59,8 +58,7 @@ class FailsOnce(CycleConnection):
             raise
 
 def test_sell_that_saves_in_full_never_clears_an_order_answer_write_from_its_own_cycle(bot_conn):
-    """Keep "order_answers" failing when the first position's cancels couldn't be saved and the second position's
-    sell then saved in full in the same cycle"""
+    """Keep "order_answers" failing when a later sell saves in full in the cycle of the failed cancel save"""
     broker, state = TradingBroker(two_positions(bot_conn), positions={"AAPL": 20}), seen_before()
     denied = pyodbc.ProgrammingError("42000", "The UPDATE permission was denied on the object 'orders'")
 
@@ -70,8 +68,7 @@ def test_sell_that_saves_in_full_never_clears_an_order_answer_write_from_its_own
     assert (broker.sells(), state.failed_writes) == ([("AAPL", 10)], {"order_answers"})
 
 def test_signal_sell_whose_cancels_cannot_be_saved_records_a_failed_order_answer_write(bot_conn):
-    """Record "order_answers" (never cleared by the orders probe) when a signal sell's legs were cancelled at Alpaca
-    but saving their answers failed, and send no sell"""
+    """Record "order_answers" and send no sell when a signal sell's cancels went out but couldn't be saved"""
     sample = held_by_seller(bot_conn)
     broker, state = TradingBroker(sample["orders"], positions={"AAPL": 10}), seen_before()
     denied = pyodbc.ProgrammingError("42000", "The UPDATE permission was denied on the object 'orders'")
@@ -93,8 +90,7 @@ def test_sell_without_a_snapshot_is_saved_taken_and_sent(bot_conn):
     assert (broker.sells(), sell_order(bot_conn)) == ([("AAPL", 10)], (True, "signal", 10))
 
 def test_sell_without_a_snapshot_after_the_close_is_saved_skipped_and_not_sent(bot_conn):
-    """With no snapshot and the market closed, save the sell skipped as market_closed, send nothing, and alert it as
-    the reviewed path does"""
+    """Save a no-snapshot sell after the close as market_closed, send nothing, and alert as the reviewed path does"""
     sample = held_by_seller(bot_conn)
     broker, notes = TradingBroker(sample["orders"], positions={"AAPL": 10}, account_error=True), Notes()
 
@@ -197,8 +193,7 @@ def test_sell_goes_out_when_the_price_outage_cannot_be_recorded(bot_conn):
     assert broker.sells() == [("AAPL", 10)]
 
 def test_exit_sell_that_saves_its_order_clears_a_failed_order_write(bot_conn):
-    """Clear "orders" once the exit sweep saves an order row, so buys aren't blocked until a restart (the orders
-    probe can't, so only the sweep does)"""
+    """Clear "orders" once the exit sweep saves an order row, so buys aren't blocked until a restart"""
     other_id = add_strategy(bot_conn, name="other", mode="live")
     leftover = bracket_position(bot_conn, other_id, shares=10, number=1, opened_at=datetime(2026, 11, 24, 15, 0))
     broker, state = TradingBroker(leftover["orders"], positions={"AAPL": 10}), seen_before()
@@ -209,8 +204,7 @@ def test_exit_sell_that_saves_its_order_clears_a_failed_order_write(bot_conn):
     assert (broker.sells(), state.failed_writes) == ([("AAPL", 10)], set())
 
 def test_exit_sell_that_saves_in_full_clears_a_failed_order_answer_write(bot_conn):
-    """Clear "order_answers" (and "orders") once the exit sweep saves a sell in full: with buys blocked, a sell is
-    the only way it clears short of a restart"""
+    """Clear "order_answers" and "orders" once the sweep saves a sell in full: only a sell clears order_answers"""
     other_id = add_strategy(bot_conn, name="other", mode="live")
     leftover = bracket_position(bot_conn, other_id, shares=10, number=1, opened_at=datetime(2026, 11, 24, 15, 0))
     broker, state = TradingBroker(leftover["orders"], positions={"AAPL": 10}), seen_before()
@@ -221,8 +215,7 @@ def test_exit_sell_that_saves_in_full_clears_a_failed_order_answer_write(bot_con
     assert (broker.sells(), state.failed_writes) == ([("AAPL", 10)], set())
 
 def test_shadow_sell_without_a_snapshot_is_saved_skipped_and_not_sent(bot_conn):
-    """Follow risk's rule on the no-snapshot path too: a shadow strategy's sell is saved skipped as shadow and never
-    sent"""
+    """Save a shadow strategy's no-snapshot sell as skipped for shadow and never send it"""
     sample = held_by_seller(bot_conn, mode="shadow")
     broker = TradingBroker(sample["orders"], positions={"AAPL": 10}, account_error=True)
 
@@ -303,8 +296,7 @@ def test_sell_goes_out_when_building_the_order_facts_hits_a_bug(bot_conn, monkey
     assert [message[:44] for _, message in notes.sent] == ["Order facts unavailable: building them faile"]
 
 def test_sell_whose_answer_cannot_be_saved_spends_the_tickers_count(bot_conn):
-    """Send no second sell of a ticker this cycle once a sent sell's answer couldn't be saved: the count wasn't
-    lowered, so another sell could go short"""
+    """Send no second sell of a ticker this cycle once a sent sell's answer couldn't be saved: it could go short"""
     broker = TradingBroker(two_positions(bot_conn), positions={"AAPL": 10})
 
     run_cycle(inputs(CycleConnection(bot_conn, ANSWER_SQL, ANSWER_DENIED),
@@ -454,8 +446,7 @@ def test_signal_sell_reads_a_fresh_share_count_rather_than_the_snapshots(bot_con
     assert broker.sells() == [("AAPL", 4)]
 
 def test_sell_without_a_snapshot_or_share_counts_is_retried_by_the_next_sweep(bot_conn):
-    """Hand a no-snapshot sell that couldn't get a count to the exit sweep, so it still goes out (as a signal sell)
-    once Alpaca answers, even though its candle is done"""
+    """Hand a no-snapshot sell without a share count to the sweep, which sends it once Alpaca answers"""
     sample = held_by_seller(bot_conn)
     broker = TradingBroker(sample["orders"], account_error=True, positions_error=BrokerUnavailable("timed out"))
     state = seen_before()
@@ -515,8 +506,7 @@ def test_sell_after_the_close_whose_signal_cannot_be_saved_still_alerts(bot_conn
                         "open overnight with only its bracket stop; check the account.") in notes.sent
 
 def test_no_snapshot_sell_that_hits_a_bug_alerts_once_and_recovers_once(bot_conn, monkeypatch):
-    """Alert a no-snapshot sell's bug once over two ticks, still send the other strategy's sell, and alert once when
-    it works again"""
+    """Alert a no-snapshot sell's bug once over two ticks, still send the other sell, and its recovery once"""
     import engine.orders
     real, broken = engine.orders.close_position, {"seller"}
 
@@ -547,8 +537,7 @@ def test_no_snapshot_sell_that_hits_a_bug_alerts_once_and_recovers_once(bot_conn
     assert ("MSFT", 10) in broker.sells()
 
 def test_sweep_retry_of_a_rejected_signal_sell_keeps_its_signal(bot_conn):
-    """Save the sweep's retry of a rejected signal sell with the same signal_id, so the sell that goes out can be
-    joined to the signal that asked for it"""
+    """Keep the signal_id when the sweep retries a rejected signal sell"""
     sample = held_by_seller(bot_conn)
     broker = TradingBroker(sample["orders"], positions={"AAPL": 10}, sell_error=OrderRejected("halted"))
     state = seen_before()
@@ -578,8 +567,7 @@ def test_sweep_retry_of_a_signal_sell_keeps_its_signal_after_a_restart(bot_conn)
 
 @pytest.mark.parametrize("snapshot", [True, False])
 def test_sell_lost_to_a_dropped_connection_runs_its_candle_again(bot_conn, monkeypatch, snapshot):
-    """Run a sell's candle again when the connection dropped before the sell went out: a rerun can't send a sell
-    twice, so a sell's candle is never remembered early (with or without a snapshot)"""
+    """Run a sell's candle again when the connection dropped before the sell went out: it can't send twice"""
     import engine.orders
     real, calls = engine.orders.held_positions, []
 
@@ -600,8 +588,7 @@ def test_sell_lost_to_a_dropped_connection_runs_its_candle_again(bot_conn, monke
     assert broker.sells() == [("AAPL", 10)]
 
 def test_signal_sell_of_a_spent_ticker_keeps_its_exit_orders_and_is_sold_by_the_next_sweep(bot_conn, monkeypatch):
-    """Leave a position's stop and target alone when its ticker's count was spent this cycle (a sell went out and
-    was never counted: not "Alpaca holds none"), and let the next sweep sell it from a fresh count"""
+    """Keep a spent ticker's stop and target, and let the next sweep sell it from a fresh count"""
     import exits.close
     real, calls = exits.close.place_order, []
 
@@ -629,8 +616,7 @@ def test_signal_sell_of_a_spent_ticker_keeps_its_exit_orders_and_is_sold_by_the_
     assert (untouched, broker.sells()) == (True, [("AAPL", 10), ("AAPL", 10)])
 
 def test_sell_without_a_snapshot_of_a_spent_ticker_is_handed_to_the_next_sweep(bot_conn):
-    """Hand a no-snapshot sell to the sweep when the sweep spent its ticker's count this cycle, instead of saving it
-    as nothing to sell; the next sweep sells it"""
+    """Hand a no-snapshot sell of a ticker the sweep spent to the next sweep, not saved as nothing to sell"""
     every, _ = two_holders(bot_conn)
     broker, state = TradingBroker(every, positions={"AAPL": 20}, account_error=True), seen_before()
     run_cycle(inputs(CycleConnection(bot_conn, ANSWER_SQL, ANSWER_DENIED), {"seller": Seller()},
@@ -643,8 +629,7 @@ def test_sell_without_a_snapshot_of_a_spent_ticker_is_handed_to_the_next_sweep(b
     assert (first, broker.sells()) == ([], [("AAPL", 10), ("AAPL", 10)])
 
 def test_signal_sell_whose_close_hits_a_bug_is_handed_to_the_next_sweep_with_its_signal(bot_conn, monkeypatch):
-    """Hand an approved sell whose close raised before anything went out to the sweep, which sells it next cycle
-    with the signal's id"""
+    """Hand an approved sell whose close raised before sending to the next sweep, with the signal's id"""
     import engine.orders
     real, calls = engine.orders.close_position, []
 
@@ -667,8 +652,7 @@ def test_signal_sell_whose_close_hits_a_bug_is_handed_to_the_next_sweep_with_its
     assert (broker.sells(), reason, signal_id is not None) == ([("AAPL", 10)], "signal", True)
 
 def test_fallback_sell_whose_order_cannot_be_saved_blocks_this_cycles_buys(bot_conn, monkeypatch):
-    """Block the rest of the cycle's buys when a sell sent without its review couldn't save its order, as the
-    reviewed path does"""
+    """Block the cycle's other buys when a fallback sell couldn't save its order, as the reviewed path does"""
     import engine.review
     real = engine.review.review_order
 
@@ -700,8 +684,7 @@ def fails_for(monkeypatch, names: set):
     monkeypatch.setattr("engine.orders.close_position", close)
 
 def test_close_that_fails_before_sending_leaves_another_strategys_sell_in_the_ticker_going(bot_conn, monkeypatch):
-    """Still send another strategy's sell of the same ticker when one close keeps failing before anything went out:
-    the count is still right, so one bad position never holds the others"""
+    """Still send another strategy's sell of the ticker while one close keeps failing before sending"""
     fails_for(monkeypatch, {"other"})
     orders = []
     for number, name in ((1, "other"), (2, "seller")):
@@ -717,8 +700,7 @@ def test_close_that_fails_before_sending_leaves_another_strategys_sell_in_the_ti
 
 def test_strategys_other_positions_still_close_and_the_failed_one_goes_to_the_sweep_with_its_signal(bot_conn,
                                                                                                    monkeypatch):
-    """Close a strategy's other positions in the ticker when its first close raised before sending, hand that one to
-    the next sweep with the signal's id, and count one error"""
+    """Close a strategy's other positions after one raised unsent; it goes to the sweep with its signal, one error"""
     import engine.orders
     real, calls = engine.orders.close_position, []
 
@@ -742,8 +724,7 @@ def test_strategys_other_positions_still_close_and_the_failed_one_goes_to_the_sw
     assert len(signals) == 1 and None not in signals
 
 def test_sell_whose_order_step_fails_blocks_this_cycles_buys_and_says_the_sweep_retries(bot_conn, monkeypatch):
-    """Block the rest of the cycle's buys when a sell's order step raised (an order may be out), and say the sweep
-    retries it"""
+    """Block the cycle's other buys when a sell's order step raised, and say the sweep retries it"""
     fails_for(monkeypatch, {"seller"})
     sample = held_by_seller(bot_conn)
     add_strategy(bot_conn, name="buyer", mode="live")
@@ -784,8 +765,7 @@ def test_sell_whose_first_read_fails_is_handed_to_the_next_sweep(bot_conn):
     assert (first_tick, broker.sells()) == ([], [("AAPL", 10)])
 
 def test_no_snapshot_sell_failure_closes_once_the_reviewed_sell_works(bot_conn, monkeypatch):
-    """Close a sell's no-snapshot failure (with one recovery alert) once the same strategy's reviewed sell of the
-    ticker works again, so its next failure alerts again"""
+    """Close a no-snapshot failure once the strategy's reviewed sell of the ticker works, so it alerts again"""
     import engine.orders
     real, broken = engine.orders.close_position, [True]
 
@@ -822,8 +802,7 @@ def test_exit_close_that_hits_a_bug_is_counted_in_the_report(bot_conn, monkeypat
     assert report.errors == 1
 
 def test_exit_sweep_sells_from_the_snapshots_count_when_alpaca_cannot_answer_again(bot_conn):
-    """Let the sweep sell from the count the snapshot read this cycle when Alpaca can't be asked again, as signal
-    sells do: one share count for every sell in the cycle"""
+    """Let the sweep sell from the snapshot's count when Alpaca can't answer again: one count per sell in a cycle"""
     other_id = add_strategy(bot_conn, name="other", mode="live")
     leftover = bracket_position(bot_conn, other_id, shares=10, opened_at=datetime(2026, 11, 24, 15, 0))
     broker = OneShareRead(leftover["orders"], positions={"AAPL": 10})
@@ -834,8 +813,7 @@ def test_exit_sweep_sells_from_the_snapshots_count_when_alpaca_cannot_answer_aga
 
 def test_sweep_that_cannot_read_positions_counts_an_error_and_alerts_critical_once_then_recovers(bot_conn,
                                                                                                 monkeypatch):
-    """Count a sweep that couldn't read positions as one error, alert critical once mid-day (closes already started
-    wait on it), and once when it reads again"""
+    """Count a sweep that can't read positions as one error, alert critical once, and once when it reads again"""
     reads = iter([READ_DENIED, READ_DENIED, None])
 
     def positions(conn, holding_types):
@@ -882,8 +860,7 @@ def test_no_share_count_at_all_alerts_critical(bot_conn):
     assert [kind for kind, message in notes.sent if message.startswith("No share counts")] == ["critical"]
 
 def test_snapshot_count_recovers_in_a_cycle_with_no_sell(bot_conn):
-    """Check Alpaca's counts in a cycle that needed none while a count failure is open, so the recovery doesn't wait
-    for the next sell"""
+    """Check Alpaca's counts in a cycle with no sell while a count failure is open, so it can recover"""
     sample = held_by_seller(bot_conn)
     notes, state = Notes(), seen_before()
     run_cycle(inputs(CycleConnection(bot_conn), {"seller": Seller()}, data_client=priced("AAPL"), notes=notes,
@@ -924,8 +901,7 @@ def test_lost_connection_reading_positions_gives_only_the_connection_alert(bot_c
     assert not [message for _, message in notes.sent if "xit sweep" in message]
 
 def test_connection_lost_closing_a_position_counts_one_error(bot_conn, monkeypatch):
-    """Count a connection lost while the sweep closes a position once, under the cycle's connection alert, not
-    again as the close's own failure"""
+    """Count a connection lost while the sweep closes a position once, not again as the close's failure"""
     def lost(*args, **kwargs):
         raise LOST
 
