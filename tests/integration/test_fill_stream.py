@@ -76,9 +76,11 @@ NOT_CONFIGURED = [(no_password, "DB_PASSWORD isn't in"), (no_database_name, "DB_
 
 @pytest.fixture
 def sent():
+    """Return a list for the stream's notifications"""
     return []
 
 def make_stream(conn, sent, broker=None, connect=None):
+    """Return a FillStream on conn whose notifications go to sent"""
     def notify(kind, text, asset=None):
         sent.append((kind, text))
 
@@ -171,8 +173,7 @@ def test_catch_up_without_the_database_says_it_tries_again(sent):
                                  "(OperationalError: ('08001', 'server not found')). It tries again every minute.")]
 
 def test_catch_up_without_the_database_is_alerted_once_and_its_recovery_once(bot_conn, sent):
-    """Alert the first catch-up that can't reach the database, stay quiet while it stays down (even when the error
-    text changes), say once when it's back, and alert again if it goes down again"""
+    """Alert a catch-up's database outage once, its return once, and again if it goes down again"""
     answers = [pyodbc.OperationalError("08001", "server not found"), pyodbc.OperationalError("08S01", "link failure"),
                KeepOpen(bot_conn), pyodbc.OperationalError("08001", "server not found")]
 
@@ -192,8 +193,7 @@ def test_catch_up_without_the_database_is_alerted_once_and_its_recovery_once(bot
     assert sent == [down, ("critical", "The fill stream's catch-up reaches the database again."), down]
 
 def test_failing_catch_up_is_alerted_once_and_its_recovery_once(bot_conn, sent, monkeypatch):
-    """Alert the first catch-up that fails, stay quiet while it keeps failing (even with a new error), say once when
-    one works again, and alert again if it fails again"""
+    """Alert a failing catch-up once, its recovery once, and again if it fails again"""
     answers = [RuntimeError("bug"), ValueError("other bug"), None, RuntimeError("bug")]
 
     def flaky(*args, **kwargs):
@@ -251,8 +251,7 @@ def test_catch_up_that_connects_but_fails_doesnt_say_the_database_is_back(bot_co
     assert sent == [DATABASE_DOWN, RUN_FAILED]
 
 def test_alpaca_down_neither_alerts_nor_ends_a_catch_up_failure(bot_conn, sent, monkeypatch):
-    """Leave a failing catch-up marked failing through a run Alpaca didn't answer, and say it recovered only after a
-    run that reaches the end"""
+    """Keep a catch-up failure open through a run Alpaca didn't answer, recovering only on a full run"""
     scripted(monkeypatch, RuntimeError("bug"), BrokerUnavailable("No answer from Alpaca"), None)
     stream = make_stream(KeepOpen(bot_conn), sent)
 
@@ -265,8 +264,7 @@ def test_alpaca_down_neither_alerts_nor_ends_a_catch_up_failure(bot_conn, sent, 
     assert sent == [RUN_FAILED, ("critical", "The fill stream's catch-up runs to the end again.")]
 
 def test_failing_again_after_the_database_returns_is_not_alerted_twice(bot_conn, sent, monkeypatch):
-    """Stay quiet when a catch-up that was failing fails again once the database is back, and say once each when
-    both work"""
+    """Stay quiet when a failing catch-up fails again once the database is back, and say once when both work"""
     scripted(monkeypatch, RuntimeError("bug"), RuntimeError("bug"), None)
     stream = make_stream(None, sent, connect=connections(KeepOpen(bot_conn), pyodbc.OperationalError(
         "08001", "server not found"), KeepOpen(bot_conn), KeepOpen(bot_conn)))

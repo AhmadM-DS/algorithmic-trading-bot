@@ -434,8 +434,7 @@ def test_saved_parts_wait_while_there_is_no_token(log_path):
     assert (resent, discord.calls, len(sender.failed_log.pending())) == (0, [], 1)
 
 def test_report_with_no_way_to_post_is_logged_and_saved(log_path, caplog):
-    """Log the summary as a health warning when there's no channel or token, and save it so it goes out once one is
-    set"""
+    """Log the summary as a health warning and save it when there's no channel or token"""
     sender = Notifier(environment="paper", token=None, routes=ROUTES, http_post=FakeDiscord(), sleep=lambda s: None,
                       failed_log=FailedLog(log_path), clock=FakeClock())
     sender.failed_log.save("routine", None, ["one"], FAILED_AT)
@@ -448,8 +447,7 @@ def test_report_with_no_way_to_post_is_logged_and_saved(log_path, caplog):
     assert "couldn't be delivered" in caplog.text
 
 def test_report_carries_waiting_critical_messages_into_the_new_file(log_path):
-    """Keep every critical still waiting at the report in the new file, with its first failure time, so it's resent
-    after the day ends; other kinds stay in the day's file"""
+    """Carry each critical still waiting at the report into the new file with its first failure time"""
     sender = notifier(FakeDiscord(), log_path, token=None)
     sender.failed_log.save("critical", None, ["Kill switch on"], FAILED_AT)
     sender.failed_log.save("routine", None, ["Market is open"], FAILED_AT)
@@ -587,8 +585,7 @@ def refused_everywhere_but_routine(calls):
     return post
 
 def test_rotate_carries_the_given_kinds_into_the_new_file(log_path):
-    """Keep waiting parts of the given kinds in the new file, marked carried with their first failure time; the day's
-    file keeps everything"""
+    """Carry waiting parts of the given kinds into the new file, marked carried; the day's file keeps all"""
     failed = FailedLog(log_path)
     failed.save("critical", None, ["Kill switch on"], FAILED_AT)
     failed.save("routine", None, ["Market is open"], FAILED_AT)
@@ -600,8 +597,7 @@ def test_rotate_carries_the_given_kinds_into_the_new_file(log_path):
     assert len(FailedLog(rotation.path).pending()) == 2
 
 def test_rotation_reports_the_days_unsent_parts_and_what_it_carried(log_path):
-    """Return, from the same read as the rename, the day's own parts that never went out (waiting or dropped) and the
-    parts carried; carried parts and report lines aren't the day's own"""
+    """Return the day's own unsent parts and the carried ones from the same read as the rename"""
     failed = FailedLog(log_path)
     failed.save("critical", None, ["Kill switch on"], FAILED_AT)
     failed.save("routine", None, ["dropped", "sent"], FAILED_AT)
@@ -619,8 +615,7 @@ def test_rotation_reports_the_days_unsent_parts_and_what_it_carried(log_path):
            ([], ["Kill switch on"])
 
 def test_critical_saved_just_before_the_rename_is_carried(log_path):
-    """Carry a critical saved by another thread right before the file is renamed, so it's never left in the day's
-    file"""
+    """Carry a critical saved by another thread just before the rename"""
     class LateSave(FailedLog):
         """A FailedLog that gets one more critical saved just as the report renames it"""
 
@@ -678,8 +673,7 @@ def test_carry_left_behind_is_moved_in(log_path):
     assert ([entry.message for entry in failed.pending()], carry_of(log_path).exists()) == (["Kill switch on"], False)
 
 def test_carry_whose_parts_are_already_in_the_file_adds_nothing(log_path):
-    """Add no second copy of a part already in the file: a carry whose rename never happened, or one moved in just
-    before a crash stopped its removal"""
+    """Add no second copy of a part already in the file"""
     write_lines(log_path, {**CARRIED_PART, "origin": "failed"})
     write_lines(carry_of(log_path), CARRIED_PART)
 
@@ -689,8 +683,7 @@ def test_carry_whose_parts_are_already_in_the_file_adds_nothing(log_path):
            (["Kill switch on"], 1, False)
 
 def test_carry_that_cant_be_removed_is_never_added_twice(log_path, monkeypatch, caplog):
-    """Add a carry's parts once even while the carry can't be removed (a file lock), across reads and restarts, and
-    log that once"""
+    """Add a carry's parts once while the carry can't be removed, across reads and restarts, logged once"""
     write_lines(carry_of(log_path), CARRIED_PART)
     unlink = Path.unlink
 
@@ -712,8 +705,7 @@ def test_carry_that_cant_be_removed_is_never_added_twice(log_path, monkeypatch, 
            (["Kill switch on"], 1, 1)
 
 def test_rename_that_fails_leaves_each_critical_waiting_once(log_path, monkeypatch):
-    """Leave each critical waiting once when the day's file can't be renamed (a lock held by another program): now,
-    after a restart and after the next rotation"""
+    """Leave each critical waiting once when the day's file can't be renamed, now and after restarts"""
     failed = FailedLog(log_path)
     failed.save("critical", None, ["Kill switch on"], FAILED_AT)
     rename = Path.rename
@@ -751,8 +743,7 @@ def test_carry_write_that_fails_leaves_each_critical_waiting_once(log_path, monk
     assert ([entry.message for entry in failed.pending()], carry_of(log_path).exists()) == (["Kill switch on"], False)
 
 def test_carry_that_cant_be_moved_in_after_the_rename_waits_only_until_the_next_read(log_path, monkeypatch, caplog):
-    """Finish the rotation when the carried parts can't be moved into the new file yet, and move them in at the next
-    read (the resend every minute), not the next day"""
+    """Finish the rotation when carried parts can't be moved in yet, and move them in at the next read"""
     failed = FailedLog(log_path)
     failed.save("critical", None, ["Kill switch on"], FAILED_AT)
     open_file = Path.open
@@ -923,8 +914,7 @@ def test_same_critical_after_its_resend_is_saved_again(log_path):
     assert len(sender.failed_log.pending()) == 1
 
 def test_part_whose_sent_mark_cant_be_written_is_not_posted_again(log_path, caplog):
-    """Keep a posted part from being posted every minute when its sent mark can't be written, log it, and go on
-    with the batch"""
+    """Never repost a part whose sent mark can't be written; log it and go on with the batch"""
     class NoMarks(FailedLog):
         """A FailedLog whose sent marks fail, like a full disk"""
 
@@ -965,8 +955,7 @@ def test_report_names_waiting_criticals_once_without_calling_them_older(log_path
     assert "Critical Discord messages still waiting: 1;" in discord.contents()[0]
 
 def test_part_resent_without_its_sent_mark_is_not_carried_or_counted(log_path):
-    """Treat a resent part whose sent mark couldn't be written as sent at the report, so it isn't carried into the
-    next day and posted again, nor counted as undelivered"""
+    """Count a resent part whose sent mark couldn't be written as sent, so it's not carried or counted unsent"""
     class NoMarks(FailedLog):
         """A FailedLog whose sent marks fail, like a full disk"""
 
@@ -986,8 +975,7 @@ def test_part_resent_without_its_sent_mark_is_not_carried_or_counted(log_path):
     assert (waiting, len(posts)) == (0, 1)
 
 def test_long_part_saved_earlier_still_fits_on_health(log_path):
-    """Keep a critical sent to health within Discord's limit even when its part was saved before the refusal marker
-    had room, so it isn't refused for its length and parked for good"""
+    """Keep a critical sent to health within Discord's limit even when its part was saved before the marker"""
     part = "w" * (DISCORD_MAX_MESSAGE_CHARS - 40)
     sender = notifier(FakeDiscord(), log_path)
     sender.failed_log.save("critical", None, [part], FAILED_AT)

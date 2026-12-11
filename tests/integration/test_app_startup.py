@@ -146,8 +146,7 @@ def test_failed_startup_step_is_alerted_recorded_and_the_next_still_runs(bot_con
     assert events(bot_conn, "startup_step_failed")[0].startswith("settle:")
 
 def test_bot_runs_startup_then_ticks_until_stopped_and_records_the_stop(bot_conn):
-    """Run the startup steps, tick at once, and on a stop request finish, save bot_stopped and say so (the first
-    tick's audit job settles again before its audit)"""
+    """Run the startup steps, tick at once, and on a stop request finish, save bot_stopped and say so"""
     order, notes, cycle, stop = [], Notes(), CycleRecorder(), StopFlag()
     clock = [at("10:00:10")]
 

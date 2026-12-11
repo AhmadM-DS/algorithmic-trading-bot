@@ -4,7 +4,6 @@ Integration tests for features in the engine: built for each signal, saved with 
 a sell or the other tickers
 """
 
-#Third Party Libraries
 #Standard Library
 from dataclasses import replace
 
@@ -68,8 +67,7 @@ class SalesWhenAlerted(Notes):
 
 def run(conn, strategy, tickers=("AAPL",), *, client=None, strategy_id=None, fetch_watch=None, alert=None,
         context=None, positions=None):
-    """Run one due strategy on its watchlist tickers at NOW, with SPY in the fetch unless a client is given; no risk
-    snapshot unless given"""
+    """Run one due strategy on its watchlist at NOW, with SPY fetched unless a client is given"""
     strategy_id = strategy_id or add_strategy(conn, name=strategy.NAME)
     return run_strategies(CommitCounter(conn), client or FakeDataClient(*tickers), [(strategy, strategy_id)],
                           watchlist=Watchlist(tuple(tickers)), positions=positions or {}, context=context,
@@ -426,8 +424,7 @@ def test_sell_without_a_snapshot_saves_no_bot_features(bot_conn):
     assert BOT_FEATURES.isdisjoint(saved) and "spy_return_1" in saved
 
 def test_bot_features_come_from_the_strategys_own_numbers(bot_conn):
-    """Save every open position and unfilled buy (4), the swinger's own (3) and its swing P/L today over its effective
-    budget, -40 / 500 = -0.08, not its day P/L or its admin budget"""
+    """Save the bot features from the strategy's own numbers: its positions and its P/L over its budget"""
     strategy_id = add_strategy(bot_conn, name="swinger")
     state = StrategyState(strategy_id, "live", effective_budget=500.0, name="swinger", budget=1000.0,
                           daily_pnl={"day": 25.0, "swing": -40.0})
@@ -478,8 +475,7 @@ def test_strategy_missing_from_the_snapshot_alerts_once_after_the_sells_and_on_r
                                                     "recorder is in the risk snapshot again")] == [1, 1]
 
 def test_holding_type_that_cannot_be_looked_up_keeps_the_signal_and_the_other_tickers(bot_conn):
-    """Keep a signal whose P/L can't be looked up by its holding type, with only that feature as a problem, and every
-    other ticker"""
+    """Keep a signal whose holding type's P/L can't be read, with only that feature failed, and every other ticker"""
     strategy_id = add_strategy(bot_conn, name="odd_holding")
     context = snapshot(StrategyState(strategy_id, "live", effective_budget=500.0, name="odd_holding"))
 

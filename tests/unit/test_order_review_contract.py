@@ -1,9 +1,7 @@
 """
 test_order_review_contract.py
-Contract tests for the pre-order review's front door: they import only from the order_review and risk packages
-and call only review_order()
-
-The cycle and the backtester both rely on this shape; a redesign of the checks must pass these unchanged.
+Contract tests for the pre-order review's front door, which the cycle and the backtester rely on and any redesign
+must pass unchanged: they import only from the order_review and risk packages and call only review_order()
 """
 
 #Standard Library
@@ -55,11 +53,13 @@ def test_healthy_buy_is_approved_at_the_fresh_price():
     assert (review.decision.approved_quantity, review.price) == (4, 10.05)
 
 def test_buy_returns_its_price_check_to_save():
+    """Return a buy's price check to save"""
     check = review_order(_request(), _context(), _facts()).price_check
 
     assert (check.signal_price, check.check_price, check.price_feed) == (10.0, 10.05, "iex")
 
 def test_closed_market_skips_a_buy_and_keeps_its_size():
+    """Skip a buy while the market is closed, keeping its size"""
     review = review_order(_request(), _context(), _facts(session=(None, None)))
 
     assert (review.decision.skip_reason, review.decision.approved_quantity, review.decision.sized_quantity) == \
@@ -80,14 +80,17 @@ def test_failed_database_write_merges_with_order_failures():
     assert review.decision.failed_checks == ("kill_switch", "database_write_failed", "market_closed")
 
 def test_stale_price_skips_and_sizes_at_the_signal_price():
+    """Skip a stale price and size at the signal price"""
     review = review_order(_request(), _context(), _facts(seconds_old=600))
 
     assert (review.decision.skip_reason, review.price, review.decision.sized_quantity) == ("stale_price", 10.0, 5)
 
 def test_moved_price_is_skipped():
+    """Skip a buy whose price moved"""
     assert review_order(_request(), _context(), _facts(price=10.2)).decision.skip_reason == "price_moved"
 
 def test_prices_down_skips_every_buy_as_stale():
+    """Skip every buy as stale while prices are down"""
     review = review_order(_request(), _context(), _facts(price=None))
 
     assert (review.decision.skip_reason, review.price_check.check_price) == ("stale_price", None)
@@ -128,11 +131,13 @@ def test_sell_ignores_price_and_tradability():
     assert (review.decision.approved_quantity, review.price_check) == (5, None)
 
 def test_sell_while_closed_is_skipped():
+    """Skip a sell while the market is closed"""
     review = review_order(_request(side="sell"), _context(held=5), _facts(session=(None, None)))
 
     assert review.decision.skip_reason == "market_closed"
 
 def test_second_sell_is_skipped():
+    """Skip a second sell"""
     review = review_order(_request(side="sell"), _context(held=5), _facts(orders=[OpenOrder(LIVE, "AAPL", "sell")]))
 
     assert review.decision.skip_reason == "open_order"
@@ -144,12 +149,15 @@ def test_sell_failures_follow_priority():
     assert review.decision.failed_checks == ("market_closed", "nothing_to_sell")
 
 def test_same_inputs_give_same_review():
+    """Give the same review for the same inputs"""
     assert review_order(_request(), _context(), _facts()) == review_order(_request(), _context(), _facts())
 
 def test_holding_type_without_checks_raises():
+    """Raise for a holding type without checks"""
     with pytest.raises(ValueError, match="holding type"):
         review_order(_request(holding_type="swing"), _context(), _facts())
 
 def test_unknown_side_raises():
+    """Raise for an unknown side"""
     with pytest.raises(ValueError, match="side"):
         review_order(replace(_request(), signal=replace(_request().signal, side="short")), _context(), _facts())

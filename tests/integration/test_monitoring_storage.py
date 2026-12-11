@@ -102,8 +102,7 @@ def test_rollup_sums_up_a_finished_hour(bot_conn):
                                       datetime(2026, 12, 7, 17, 5))]
 
 def test_rollup_leaves_the_current_hour_and_the_one_before_and_keeps_processes_apart(bot_conn):
-    """Roll up only hours that ended over an hour ago, one row per process: the hour now is in and the one before
-    are left, so a heartbeat saved late (stamped before its save) is never left out of its hour"""
+    """Roll up only hours that ended over an hour ago, one row per process, so a late heartbeat counts"""
     insert_health_status(bot_conn, beat_row(recorded_at=at(14, 30)))
     insert_health_status(bot_conn, beat_row(process="fill_stream", recorded_at=at(14, 30)))
     insert_health_status(bot_conn, beat_row(recorded_at=at(15, 59)))

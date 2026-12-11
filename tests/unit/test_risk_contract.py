@@ -1,8 +1,7 @@
 """
 test_risk_contract.py
-Contract tests for risk's front door: they import only from the risk package and call only decide()
-
-Any future redesign of risk (new sizers, model providers, a different rule engine) must pass these unchanged.
+Contract tests for risk's front door, which any redesign of risk must pass unchanged: they import only from the risk
+package and call only decide()
 """
 
 #Standard Library
@@ -227,8 +226,7 @@ def test_share_mismatch_skips_buys_of_that_ticker():
     assert decision.failed_checks[:2] == ("kill_switch", "audit_mismatch")
 
 def test_failed_database_write_skips_buys_between_kill_switch_and_share_mismatch():
-    """Skip a buy with "database_write_failed" while a save is failing, ranked after the kill switch and before
-    "audit_mismatch" """
+    """Skip a buy as database_write_failed while a save fails, after the kill switch and before audit_mismatch"""
     context = _context()
     blocked = RiskContext(as_of=context.as_of, equity=context.equity, buying_power=context.buying_power,
                           strategies=context.strategies, open_positions=(), recent_exits=(), broker_positions=(),
@@ -251,8 +249,7 @@ def test_failed_database_write_never_blocks_a_sell():
     assert (decision.approved_quantity, decision.skip_reason) == (5, None)
 
 def test_open_audit_failure_skips_buys_of_that_ticker_after_a_share_mismatch():
-    """Skip a buy with "audit_failure" while an audit failure on its ticker is open, ranked right after
-    "audit_mismatch" """
+    """Skip a buy as audit_failure while its ticker has an open audit failure, right after audit_mismatch"""
     context = _context()
     blocked = RiskContext(as_of=context.as_of, equity=context.equity, buying_power=context.buying_power,
                           strategies=context.strategies, open_positions=(), recent_exits=(), broker_positions=(),

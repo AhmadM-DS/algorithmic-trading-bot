@@ -71,8 +71,7 @@ def test_close_saves_the_cancelled_legs(conn, alerts):
     assert {row.status for row in legs} == {"canceled"}
 
 def test_cancels_that_cannot_be_saved_raise_answer_not_saved_and_sell_nothing(bot_conn, alerts):
-    """Raise AnswerNotSaved when the legs were cancelled at Alpaca but their answers can't be saved, and send no
-    sell"""
+    """Raise AnswerNotSaved and sell nothing when the cancelled legs' answers can't be saved"""
     denied = pyodbc.ProgrammingError("42000", "The UPDATE permission was denied on the object 'orders'")
     sample = bracket_position(bot_conn, add_strategy(bot_conn))
     broker = FakeExitBroker(sample["orders"], positions={"AAPL": 10})
@@ -186,8 +185,7 @@ def test_alpaca_holding_less_caps_the_sell(conn, alerts):
     assert result.quantity == 7
 
 def test_alpaca_short_sells_nothing_keeps_the_exit_orders_and_alerts(conn, alerts):
-    """Send no sell and a critical alert when Alpaca shows a negative share count, and leave the stop and target
-    working while the account is checked by hand"""
+    """Send no sell and alert critical on a negative share count at Alpaca, keeping the stop and target"""
     sample = bracket_position(conn, add_strategy(conn))
     broker = FakeExitBroker(sample["orders"], positions={"AAPL": -5})
 
@@ -230,8 +228,7 @@ def test_no_share_counts_sells_nothing_and_keeps_the_exit_orders(conn, alerts):
     assert [call for call in broker.calls if call[0] in ("sell", "cancel")] == []
 
 def test_spent_ticker_is_left_alone_for_the_next_sweep(conn, alerts):
-    """Leave a position whose ticker is spent this cycle untouched (stop and target kept), with its close started
-    in the watch so the next sweep sells it"""
+    """Leave a spent ticker's position untouched, its close started in the watch for the next sweep"""
     sample = bracket_position(conn, add_strategy(conn))
     broker = FakeExitBroker(sample["orders"], positions={"AAPL": 10})
     book, watch = ShareBook(broker), ExitWatch()

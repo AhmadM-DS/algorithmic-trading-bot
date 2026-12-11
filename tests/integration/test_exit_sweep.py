@@ -238,8 +238,7 @@ def test_watch_forgets_a_position_once_it_closes(conn, alerts):
     assert 999999 not in watch.closing
 
 def test_bug_before_anything_was_sent_leaves_every_other_position_closing(conn, alerts, monkeypatch):
-    """Keep closing every other position, the same ticker's included, when one close hits a bug before any sell
-    was sent (rolled back, alerted once): its count is still right, so one bad position never holds the others"""
+    """Keep closing every other one, same ticker too, when a close hits a bug unsent (rolled back, alerted once)"""
     import exits.sweep
     real = exits.sweep.close_position
     (first, _, _), broker = three_holders(conn)
@@ -261,8 +260,7 @@ def test_bug_before_anything_was_sent_leaves_every_other_position_closing(conn, 
     assert len([alert for alert in alerts if "hit a bug" in alert]) == 1
 
 def test_bug_after_a_sell_was_sent_spends_the_ticker_and_leaves_its_other_positions_alone(conn, alerts, monkeypatch):
-    """Leave the rest of a ticker untouched this sweep (exit orders kept) once a close raised after its sell went
-    out, since the count may be missing that sell; other tickers still close"""
+    """Leave a ticker's other positions once a close raised after its sell went out (the count may miss it)"""
     import exits.close
     real, calls = exits.close.place_order, []
     (_, second, _), broker = three_holders(conn)
@@ -305,8 +303,7 @@ def test_database_error_on_one_close_is_rolled_back_and_the_others_still_close(c
     assert (broker.sells(), conn.rollbacks) == ([("AAPL", 10), ("MSFT", 10)], 1)
 
 def test_lost_connection_stops_the_sweep(conn, alerts, monkeypatch):
-    """Stop at a close whose connection was lost: nothing after it is tried this sweep, and the report says the
-    connection was lost"""
+    """Stop the sweep at a close whose connection was lost, and report the lost connection"""
     import exits.sweep
     real = exits.sweep.close_position
     (first, _, _), broker = three_holders(conn)
@@ -363,8 +360,7 @@ def test_close_that_keeps_failing_still_gets_the_stuck_alert(conn, alerts, monke
     assert len([alert for alert in alerts if alert.startswith(alpha) and "still open 3 minutes" in alert]) == 1
 
 def test_signal_handoff_from_an_earlier_session_that_sent_nothing_is_dropped_at_the_open(conn, alerts, health):
-    """Forget a signal sell handed to the sweep on an earlier day that never sent anything (its stop and target are
-    still live): one health alert, nothing sold, and the strategy signals again if it still wants out"""
+    """Drop an earlier session's handoff that sent nothing (its stop and target still work), alerting health once"""
     sample = bracket_position(conn, add_strategy(conn, "swinger", "swing"), holding_type="swing",
                               opened_at=datetime(2026, 11, 6, 15, 0))
     position_id = sample["position"]["position_id"]
@@ -391,8 +387,7 @@ def test_signal_handoff_from_earlier_today_is_still_retried(conn, alerts, health
     assert ([result.status for result in report.results], health) == (["sent"], [])
 
 def test_rejected_signal_sell_from_an_earlier_session_keeps_retrying(conn, alerts, health):
-    """Keep retrying a signal sell that already went out and was rejected on an earlier day: its stop and target
-    are cancelled, so it must close"""
+    """Keep retrying an earlier session's rejected signal sell, whose stop and target are cancelled"""
     sample = bracket_position(conn, add_strategy(conn, "swinger", "swing"), holding_type="swing",
                               opened_at=datetime(2026, 11, 6, 15, 0))
     broker = FakeExitBroker(sample["orders"], positions={"AAPL": 10}, sell_error=OrderRejected("halted"))
@@ -410,8 +405,7 @@ def swing_from_friday(conn) -> dict:
                             opened_at=datetime(2026, 11, 6, 15, 0))
 
 def test_handoff_whose_close_started_cancelling_is_never_dropped(conn, alerts, health):
-    """Keep retrying a handoff from an earlier session once its close started cancelling the stop and target (here
-    the cancels never finished), since they may be gone: an unprotected position must close"""
+    """Never drop an earlier session's handoff whose close started cancelling: the position may be unprotected"""
     sample = swing_from_friday(conn)
     legs = [order for order in sample["orders"] if order.side == "sell"]
     broker = FakeExitBroker(sample["orders"], positions={"AAPL": 10},
@@ -425,8 +419,7 @@ def test_handoff_whose_close_started_cancelling_is_never_dropped(conn, alerts, h
         ["cancel_pending"], True, [])
 
 def test_untouched_handoff_whose_legs_no_longer_work_keeps_retrying(conn, alerts, health):
-    """Keep retrying an untouched handoff from an earlier session whose stop or target isn't working any more, since
-    nothing protects the position"""
+    """Keep retrying an untouched earlier handoff whose stop or target no longer works: nothing protects the position"""
     sample = swing_from_friday(conn)
     stop = next(order for order in sample["orders"] if order.order_type == "stop")
     stop_id = conn.execute("SELECT order_id FROM orders WHERE alpaca_order_id = ?", stop.alpaca_order_id).fetchone()[0]
@@ -501,8 +494,7 @@ def test_bug_checking_an_old_handoff_keeps_it_closing(conn, alerts, health, monk
     assert ([result.status for result in report.results], health) == (["sent"], [])
 
 def test_bug_alerting_a_dropped_handoff_keeps_it_closing_as_a_signal_sell(conn, alerts, monkeypatch):
-    """Keep closing a handoff, still as a signal sell, when the alert dropping it hits a bug: the close is forgotten
-    only once that alert is out"""
+    """Keep closing a handoff as a signal sell when alerting its drop hits a bug"""
     def broken(*args, **kwargs):
         raise RuntimeError("boom")
 
@@ -518,8 +510,7 @@ def test_bug_alerting_a_dropped_handoff_keeps_it_closing_as_a_signal_sell(conn, 
     assert [row.exit_reason for row in sell_rows(conn, position_id)] == ["signal"]
 
 def test_failed_close_that_then_waits_sends_no_recovery(conn, alerts, monkeypatch):
-    """Send the recovery only once the failing position's close really goes through, not when it only waits (no share
-    count here)"""
+    """Send the recovery only once the failing close goes through, not when it only waits"""
     (first, _, _), broker = three_holders(conn)
     failing_alpha(monkeypatch, first, [RuntimeError("boom")])
     watch, position_id = ExitWatch(), first["position"]["position_id"]

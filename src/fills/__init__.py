@@ -1,6 +1,7 @@
 """
 fills
-Record every fill and order update Alpaca reports, exactly once, with its order, trade and position
+Record each order update Alpaca reports, and each fill exactly once: with its order, trade and position, or raw only
+when its symbol doesn't fit the ticker column (an option)
 """
 
 #Local Imports

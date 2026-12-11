@@ -53,8 +53,7 @@ def test_live_buy_is_saved_approved(bot_conn):
     assert [buy[:2] for buy in broker.buys()] == [("AAPL", quantity)]
 
 def test_sells_are_saved_before_buys_and_buys_follow_buy_order(bot_conn):
-    """Save the sell first, then the buys by STRATEGY_PRIORITY (buyer listed, alpha after it), whatever order
-    they came in"""
+    """Save the sell first, then the buys in STRATEGY_PRIORITY order, whatever order they came in"""
     for name in ("alpha", "buyer"):
         add_strategy(bot_conn, name=name, mode="shadow")
     open_position(bot_conn, add_strategy(bot_conn, name="seller", mode="shadow"), shares=5, ticker="MSFT")
@@ -67,8 +66,7 @@ def test_sells_are_saved_before_buys_and_buys_follow_buy_order(bot_conn):
         ("seller", "sell", "MSFT"), ("buyer", "buy", "AAPL"), ("alpha", "buy", "AAPL")]
 
 def test_failed_save_blocks_buys_from_the_next_cycle(bot_conn):
-    """Record a failed save in failed_writes and send nothing, so the next cycle's buy is saved skipped with
-    database_write_failed"""
+    """Record a failed save and send nothing, so the next cycle's buy is skipped as database_write_failed"""
     add_strategy(bot_conn, name="buyer", mode="live")
     denied = pyodbc.ProgrammingError("42000", "The INSERT permission was denied on the object 'risk_decisions'")
     broker, state = TradingBroker(), seen_before()
@@ -130,8 +128,7 @@ def test_shadow_buy_never_reaches_place_order(bot_conn):
     assert (broker.buys(), orders) == ([], 0)
 
 def test_buy_whose_order_answer_cannot_be_saved_blocks_the_rest_of_the_cycle(bot_conn):
-    """Block the cycle's remaining buys when a buy reached Alpaca but its answer couldn't be saved, and record it as
-    "order_answers" (a save after the send, which the orders probe never clears)"""
+    """Record "order_answers" and block the cycle's other buys once a sent buy's answer can't be saved"""
     for name in ("alpha", "buyer"):
         add_strategy(bot_conn, name=name, mode="live")
     denied = pyodbc.ProgrammingError("42000", "The UPDATE permission was denied on the object 'orders'")
@@ -213,8 +210,7 @@ def test_live_buy_whose_candle_is_run_again_reaches_alpaca_once(bot_conn, monkey
     assert len(broker.buys()) == 1
 
 def test_strategy_whose_order_went_out_does_not_run_its_candle_again_after_a_lost_connection(bot_conn):
-    """Remember a strategy's candle before its order goes out, so a connection lost later in the cycle can't send
-    the same buy again next tick (the first may have filled); a strategy whose order never went out runs it again"""
+    """Remember a strategy's candle before its order goes out, so a lost connection can't resend; unsent ones rerun"""
     for name in ("alpha", "buyer"):
         add_strategy(bot_conn, name=name, mode="live")
     broker, state = TradingBroker(), seen_before()

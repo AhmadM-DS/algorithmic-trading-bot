@@ -45,11 +45,13 @@ def test_latest_trades_come_back_per_ticker_in_utc():
     assert client.requests == [{"symbols": "AAPL,THIN", "feed": "iex"}]
 
 def test_no_tickers_means_no_request():
+    """Send no request without tickers"""
     client = FakeDataClient()
 
     assert (get_latest_trades(client, [], "iex"), client.requests) == ({}, [])
 
 def test_no_answer_raises_price_unavailable():
+    """Raise PriceUnavailable when Alpaca doesn't answer"""
     client = FakeDataClient(error=requests.exceptions.Timeout("read timed out"))
 
     with pytest.raises(PriceUnavailable):
@@ -58,8 +60,7 @@ def test_no_answer_raises_price_unavailable():
 @pytest.mark.parametrize("bad", [SimpleNamespace(price=4.32, timestamp=None),
                                  SimpleNamespace(price="abc", timestamp=None)])
 def test_unreadable_ticker_is_left_out_and_the_others_kept(bad):
-    """Leave out one ticker whose trade can't be read (no time, a price that isn't a number), so only its buy is
-    stale, and keep the others"""
+    """Leave out a ticker whose trade can't be read, so only its buy is stale"""
     at = "2026-11-09T15:00:05.123Z"
     client = FakeDataClient({"AAPL": bad, "MSFT": trade("MSFT", 4.32, at)})
 

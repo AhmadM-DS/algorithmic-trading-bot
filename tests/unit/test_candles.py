@@ -1,9 +1,17 @@
+"""
+test_candles.py
+Unit tests for fetching candles and building them from Alpaca's bars
+"""
+
+#Standard Library
 from datetime import date
 from types import SimpleNamespace
 
+#Third Party Libraries
 import pandas as pd
 import pytest
 
+#Local Imports
 from data.candles import (COLUMNS, split_by_ticker, regular_hours_only, build_candles, regular_hours_volume,
                           request_start, build_request, get_candles, lookback_only, rows_fetched,
                           trading_days_needed)
@@ -21,30 +29,36 @@ SAMPLE = alpaca_frame([
 ])
 
 def test_one_frame_per_requested_ticker():
+    """Return one frame per requested ticker"""
     result = split_by_ticker(SAMPLE, ["AAPL", "NVDA"])
     assert list(result) == ["AAPL", "NVDA"]
     assert len(result["AAPL"]) == 2
     assert len(result["NVDA"]) == 1
 
 def test_columns_are_the_standard():
+    """Give every frame the standard columns"""
     for frame in split_by_ticker(SAMPLE, ["AAPL", "NVDA"]).values():
         assert list(frame.columns) == COLUMNS
 
 def test_sorted_oldest_first_with_plain_index():
+    """Sort oldest first with a plain index"""
     aapl = split_by_ticker(SAMPLE, ["AAPL"])["AAPL"]
     assert list(aapl["close"]) == [1.0, 2.0]
     assert list(aapl.index) == [0, 1]
 
 def test_missing_ticker_gets_empty_frame():
+    """Give a missing ticker an empty frame"""
     zzzz = split_by_ticker(SAMPLE, ["AAPL", "ZZZZ"])["ZZZZ"]
     assert zzzz.empty
     assert list(zzzz.columns) == COLUMNS
 
 def test_nothing_returned():
+    """Give every ticker an empty frame when nothing came back"""
     result = split_by_ticker(pd.DataFrame(), ["AAPL", "NVDA"])
     assert all(frame.empty and list(frame.columns) == COLUMNS for frame in result.values())
 
 def test_unrequested_ticker_left_out():
+    """Leave out tickers that weren't requested"""
     assert list(split_by_ticker(SAMPLE, ["AAPL"])) == ["AAPL"]
 
 def ny_frame(times):
@@ -59,20 +73,24 @@ CALENDAR = {
 }
 
 def test_regular_hours_drops_pre_and_after_market():
+    """Drop pre-market and after-hours candles"""
     frame = ny_frame(["2026-11-25 14:00", "2026-11-25 14:30", "2026-11-25 20:30", "2026-11-25 21:00"])
     kept = regular_hours_only(frame, CALENDAR)
     assert list(kept["timestamp"]) == [pd.Timestamp("2026-11-25 14:30", tz="UTC"), pd.Timestamp("2026-11-25 20:30", tz="UTC")]
     assert list(kept.index) == [0, 1]
 
 def test_regular_hours_early_close():
+    """Drop candles after an early close"""
     frame = ny_frame(["2026-11-27 17:30", "2026-11-27 18:00"])
     assert len(regular_hours_only(frame, CALENDAR)) == 1
 
 def test_regular_hours_drops_non_trading_day():
+    """Drop candles of days the market is closed"""
     frame = ny_frame(["2026-11-26 15:00", "2026-11-28 15:00"])
     assert regular_hours_only(frame, CALENDAR).empty
 
 def test_regular_hours_empty_frame_keeps_columns():
+    """Keep the columns of an empty frame"""
     kept = regular_hours_only(pd.DataFrame(columns=COLUMNS), CALENDAR)
     assert kept.empty
     assert list(kept.columns) == COLUMNS
@@ -87,13 +105,16 @@ def thirty_minute_day(day, last="15:30"):
                          "volume": 10.0})
 
 def ny_starts(frame):
+    """Return each candle's New York start as MM-DD HH:MM"""
     return list(frame["timestamp"].dt.tz_convert("America/New_York").dt.strftime("%m-%d %H:%M"))
 
 def test_four_hour_bins_start_at_open():
+    """Start 4Hour bins at the open"""
     built = build_candles(thirty_minute_day("2026-11-25"), "4Hour")
     assert ny_starts(built) == ["11-25 09:30", "11-25 13:30"]
 
 def test_four_hour_values():
+    """Build a 4Hour candle's open, high, low, close and volume"""
     first = build_candles(thirty_minute_day("2026-11-25"), "4Hour").iloc[0]
     assert first["open"] == 0.0
     assert first["high"] == 100.0
@@ -102,27 +123,33 @@ def test_four_hour_values():
     assert first["volume"] == 80.0
 
 def test_last_four_hour_candle_is_short():
+    """Cut the day's last 4Hour candle short at the close"""
     assert build_candles(thirty_minute_day("2026-11-25"), "4Hour").iloc[1]["volume"] == 50.0
 
 def test_one_hour_bins():
+    """Build 1Hour bins from the open"""
     built = build_candles(thirty_minute_day("2026-11-25"), "1Hour")
     assert ny_starts(built)[:2] == ["11-25 09:30", "11-25 10:30"]
     assert ny_starts(built)[-1] == "11-25 15:30"
 
 def test_bins_survive_daylight_saving_change():
+    """Keep bins at the open across a daylight saving change"""
     frame = pd.concat([thirty_minute_day("2026-10-30"), thirty_minute_day("2026-11-02")], ignore_index=True)
     assert ny_starts(build_candles(frame, "4Hour")) == ["10-30 09:30", "10-30 13:30", "11-02 09:30", "11-02 13:30"]
 
 def test_early_close_day():
+    """Build one 4Hour candle on an early close day"""
     built = build_candles(thirty_minute_day("2026-11-27", last="12:30"), "4Hour")
     assert ny_starts(built) == ["11-27 09:30"]
 
 def test_build_returns_standard_columns_in_utc():
+    """Return the standard columns in UTC"""
     built = build_candles(thirty_minute_day("2026-11-25"), "1Hour")
     assert list(built.columns) == COLUMNS
     assert str(built["timestamp"].dt.tz) == "UTC"
 
 def test_build_empty_frame():
+    """Return an empty frame with the standard columns"""
     built = build_candles(pd.DataFrame(columns=COLUMNS), "4Hour")
     assert built.empty and list(built.columns) == COLUMNS
 
@@ -132,23 +159,28 @@ def daily_frame(days):
     return pd.DataFrame({"timestamp": stamps, "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 999.0})
 
 def test_daily_volume_is_regular_hours_sum():
+    """Make a day's volume the sum of its regular hours"""
     source = thirty_minute_day("2026-11-25")
     result = regular_hours_volume(daily_frame(["2026-11-25"]), source)
     assert result["volume"].iloc[0] == source["volume"].sum()
 
 def test_day_without_source_candles_is_nan():
+    """Give a day with no source candles a NaN volume"""
     result = regular_hours_volume(daily_frame(["2026-11-24", "2026-11-25"]), thirty_minute_day("2026-11-25"))
     assert pd.isna(result["volume"].iloc[0])
     assert result["volume"].iloc[1] == 130.0
 
 def test_no_source_at_all_is_nan():
+    """Give NaN volume when there's no source at all"""
     result = regular_hours_volume(daily_frame(["2026-11-25"]), pd.DataFrame(columns=COLUMNS))
     assert pd.isna(result["volume"].iloc[0])
 
 def test_empty_daily():
+    """Return an empty frame for no daily candles"""
     assert regular_hours_volume(pd.DataFrame(columns=COLUMNS), thirty_minute_day("2026-11-25")).empty
 
 def test_input_frame_unchanged():
+    """Leave the daily frame unchanged"""
     daily = daily_frame(["2026-11-25"])
     regular_hours_volume(daily, thirty_minute_day("2026-11-25"))
     assert daily["volume"].iloc[0] == 999.0
@@ -158,23 +190,28 @@ WEEKDAYS_2026 = {date(2026, 1, 1) + pd.Timedelta(days=i): None for i in range(36
 AS_OF = pd.Timestamp("2026-11-25 15:00", tz="UTC")
 
 def test_request_start_intraday():
+    """Start an intraday request far enough back for the lookback plus a margin day"""
     # 50 x 15Min = 750 min = 2 days, plus 1 margin day: Mon Nov 23 midnight New York
     assert request_start(AS_OF, "15Min", 50, WEEKDAYS_2026) == pd.Timestamp("2026-11-23 05:00", tz="UTC")
 
 def test_request_start_daily_starts_at_midnight_new_york():
+    """Start a daily request at midnight New York"""
     start = request_start(AS_OF, "1Day", 50, WEEKDAYS_2026)
     assert start.tz_convert("America/New_York").hour == 0
 
 def test_request_start_counts_trading_days_only():
+    """Count trading days only when reaching back"""
     # 1 x 15Min needs 1 + 1 days; from Monday Nov 23 that's back to Friday Nov 20
     monday = pd.Timestamp("2026-11-23 15:00", tz="UTC")
     assert request_start(monday, "15Min", 1, WEEKDAYS_2026).date() == date(2026, 11, 20)
 
 def test_request_start_calendar_too_short():
+    """Raise when the calendar is too short for the lookback"""
     with pytest.raises(ValueError, match="need"):
         request_start(AS_OF, "1Month", 50, WEEKDAYS_2026)
 
 def test_build_request():
+    """Build the request with the fetched time frame, times, feed and split adjustment"""
     start = pd.Timestamp("2026-11-23 05:00", tz="UTC")
     request = build_request(["AAPL", "NVDA"], "4Hour", start, AS_OF, {"feed": "sip"})
     assert request.symbol_or_symbols == ["AAPL", "NVDA"]
@@ -195,6 +232,7 @@ class FakeDataClient:
         return SimpleNamespace(df=self.bars.get(request.timeframe.value, pd.DataFrame()))
 
 def alpaca_bars(symbol, ny_times, volume=10.0):
+    """Return Alpaca-shaped bars for a symbol at New York times"""
     stamps = pd.to_datetime(ny_times).tz_localize("America/New_York").tz_convert("UTC")
     frame = pd.DataFrame({"symbol": symbol, "timestamp": stamps, "open": 1.0, "high": 1.0, "low": 1.0,
                           "close": [float(i) for i in range(len(stamps))], "volume": volume,
@@ -202,6 +240,7 @@ def alpaca_bars(symbol, ny_times, volume=10.0):
     return frame.set_index(["symbol", "timestamp"])
 
 def ny(text):
+    """Return a New York time as UTC"""
     return pd.Timestamp(text, tz="America/New_York").tz_convert("UTC")
 
 NOV_24_25 = {d.date(): {"open": ny(f"{d.date()} 09:30"), "close": ny(f"{d.date()} 16:00")}
@@ -211,27 +250,32 @@ DELAYED_PROFILE = {"feed": "sip", "lag_minutes": 15, "min_time_frame_minutes": 1
 FIFTEEN = alpaca_bars("AAPL", ["2026-11-25 09:00", "2026-11-25 09:30", "2026-11-25 09:45", "2026-11-25 10:00", "2026-11-25 10:15"])
 
 def test_get_candles_drops_pre_market_and_forming_candle():
+    """Drop pre-market candles and the one still forming"""
     client = FakeDataClient({"15Min": FIFTEEN})
     out = get_candles(client, ["AAPL"], "15Min", 10, LIVE_PROFILE, ny("2026-11-25 10:20"), NOV_24_25)
     assert ny_starts(out["AAPL"]) == ["11-25 09:30", "11-25 09:45", "11-25 10:00"]
     assert len(client.requests) == 1
 
 def test_get_candles_keeps_last_lookback():
+    """Keep only the last lookback candles"""
     out = get_candles(FakeDataClient({"15Min": FIFTEEN}), ["AAPL"], "15Min", 2, LIVE_PROFILE, ny("2026-11-25 10:20"), NOV_24_25)
     assert ny_starts(out["AAPL"]) == ["11-25 09:45", "11-25 10:00"]
 
 def test_get_candles_delayed_plan_sees_less():
+    """See fewer candles on the delayed plan"""
     out = get_candles(FakeDataClient({"15Min": FIFTEEN}), ["AAPL"], "15Min", 10, DELAYED_PROFILE, ny("2026-11-25 10:20"), NOV_24_25)
     # data clock 10:05: the 10:00 candle ends 10:15, not closed yet
     assert ny_starts(out["AAPL"])[-1] == "11-25 09:45"
 
 def test_get_candles_request_uses_data_clock_and_feed():
+    """Request up to the data clock on the profile's feed"""
     client = FakeDataClient({"15Min": FIFTEEN})
     get_candles(client, ["AAPL"], "15Min", 10, DELAYED_PROFILE, ny("2026-11-25 10:20"), NOV_24_25)
     assert client.requests[0].end == ny("2026-11-25 10:05").tz_localize(None)
     assert client.requests[0].feed.value == "sip"
 
 def test_get_candles_built_time_frame_requests_30min():
+    """Request 30Min candles for a built time frame"""
     thirty = alpaca_bars("AAPL", pd.date_range("2026-11-25 09:30", "2026-11-25 15:30", freq="30min"))
     client = FakeDataClient({"30Min": thirty})
     out = get_candles(client, ["AAPL"], "4Hour", 10, LIVE_PROFILE, ny("2026-11-25 16:05"), NOV_24_25)
@@ -239,6 +283,7 @@ def test_get_candles_built_time_frame_requests_30min():
     assert ny_starts(out["AAPL"]) == ["11-25 09:30", "11-25 13:30"]
 
 def test_get_candles_daily_volume_and_open_day():
+    """Use regular-hours volume for daily candles and drop the day still open"""
     daily = alpaca_bars("AAPL", ["2026-11-24 00:00", "2026-11-25 00:00"], volume=999.0)
     thirty = alpaca_bars("AAPL", ["2026-11-24 08:00", "2026-11-24 09:30", "2026-11-24 15:30", "2026-11-25 09:30"], volume=10.0)
     client = FakeDataClient({"1Day": daily, "30Min": thirty})
@@ -248,14 +293,17 @@ def test_get_candles_daily_volume_and_open_day():
     assert out["AAPL"]["volume"].iloc[0] == 20.0
 
 def test_get_candles_missing_ticker():
+    """Give a missing ticker an empty frame"""
     out = get_candles(FakeDataClient({"15Min": FIFTEEN}), ["AAPL", "ZZZZ"], "15Min", 10, LIVE_PROFILE, ny("2026-11-25 10:20"), NOV_24_25)
     assert out["ZZZZ"].empty and list(out["ZZZZ"].columns) == COLUMNS
 
 def test_get_candles_nothing_returned():
+    """Give an empty frame when nothing came back"""
     out = get_candles(FakeDataClient({}), ["AAPL"], "1Day", 10, LIVE_PROFILE, ny("2026-11-25 12:00"), NOV_24_25)
     assert out["AAPL"].empty and list(out["AAPL"].columns) == COLUMNS
 
 def test_get_candles_logs_summary(caplog):
+    """Log one summary line per fetch"""
     caplog.set_level("DEBUG", logger="api")
     get_candles(FakeDataClient({"15Min": FIFTEEN}), ["AAPL", "ZZZZ"], "15Min", 10, LIVE_PROFILE, ny("2026-11-25 10:20"), NOV_24_25)
     assert "15Min 2 tickers, 3 candles, empty: ['ZZZZ']" in caplog.text

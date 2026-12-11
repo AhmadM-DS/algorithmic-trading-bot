@@ -176,8 +176,7 @@ def test_gap_skips_the_weekend_to_the_previous_trading_day():
     (date(2026, 3, 6), date(2026, 3, 9), "20:45", "13:30", 14),
     (date(2026, 11, 27), date(2026, 11, 30), "17:45", "14:30", 15)])
 def test_gap_uses_new_york_days(previous, today, closes_at, opens_at, now_hour):
-    """Save 10.5 / 10.0 - 1 = 0.05 at 20:00 New York (already the next day in UTC), over the March clock change, and
-    after a half day"""
+    """Save the gap by New York days: after 20:00, over the March clock change and after a half day"""
     frame = pd.concat([candles([10.0], last_start=f"{previous} {closes_at}"),
                        candles([10.5], last_start=f"{today} {opens_at}")], ignore_index=True)
     now = datetime(today.year, today.month, today.day, tzinfo=timezone.utc) + timedelta(hours=now_hour)

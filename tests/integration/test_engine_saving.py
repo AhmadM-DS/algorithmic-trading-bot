@@ -26,6 +26,7 @@ DENIED = pyodbc.ProgrammingError("42000", "The INSERT permission was denied on t
 
 @pytest.fixture
 def conn(bot_conn):
+    """Return the test connection with its commits counted"""
     return CommitCounter(bot_conn)
 
 FEATURES = {"entry_price": 10.0, "strategy.ema_20": 9.95}
@@ -51,6 +52,7 @@ def reviewed(conn, item: Candidate, broker=None):
     return review_order(request, context, facts), context, now
 
 def stamp(now) -> SignalStamp:
+    """Return the cycle's stamp at now"""
     return SignalStamp(generated_at=now, git_commit="a" * 40, market_data_plan="delayed", data_feed="sip")
 
 def saved_rows(conn, signal_id) -> tuple:
@@ -182,8 +184,7 @@ def test_signal_with_no_features_saves_no_version(conn):
     assert saved_features(conn, signal_id) == (None, {})
 
 def test_failed_feature_save_rolls_back_the_signal_and_is_recorded_until_it_works(conn):
-    """Roll back the whole signal when its features can't be saved, and keep "signal_features" failing until they
-    save again"""
+    """Roll back a signal whose features can't be saved, keeping "signal_features" failing until they save"""
     item = candidate(add_strategy(conn), features=FEATURES, feature_version="1.0.0")
     review, context, now = reviewed(conn, item)
     denied = pyodbc.ProgrammingError("42000", "The INSERT permission was denied on the object 'signal_features'")

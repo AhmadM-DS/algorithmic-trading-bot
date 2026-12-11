@@ -17,8 +17,7 @@ from storage.health import insert_health_status
 REPORT = CycleReport(seconds=4.21, tickers_checked=10, tickers_bad=1, errors=2, api_calls=7)
 
 def beats(conn) -> list:
-    """Every saved heartbeat as (recorded_at, cpu_pct, cycle_seconds, tickers_checked, tickers_bad, api_calls,
-    errors, db_used_mb), oldest first"""
+    """Return every saved heartbeat's readings, oldest first"""
     return [tuple(row) for row in conn.execute(
         "SELECT recorded_at, cpu_pct, cycle_seconds, tickers_checked, tickers_bad, api_calls, errors, db_used_mb "
         "FROM health_status ORDER BY health_status_id").fetchall()]
@@ -71,9 +70,7 @@ def test_each_failing_save_is_alerted_on_its_own(bot_conn):
                                    "`signals` saves work again; they no longer block buys."]
 
 def test_failing_order_answer_save_says_what_clears_it(bot_conn):
-    """Say in the alert that Alpaca may hold an order the database doesn't show, that only an order saved in full
-    clears "order_answers" (the probe never does), and to check Alpaca before a restart, which forgets a close in
-    progress"""
+    """Say Alpaca may hold an unsaved order, only a full order save clears it, and check Alpaca before a restart"""
     notes, state = Notes(), bot_state()
     run = services(bot_conn, notes=notes, cycle=CycleRecorder(failed_writes=[{"order_answers"}]))
 
@@ -209,8 +206,7 @@ def test_nightly_job_archives_finished_hours_and_deletes_old_raw_rows(bot_conn):
     assert raw_times(bot_conn) == [datetime(2026, 11, 24, 15, 0), datetime(2026, 11, 25, 7, 0)]
 
 def test_nightly_job_runs_once_a_day(bot_conn):
-    """Archive once on the day's first tick from HEALTH_ROLLUP_TIME, not on every tick after it: the 01:59 tick's
-    heartbeat (06:59 UTC, the hour before the 02:00 run) stays unarchived at 03:05"""
+    """Archive once on the day's first tick from HEALTH_ROLLUP_TIME, not on every tick after it"""
     raw_beat(bot_conn, datetime(2026, 11, 25, 5, 30))
     state, run = bot_state(HEALTH_ROLLUP_TIME="02:00"), services(bot_conn)
     tick(state, run, at("01:59"))

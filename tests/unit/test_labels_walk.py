@@ -63,8 +63,7 @@ QUIET_DAY = pd.concat([candles((100.0, 100.6, 99.7, 100.4)),
 """Neither exit by 15:50; the 15:50 candle, which ends after the close time, reaches both"""
 
 def test_neither_by_the_close_time_exits_at_the_last_candles_close():
-    """Prove a buy that hits nothing leaves at the close of the candle ending at the close time, and candles after
-    it don't count"""
+    """Exit a buy that hits nothing at the close of the candle ending at the close time"""
     result = run(QUIET_DAY)
     assert (result.entry_price, result.exit_price, result.exit_reason) == (100.0, 101.2, "end_of_day")
 

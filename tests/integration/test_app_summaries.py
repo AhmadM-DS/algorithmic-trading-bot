@@ -30,8 +30,7 @@ class FailingAudit:
         raise RuntimeError("audit broke")
 
 def test_both_summaries_go_out_once_the_audit_and_labeler_finished(bot_conn):
-    """At the audit time (16:15) the audit and labeler run, then both summaries go to the day channels and each is
-    saved in bot_events"""
+    """At the audit time run the audit and labeler, then send both summaries and save each in bot_events"""
     notes, state = Notes(), bot_state()
     tick(state, services(bot_conn, notes=notes), at("09:00"))
     add_fill(bot_conn, buyer_id(bot_conn), "buy", TEN)
@@ -66,8 +65,7 @@ def test_summaries_go_out_once_even_after_a_restart(bot_conn):
     assert [kind for kind, *_ in summaries(notes)] == ["summary_trades", "summary_shadow"]
 
 def test_trades_summary_waits_for_the_audit_then_goes_out_late(bot_conn):
-    """Hold the trades summary while today's audit fails, and send it at SUMMARY_LATEST_TIME saying the numbers may
-    change; the shadow summary goes out once the labeler ran"""
+    """Hold the trades summary while the audit fails, then send it at SUMMARY_LATEST_TIME saying it may change"""
     notes, state = Notes(), bot_state()
     run = services(bot_conn, notes=notes, audit=audit_recorder())
     tick(state, run, at("09:00"))
@@ -93,8 +91,7 @@ def test_summary_row_is_committed_before_its_message_goes_out(bot_conn):
     assert committed_before_sent(log, "summary_shadow", "summary_shadow 2026-11-25")
 
 def test_summary_saved_before_the_others_save_failed_isnt_sent_again(bot_conn):
-    """Send the trades summary whose row was saved, hold the shadow one whose save failed (alerted as a failed job),
-    and on the next tick send only the shadow summary"""
+    """Send the saved trades summary, hold the shadow one whose save failed, and send it alone next tick"""
     notes, state = Notes(), bot_state()
     tick(state, services(bot_conn, notes=notes), at("09:00"))
 
@@ -107,8 +104,7 @@ def test_summary_saved_before_the_others_save_failed_isnt_sent_again(bot_conn):
     assert [kind for kind, *_ in summaries(notes)] == ["summary_trades", "summary_shadow"]
 
 def test_bug_in_the_trades_summary_still_sends_the_shadow_summary(bot_conn, monkeypatch):
-    """Send the shadow summary when reading the trades summary hits a bug, and the trades summary alone once it's
-    gone"""
+    """Send the shadow summary when the trades summary hits a bug, and the trades one alone once it's gone"""
     import monitoring.summaries
     notes, state = Notes(), bot_state()
     tick(state, services(bot_conn, notes=notes), at("09:00"))
@@ -152,8 +148,7 @@ def test_summaries_queries_wait_at_most_health_query_seconds(bot_conn):
     assert [conn.timeout for conn in spy.reading("summary_trades")] == [7]
 
 def test_restart_after_the_close_sends_both_summaries_ready(bot_conn):
-    """After a restart at 19:00 with no summary saved, the catch-up audit and labeler run first, so both summaries go
-    out without a "not finished" note"""
+    """Run the catch-up audit and labeler first after a restart at 19:00, so both summaries go out ready"""
     notes = Notes()
 
     tick(bot_state(), services(bot_conn, notes=notes), at("19:00"))
@@ -163,8 +158,7 @@ def test_restart_after_the_close_sends_both_summaries_ready(bot_conn):
     assert [line for _, lines, _ in sent for line in lines if "not finished" in line] == []
 
 def test_summary_after_utc_midnight_keeps_the_new_york_day(bot_conn):
-    """At 20:30 New York (01:30 UTC the next day) send the summary titled with the New York date, counting a fill
-    made at 19:30 New York (00:30 UTC), and send nothing again after a restart at 22:00"""
+    """Title a summary after UTC midnight by the New York date, count its evening fill, never resend after a restart"""
     notes, state = Notes(), bot_state()
     tick(state, services(bot_conn, notes=notes), at("09:00"))
     add_fill(bot_conn, buyer_id(bot_conn), "buy", TEN + timedelta(hours=9, minutes=30))

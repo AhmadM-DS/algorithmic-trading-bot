@@ -10,10 +10,9 @@ from datetime import date, timedelta
 
 #Third Party Libraries
 import pyodbc
-
-#Local Imports
 import pytest
 
+#Local Imports
 from app.jobs import tick
 from audit import AuditReport
 from app_samples import (WEDNESDAY, AppBroker, CalendarSource, Connector, CycleRecorder, Recorder, at, audit_recorder,
@@ -67,8 +66,7 @@ def test_tick_before_the_open_loads_strategies_and_the_calendar_but_runs_no_cycl
         ["buyer"], True, [], None)
 
 def test_calendar_reaches_back_for_the_audit_and_ahead(bot_conn):
-    """Ask for the calendar from far enough back for the audit's catch-up (30 days + 5 days of activities = 35
-    trading days = 52 calendar days, more than Buyer's 3, plus the margin), through CALENDAR_DAYS_AHEAD"""
+    """Ask for the calendar back far enough for the audit's catch-up (52 calendar days plus margin), and ahead"""
     calendar = CalendarSource()
 
     tick(bot_state(CALENDAR_MARGIN_DAYS=10), services(bot_conn, calendar=calendar), at("08:00"))
@@ -115,8 +113,7 @@ def test_skipped_strategy_with_a_working_buy_is_alerted_critical(bot_conn):
     assert any("buy order(s) still working" in message for message in criticals(notes))
 
 def test_failed_strategy_load_is_retried_alerted_once_and_recovered(bot_conn):
-    """Alert once while the strategies can't load, keep ticking (exits run with no strategies), and alert when
-    they load"""
+    """Alert once while the strategies can't load, keep ticking with exits only, and alert when they load"""
     notes, state, cycle = Notes(), bot_state(), CycleRecorder()
     connect = Connector(bot_conn, errors=[DOWN, DOWN])
     run = services(bot_conn, notes=notes, connect=connect, cycle=cycle)
@@ -143,8 +140,7 @@ def test_failed_step_is_recorded_in_bot_events_once(bot_conn):
     assert events(bot_conn, "job_failed")[0].startswith("calendar:")
 
 def test_calendar_reaches_back_for_the_features_candles(bot_conn, use_features):
-    """Ask for the calendar far enough back for the features' candles (2000 15Min ones = 78 trading days = 114
-    calendar days), or the candle fetch would fail and the strategies would skip"""
+    """Ask for the calendar back far enough for the features' 2000 15Min candles (114 calendar days)"""
     use_features({"reads_2000": None}, candles=2000)
     calendar = CalendarSource()
 
@@ -908,8 +904,7 @@ def test_audit_time_follows_the_calendar_on_a_holiday_and_a_half_day(bot_conn):
     assert audit_times(audit) == [times[0], times[1], times[4]]
 
 def test_audit_is_skipped_while_settling_fails_and_runs_once_it_works(bot_conn):
-    """Skip the audit when stuck orders can't be settled (a missed fill would be recorded as manual), alert once, and
-    run it on the next tick that settles"""
+    """Skip the audit and alert once while stuck orders can't be settled, and run it once a tick settles"""
     audit, notes, failures = audit_recorder(), Notes(), [RuntimeError("boom")]
 
     def settle(conn, broker, now):
@@ -928,8 +923,7 @@ def test_audit_is_skipped_while_settling_fails_and_runs_once_it_works(bot_conn):
         "The end-of-day audit job failed: RuntimeError: boom.")
 
 def test_audit_is_skipped_when_the_fill_catch_up_fails(bot_conn):
-    """Skip the audit and alert once when missed fills can't be caught up first, and audit on the next tick that
-    catches up"""
+    """Skip the audit and alert once while missed fills can't be caught up, and audit once a tick catches up"""
     audit, notes, failures = audit_recorder(), Notes(), [DOWN]
 
     def catch_up(conn, broker, now):
@@ -968,8 +962,7 @@ def test_audit_runs_after_the_cycle_and_reminders_after_the_audit(bot_conn):
     assert order == ["cycle", "audit", "reminders"]
 
 def test_audit_gets_the_calendar_routing_and_one_watch_shared_with_the_reminders(bot_conn):
-    """Pass the calendar, a critical alert, notifications.send for the audit channel, and the same AuditWatch to
-    every audit and reminder call"""
+    """Give every audit and reminder the calendar, critical alert, audit channel's send and one shared AuditWatch"""
     audit, reminders, notes = audit_recorder(), reminder_recorder(), Notes()
     run, state = services(bot_conn, audit=audit, reminders=reminders, notes=notes), bot_state()
 
@@ -1007,8 +1000,7 @@ def test_reminders_run_only_on_open_ticks(bot_conn):
 ALPACA_DOWN = [AuditReport(WEDNESDAY, "not_run", cause="alpaca")]
 
 def test_audit_alpaca_didnt_answer_is_retried_after_the_retry_minutes(bot_conn):
-    """Try the audit again AUDIT_RETRY_MINUTES (15) after a batch Alpaca didn't answer, not every tick, and stop once
-    a batch runs clean"""
+    """Retry the audit AUDIT_RETRY_MINUTES after a batch Alpaca didn't answer, not every tick, until one is clean"""
     audit = audit_recorder(results=[ALPACA_DOWN])
     run, state = services(bot_conn, audit=audit), bot_state()
 
@@ -1029,8 +1021,7 @@ def test_failed_audit_is_retried_after_new_york_midnight(bot_conn):
     assert audit_times(audit) == times
 
 def test_audit_whose_settle_fails_at_the_audit_time_runs_after_midnight(bot_conn):
-    """Run the day's audit on the first tick past midnight when settling failed at the audit time and every tick
-    after it, though the next New York day (Thanksgiving) has no audit time"""
+    """Run the day's audit just past midnight when settling failed from the audit time on, even before a holiday"""
     audit, calls = audit_recorder(), []
 
     def settle(conn, broker, now):
@@ -1048,8 +1039,7 @@ def test_audit_whose_settle_fails_at_the_audit_time_runs_after_midnight(bot_conn
     assert audit_times(audit) == [at("08:00"), late]
 
 def test_audit_waits_while_an_order_is_still_stuck_after_settling(bot_conn):
-    """Skip the audit and alert once while settling leaves a stuck order (Alpaca didn't answer for it): its fill
-    would be recorded as manual; audit, and say so once, on the first tick that has none"""
+    """Skip the audit and alert once while a stuck order is left after settling, and audit once none is"""
     audit, notes, stuck = audit_recorder(), Notes(), [["momentum-AAPL-buy-1"]] * 3
 
     def unsettled(conn, now, **kwargs):
@@ -1065,8 +1055,7 @@ def test_audit_waits_while_an_order_is_still_stuck_after_settling(bot_conn):
     assert criticals(notes).count("The end-of-day audit job runs again.") == 1
 
 def test_restart_just_before_the_close_audits_after_it(bot_conn):
-    """Wait with the startup audit in the last AUDIT_QUIET_MINUTES_BEFORE_CLOSE (30) of the session, so a long
-    catch-up can't push the end-of-day close late, and after the close until the audit time"""
+    """Hold the startup audit from AUDIT_QUIET_MINUTES_BEFORE_CLOSE before the close until the audit time"""
     audit = audit_recorder()
     run, state = services(bot_conn, audit=audit), bot_state()
 
@@ -1100,8 +1089,7 @@ def test_audit_the_database_couldnt_finish_is_retried(bot_conn):
                                     AuditReport(WEDNESDAY, "failed", cause="unexpected"),
                                     AuditReport(WEDNESDAY, "fail", 1)])
 def test_audit_that_wont_fix_itself_waits_for_the_next_audit_time(bot_conn, report):
-    """Don't retry a day that failed on its data or a bug, or a run that found problems: the next scheduled audit
-    tries again"""
+    """Leave a day that failed on its data or a bug, or found problems, to the next scheduled audit"""
     audit = audit_recorder(results=[[report]])
     run, state = services(bot_conn, audit=audit), bot_state()
 

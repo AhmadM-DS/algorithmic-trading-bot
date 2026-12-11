@@ -42,22 +42,22 @@ def request(side="buy", ticker="AAPL", price=10.0, stop=9.8, holding_type="day")
     return RiskRequest(signal=signal, strategy_id=MOMENTUM, price=price)
 
 def trade_at(price, seconds_old=10):
+    """Return AAPL's latest trade at a price and age"""
     return {"AAPL": TradePrice(price, NOW - timedelta(seconds=seconds_old))}
 
-# --- OrderFacts
-
 def test_facts_need_an_aware_time():
+    """Refuse facts with a naive time"""
     with pytest.raises(ValueError, match="as_of"):
         facts(as_of=NOW.replace(tzinfo=None), session=(None, None))
 
 def test_facts_need_a_whole_session():
+    """Refuse facts with half a session"""
     with pytest.raises(ValueError, match="both"):
         facts(session=(OPEN, None))
 
 def test_minutes_to_close_counts_down_and_is_none_on_a_closed_day():
+    """Count the minutes to the close, None on a closed day"""
     assert (facts().minutes_to_close(), facts(session=(None, None)).minutes_to_close()) == (360, None)
-
-# --- market open
 
 @pytest.mark.parametrize("as_of", [OPEN - timedelta(minutes=1), CLOSE, CLOSE + timedelta(hours=2)])
 def test_orders_outside_regular_hours_are_blocked(as_of):
@@ -65,18 +65,19 @@ def test_orders_outside_regular_hours_are_blocked(as_of):
     assert check_market_open(request(), facts(as_of=as_of)) == "market_closed"
 
 def test_order_at_the_open_passes():
+    """Pass an order at the open"""
     assert check_market_open(request(), facts(as_of=OPEN)) is None
 
 def test_closed_day_blocks_every_order():
     """Block on a holiday or weekend (no session in the calendar)"""
     assert check_market_open(request(side="sell"), facts(session=(None, None))) == "market_closed"
 
-# --- last buy time
-
 def test_buy_31_minutes_before_the_close_passes():
+    """Pass a buy 31 minutes before the close"""
     assert check_last_buy_time(request(), facts(as_of=CLOSE - timedelta(minutes=31))) is None
 
 def test_buy_30_minutes_before_the_close_is_too_late():
+    """Skip a buy 30 minutes before the close as too late"""
     assert check_last_buy_time(request(), facts(as_of=CLOSE - timedelta(minutes=30))) == "too_late_to_buy"
 
 @pytest.mark.parametrize("as_of", [CLOSE, CLOSE + timedelta(hours=2)])
@@ -98,12 +99,12 @@ def test_holding_type_without_a_cutoff_buys_until_the_close():
 
     assert (last_buy_minutes(swing), check_last_buy_time(swing, facts(as_of=CLOSE - timedelta(minutes=5)))) == (None, None)
 
-# --- tradable and open orders
-
 def test_inactive_ticker_is_blocked():
+    """Block an inactive ticker"""
     assert check_tradable(request(), facts(inactive={"AAPL"})) == "not_tradable"
 
 def test_open_buy_of_the_same_strategy_blocks_a_second_buy():
+    """Block a second buy while the strategy's buy is open"""
     assert check_open_order(request(), facts(orders=[OpenOrder(MOMENTUM, "AAPL", "buy")])) == "open_order"
 
 @pytest.mark.parametrize("order", [OpenOrder(MOMENTUM + 1, "AAPL", "buy"), OpenOrder(MOMENTUM, "TSLA", "buy"),
@@ -116,9 +117,8 @@ def test_open_sell_blocks_a_second_sell():
     """Never send two sells for the same shares (could open a short)"""
     assert check_open_order(request(side="sell"), facts(orders=[OpenOrder(MOMENTUM, "AAPL", "sell")])) == "open_order"
 
-# --- price
-
 def test_price_check_limit_is_half_the_way_to_the_stop():
+    """Allow a price move of half the way to the stop"""
     check = price_check(request(), facts())
 
     assert (check.signal_price, check.check_price, round(check.price_move, 6), round(check.max_price_move, 6)) == \
@@ -130,15 +130,18 @@ def test_no_price_check_without_a_stop_below_the_price(stop):
     assert price_check(request(stop=stop), facts()) is None
 
 def test_ticker_without_a_trade_is_stale():
+    """Count a ticker without a trade as stale"""
     check = price_check(request(), facts(trades={}))
 
     assert (check.check_price, check.price_move, check_stale_price(request(), facts(trades={}))) == \
            (None, None, "stale_price")
 
 def test_trade_older_than_the_limit_is_stale():
+    """Count a trade older than the limit as stale"""
     assert check_stale_price(request(), facts(trades=trade_at(10.05, seconds_old=121))) == "stale_price"
 
 def test_fresh_trade_passes():
+    """Pass a trade at the age limit"""
     assert check_stale_price(request(), facts(trades=trade_at(10.05, seconds_old=120))) is None
 
 @pytest.mark.parametrize("price", [10.11, 9.89])
@@ -147,6 +150,7 @@ def test_price_moved_past_the_limit_either_way_is_blocked(price):
     assert check_price_moved(request(), facts(trades=trade_at(price))) == "price_moved"
 
 def test_price_within_the_limit_passes():
+    """Pass a price within the limit"""
     assert check_price_moved(request(), facts(trades=trade_at(10.09))) is None
 
 def test_stale_price_isnt_also_called_moved():
@@ -160,8 +164,6 @@ def test_live_plan_limit_comes_from_the_facts():
     live = replace(facts(trades=trade_at(10.05, seconds_old=61)), max_price_age_seconds=60)
 
     assert check_stale_price(request(), live) == "stale_price"
-
-# --- send_price
 
 def test_buy_is_sent_at_a_fresh_trades_price():
     """Size and send a buy at the latest trade when it's fresh, so risk checks what the order will cost"""

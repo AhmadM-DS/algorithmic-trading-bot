@@ -86,6 +86,10 @@ class RateLimitedSession(requests.Session):
         A request with no timeout gets ALPACA_TIMEOUT_SECONDS. A count below RATE_LIMIT_ALERT_THRESHOLD alerts
         critical, at most once per RATE_LIMIT_ALERT_COOLDOWN_SECONDS.
 
+        Parameters:
+            *args (tuple): Passed to requests.Session.request
+            **kwargs (dict): Passed to requests.Session.request
+
         Returns:
             The requests response
         """

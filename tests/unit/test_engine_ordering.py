@@ -18,6 +18,7 @@ def buy(strategy: str, ticker: str, strategy_id: int = 1) -> Candidate:
     return Candidate(strategy=strategy, strategy_id=strategy_id, signal=signal)
 
 def names_and_tickers(candidates: list) -> list:
+    """Return (strategy, ticker) per candidate"""
     return [(candidate.strategy, candidate.signal.ticker) for candidate in candidates]
 
 def test_listed_strategies_go_first_in_list_order():

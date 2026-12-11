@@ -1,3 +1,8 @@
+"""
+test_bot_permissions.py
+Integration tests of what bot_role may and may not change
+"""
+
 #Third Party Libraries
 import pyodbc
 import pytest
@@ -6,16 +11,20 @@ import pytest
 from label_samples import add_shadow_buy, add_strategy
 
 def test_bot_conn_runs_as_bot_role(bot_conn):
+    """Run bot_conn as the bot's user"""
     assert bot_conn.execute("SELECT USER_NAME()").fetchone()[0] == "test_bot"
 
 def test_bot_conn_cannot_update_strategies(bot_conn):
+    """Refuse the bot an update of strategies"""
     with pytest.raises(pyodbc.ProgrammingError, match="permission"):
         bot_conn.execute("UPDATE strategies SET mode = 'off' WHERE 1 = 0")
 
 def test_bot_can_update_is_active(bot_conn):
+    """Let the bot update a ticker's is_active"""
     bot_conn.execute("UPDATE tickers SET is_active = 0 WHERE 1 = 0")
 
 def test_bot_cannot_update_fill_override(bot_conn):
+    """Refuse the bot an update of fill_override"""
     with pytest.raises(pyodbc.ProgrammingError, match="permission"):
         bot_conn.execute("UPDATE tickers SET fill_override = 0 WHERE 1 = 0")
 

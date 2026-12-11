@@ -110,8 +110,7 @@ WINDOW = (ny("2026-11-25 10:00"), ny("2026-11-25 11:00"))
 ASSETS = {"momentum": "stock", "breakout": "stock", "spreads": "option"}
 
 def test_trades_digest_lists_each_strategys_fills_open_positions_and_rejections():
-    """Write one trades message per asset: buys, sells and open positions per strategy, then the signals risk or
-    review turned down by skip reason"""
+    """Write one trades message per asset: fills and open positions per strategy, then rejections by reason"""
     fills = [FillCount("momentum", "day", "buy", 3), FillCount("momentum", "day", "sell", 2),
              FillCount("manual", "day", "sell", 1)]
     signals = [SignalCount("momentum", "day", "buy", "cooldown", 2),

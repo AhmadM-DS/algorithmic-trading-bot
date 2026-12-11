@@ -19,8 +19,7 @@ from ml.features import Feature
 FAKE_SOURCE = "keyring"
 
 class FakeKeyring:
-    """Stands in for the credential store module: {(service, name): value}, keeps each read, raises the queued errors
-    first"""
+    """A fake credential store: {(service, name): value}, keeps each read, raises the queued errors first"""
 
     def __init__(self, values=None, errors=()):
         self.values = dict(values or {})
@@ -44,8 +43,7 @@ def fresh_secrets(monkeypatch):
 
 @pytest.fixture
 def fake_store(monkeypatch):
-    """Return a function that makes the real store read a fake holding {name: value} for one environment (without
-    configuring credentials), and returns the fake"""
+    """Return a function that backs the real store with a fake {name: value}, credentials left unconfigured"""
     def install(values=None, errors=(), environment="dev") -> FakeKeyring:
         backend = FakeKeyring({(f"noctis-{environment}", name): value for name, value in (values or {}).items()},
                               errors)
@@ -56,8 +54,7 @@ def fake_store(monkeypatch):
 
 @pytest.fixture
 def use_secrets(fake_store):
-    """Return a function that points credentials at a fake store holding {name: value} for one environment, and
-    returns the fake"""
+    """Return a function that points credentials at a fake store holding {name: value}, and returns the fake"""
     def configure(values=None, errors=(), environment="dev") -> FakeKeyring:
         backend = fake_store(values, errors, environment)
         credentials.configure(environment, FAKE_SOURCE)
@@ -67,9 +64,7 @@ def use_secrets(fake_store):
 
 @pytest.fixture
 def capture_critical(monkeypatch):
-    """Return a function that makes the named modules' send keep their critical messages in one list (returned)
-    instead of posting; other kinds are dropped. It catches calls made through the module's send name only: an
-    alert default bound at import, like partial(send, "critical"), still holds the real send, so pass a fake instead"""
+    """Return a function that makes the named modules' send keep their critical messages in one returned list"""
     sent = []
 
     def record(kind, message, asset=None):
@@ -78,6 +73,7 @@ def capture_critical(monkeypatch):
 
     def capture(*modules) -> list:
         for module in modules:
+            # An alert bound at import, like partial(send, "critical"), keeps the real send: pass it a fake instead
             monkeypatch.setattr(f"{module}.send", record)
         return sent
 

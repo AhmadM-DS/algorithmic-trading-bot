@@ -78,8 +78,7 @@ def test_strategy_switched_off_or_not_loaded_does_not_run(bot_conn):
     assert (recorder.seen, report.tickers_checked) == ({}, 0)
 
 def test_risk_snapshot_outage_alerts_once_and_the_rest_of_the_cycle_runs(bot_conn):
-    """Alert once when the snapshot can't be built, count it once, still reconcile-as-failed and run strategies,
-    alert recovery once"""
+    """Alert and count a snapshot outage once, still run the cycle, and alert its recovery once"""
     add_strategy(bot_conn, name="recorder", mode="shadow")
     recorder, conn, notes, state = Recorder(), CycleConnection(bot_conn), Notes(), seen_before()
     down = FakeBroker(error=True)
@@ -241,8 +240,7 @@ def test_candle_is_run_again_when_its_signals_could_not_be_handled(bot_conn, mon
     assert [row[0] for row in saved_signals(bot_conn)] == ["buyer"]
 
 def test_after_a_restart_the_current_candle_is_skipped_and_the_next_one_runs(bot_conn):
-    """Run nothing on the candle that was current at a restart (a tick before it may have handled it), then run
-    on the next candle"""
+    """Skip the candle current at a restart, which a tick before it may have handled, and run the next one"""
     add_strategy(bot_conn, name="recorder", mode="shadow")
     recorder, state = Recorder(), CycleState()
     run_cycle(inputs(CycleConnection(bot_conn), {"recorder": recorder}), state)
@@ -266,8 +264,7 @@ def test_signal_failure_that_stops_recurring_alerts_again_next_time(bot_conn):
     assert [message[:31] for _, message in notes.sent] == ["Couldn't review swinger buy AAP"] * 2
 
 def test_bug_handling_the_signals_is_a_failed_step_and_the_cycle_still_finishes(bot_conn, monkeypatch):
-    """Catch a bug outside review itself (building the signals' stamp) as a step: alerted once, counted, the cycle
-    still resends and reports"""
+    """Treat a bug building the signals' stamp as a failed step: alerted once, counted, and the cycle finishes"""
     def broken_stamp(*args, **kwargs):
         raise RuntimeError("boom")
 
@@ -397,8 +394,7 @@ FOUR_TICKS = (("10:15:30", "shadow"), ("10:30:30", "shadow"), ("10:45:30", "off"
 """Failing twice while active (one alert), switched off, then back and failing (alerts again)"""
 
 def test_time_frame_failure_is_kept_while_active_and_closed_when_no_strategy_uses_it(bot_conn):
-    """Alert a 30Min fetch failure once while its strategy runs, close it silently once no active strategy uses
-    30Min, and alert again when it comes back failing"""
+    """Alert a time frame's fetch failure once while a strategy uses it, close it silently after, and alert anew"""
     add_strategy(bot_conn, name="half_hour", mode="shadow")
     notes, state = Notes(), CycleState(last_candle={"half_hour": ny("2026-11-25 09:30")})
     down = FakeDataClient("AAPL", error=requests.exceptions.ConnectionError("down"), fail={"30Min"})
@@ -412,8 +408,7 @@ def test_time_frame_failure_is_kept_while_active_and_closed_when_no_strategy_use
     assert fetches == ["health", "health"]
 
 def test_signal_failure_is_kept_while_active_and_closed_when_its_strategy_is_switched_off(bot_conn):
-    """Alert a signal's review failure once while its strategy runs, close it silently once the strategy is
-    switched off, and alert again when it comes back failing"""
+    """Keep a signal's review failure while its strategy runs, close it silently once it's off, and alert anew"""
     add_strategy(bot_conn, name="swinger", mode="shadow")
     notes, state = Notes(), seen_before()
 
@@ -504,8 +499,7 @@ def test_strategy_failing_on_a_ticker_it_holds_alerts_critical(bot_conn):
 
 
 def test_order_facts_recover_in_a_cycle_with_no_signal(bot_conn):
-    """Check the order facts again in a cycle with no signal while they're failing, so the recovery doesn't wait for
-    the next signal; a cycle where they still fail counts an error and alerts nothing more"""
+    """Check failing order facts in a cycle with no signal, so the recovery doesn't wait for one"""
     add_strategy(bot_conn, name="buyer", mode="shadow")
     notes, state = Notes(), seen_before()
     ticks = (("10:15:30", CycleConnection(bot_conn, FACTS_SQL, FACTS_DENIED)),
@@ -541,8 +535,7 @@ def test_off_strategy_holding_a_position_runs_on_its_held_tickers_only_and_sells
 
 
 def test_order_facts_check_that_hits_a_bug_counts_an_error_and_alerts_nothing_more(bot_conn, monkeypatch):
-    """Handle a bug in the order facts check like the review does (the facts stay failing, one error), not as a new
-    failing step"""
+    """Count a bug in the order facts check as one error with the facts still failing, not a failing step"""
     def broken(*args, **kwargs):
         raise RuntimeError("boom")
 

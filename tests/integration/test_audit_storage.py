@@ -244,8 +244,7 @@ def test_first_activity_time_is_the_oldest_fill(bot_conn):
     assert get_first_activity_time(bot_conn) == IN_DAY - timedelta(days=3)
 
 def test_first_activity_time_counts_an_order_older_than_every_trade(bot_conn):
-    """Start at the oldest order when it's older than every trade, so a first day whose fills were all missed is
-    still audited"""
+    """Start at the oldest order when it's older than every trade, so a day of only missed fills is audited"""
     add_round_trip(bot_conn, at=IN_DAY)
     insert_order(bot_conn, client_order_id="coid-first", alpaca_order_id="alpaca-first", side="buy", quantity=10,
                  order_type="market", time_in_force="day", submitted_at=IN_DAY - timedelta(days=5), status="filled",
@@ -280,8 +279,7 @@ def test_open_failure_keys_are_one_days_unresolved_problems(bot_conn):
     assert get_open_failure_keys(bot_conn, DAY) == {("price_mismatch", "ABC", "f1"), ("cash", None, None)}
 
 def decided_positions(conn) -> None:
-    """Save a run with open-position failures on ABC, XYZ and MNO (MNO also missing in the database), then a later
-    run with the now checks that still finds only XYZ open"""
+    """Save a run with open positions on ABC, XYZ and MNO (also missing), then a now check finding only XYZ"""
     first = insert_audit(conn, audit_date=DAY, audit_type="end_of_day", counts=COUNTS, status="fail")
     insert_failures(conn, first, [Failure("eod_position_open", "ABC"), Failure("eod_position_open", "XYZ"),
                                   Failure("eod_position_open", "MNO"), Failure("missing_in_db", "MNO", "f1")])
@@ -290,8 +288,7 @@ def decided_positions(conn) -> None:
     insert_failures(conn, later, [Failure("eod_position_open", "XYZ")])
 
 def test_open_position_block_lifts_per_ticker_once_a_later_check_misses_it(bot_conn):
-    """Stop blocking ABC, whose position a later now check didn't find; keep XYZ (still open) and MNO (also missing
-    in the database)"""
+    """Unblock ABC once a later now check misses it; keep XYZ (still open) and MNO (missing in the database)"""
     decided_positions(bot_conn)
 
     blocked = get_open_failure_tickers(bot_conn, exclude_kinds=("cash", "share_mismatch"),
@@ -325,8 +322,7 @@ def test_open_failure_keys_include_account_kinds_from_any_day(bot_conn):
     assert keys == {("cash", None, None)}
 
 def test_adjustments_entered_before_the_starting_point_are_left_out(bot_conn):
-    """Count only adjustments entered after the starting run read the cash, whatever date they carry; one entered
-    before is already in that cash"""
+    """Count only adjustments entered after the starting run read the cash, whatever date they carry"""
     as_admin(bot_conn, "INSERT INTO cash_adjustments (amount, effective_date, reason, created_at) VALUES "
                        "(100, '2026-11-25', 'deposit', '2026-11-20 12:00'), "
                        "(5, '2026-11-01', 'fee', '2026-11-22 12:00')")

@@ -49,8 +49,7 @@ def test_corrected_fill_is_counted_once(bot_conn):
     assert fill_counts(bot_conn, TEN, ELEVEN) == [("momentum", "day", "buy", 1)]
 
 def test_untaken_signals_are_counted_by_their_first_skip_reason(bot_conn):
-    """Count the window's untaken signals per strategy, holding type, side and first skip reason; taken ones and
-    other windows are left out"""
+    """Count the window's untaken signals per strategy, holding type, side and first skip reason"""
     momentum = add_strategy(bot_conn, "momentum", mode="shadow")
     add_skipped_signal(bot_conn, momentum, "shadow", TEN + timedelta(minutes=1))
     add_skipped_signal(bot_conn, momentum, "shadow", TEN + timedelta(minutes=2))
@@ -101,8 +100,7 @@ def test_day_events_are_the_chosen_types_in_the_window_oldest_first(bot_conn):
     assert events == [("kill_switch", "Account down 5%"), ("job_failed", "digests: down")]
 
 def test_rate_limit_low_is_the_bots_least_remaining_and_most_calls(bot_conn):
-    """Return the bot's lowest rate_limit_remaining and highest api_calls in the window; other processes and
-    readings that failed are left out"""
+    """Return the bot's lowest rate_limit_remaining and highest api_calls in the window, failed readings left out"""
     add_heartbeat(bot_conn, TEN, api_calls=20, rate_limit_remaining=180)
     add_heartbeat(bot_conn, ELEVEN, api_calls=45, rate_limit_remaining=150)
     add_heartbeat(bot_conn, ELEVEN, api_calls=0, rate_limit_remaining=None)

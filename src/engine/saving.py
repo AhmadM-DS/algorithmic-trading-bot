@@ -59,7 +59,11 @@ class FailedWrites(set):
         self._this_cycle.add(name)
 
     def update(self, *others):
-        """Add every name in others, each remembered as added this cycle"""
+        """Add every name in others, each remembered as added this cycle
+
+        Parameters:
+            *others (iterable): Groups of save names
+        """
         for names in others:
             for name in names:
                 self.add(name)
@@ -74,7 +78,11 @@ class FailedWrites(set):
             super().discard(name)
 
     def difference_update(self, *others):
-        """Clear every name in others except those added this cycle"""
+        """Clear every name in others except those added this cycle
+
+        Parameters:
+            *others (iterable): Groups of save names
+        """
         super().difference_update(*(set(names) - self._this_cycle for names in others))
 
     def remove(self, name):
@@ -110,7 +118,11 @@ class FailedWrites(set):
         self.difference_update(set(self))
 
     def intersection_update(self, *others):
-        """Keep only names in every one of others, and those added this cycle"""
+        """Keep only names in every one of others, and those added this cycle
+
+        Parameters:
+            *others (iterable): Groups of save names
+        """
         self.difference_update(set(self) - set(self).intersection(*others))
 
     def symmetric_difference_update(self, other):

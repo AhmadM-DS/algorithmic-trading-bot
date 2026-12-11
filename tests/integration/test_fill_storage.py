@@ -18,19 +18,23 @@ from storage.fills import (add_to_position, close_position, fill_seen, get_entry
 
 @pytest.fixture
 def strategy_id(bot_conn):
+    """Return a new strategy's id"""
     return add_strategy(bot_conn)
 
 def new_position(conn, strategy_id, quantity=10, price=Decimal("5.00"), opened_at=FILLED_AT):
+    """Insert an AAPL position for a strategy"""
     return insert_position(conn, strategy_id=strategy_id, ticker_id=ticker_id(conn), signal_id=None,
                            time_frame="15Min", holding_type="day", opened_at=opened_at, quantity=quantity,
                            price=price)
 
 def new_trade(conn, position_id, order_id, fill_id, side, quantity, price):
+    """Insert a trade of a position's order"""
     insert_trade(conn, fill_id=fill_id, side=side, quantity=quantity, filled_at=FILLED_AT, fill_price=Decimal(price),
                  time_frame="15Min", exit_reason="signal" if side == "sell" else None, position_id=position_id,
                  order_id=order_id)
 
 def raw_fill(conn, event_type, execution_id):
+    """Save a raw AAPL fill event"""
     save_broker_event(conn, event_type=event_type, alpaca_order_id="alpaca-buy-1", client_order_id=None,
                       execution_id=execution_id, ticker="AAPL", event_at=FILLED_AT, raw_json="{}")
 
@@ -185,8 +189,7 @@ def test_unhandled_fills_leave_out_messages_saved_unreadable(bot_conn):
 @pytest.mark.parametrize("event_type", ["untracked_fill", "untracked_partial_fill", "untracked_catch_up_fill",
                                         "untracked_audit_fill"])
 def test_untracked_fill_counts_as_seen_but_not_as_unhandled(bot_conn, event_type):
-    """Count a fill kept raw only (an option) as seen, whatever its source, so the catch-up skips it, and leave it
-    out of the retry pass"""
+    """Count a raw-only fill as seen whatever its source, and leave it out of the retry pass"""
     raw_fill(bot_conn, event_type, "exec-opt")
 
     assert (fill_seen(bot_conn, "exec-opt"), get_unhandled_fills(bot_conn)) == (True, [])

@@ -1,6 +1,13 @@
+"""
+test_storage_connections.py
+Unit tests for database connections and error checks
+"""
+
+#Third Party Libraries
 import pyodbc
 import pytest
 
+#Local Imports
 from credentials import MissingSecret
 from storage.connections import (CONNECT_ERRORS, DatabaseNotConfigured, database_setting_problems, get_connection,
                                  is_connection_error, is_duplicate_error, rollback_quietly)
@@ -27,25 +34,31 @@ def database_settings(monkeypatch):
     return connect
 
 def make_error(message):
+    """Return a pyodbc IntegrityError with a SQL Server message"""
     return pyodbc.IntegrityError("23000", f"[23000] [Microsoft][ODBC Driver 18 for SQL Server][SQL Server]{message}")
 
 def test_unique_constraint_is_duplicate():
+    """Treat a unique constraint violation as a duplicate"""
     e = make_error("Violation of UNIQUE KEY constraint 'uq_tickers_ticker'. (2627) (SQLExecDirectW)")
     assert is_duplicate_error(e)
 
 def test_unique_index_is_duplicate():
+    """Treat a unique index violation as a duplicate"""
     e = make_error("Cannot insert duplicate key row in object 'dbo.x' with unique index 'ix_x'. (2601) (SQLExecDirectW)")
     assert is_duplicate_error(e)
 
 def test_foreign_key_is_not_duplicate():
+    """Never treat a foreign key violation as a duplicate"""
     e = make_error("The INSERT statement conflicted with the FOREIGN KEY constraint. (547) (SQLExecDirectW)")
     assert not is_duplicate_error(e)
 
 def test_number_in_values_is_not_duplicate():
+    """Never treat an error number inside the values as a duplicate"""
     e = make_error("Cannot insert the value NULL into column 'x', ticker_id 2627. (515) (SQLExecDirectW)")
     assert not is_duplicate_error(e)
 
 def test_to_db_time_converts_to_naive_utc():
+    """Convert an aware time to naive UTC, and None to None"""
     import pandas as pd
     from storage.connections import to_db_time
     ny_time = pd.Timestamp("2026-11-24 10:00", tz="America/New_York")
@@ -53,6 +66,7 @@ def test_to_db_time_converts_to_naive_utc():
     assert to_db_time(None) is None
 
 def test_to_db_time_rejects_naive():
+    """Refuse a naive time"""
     import pandas as pd
     import pytest
     from storage.connections import to_db_time

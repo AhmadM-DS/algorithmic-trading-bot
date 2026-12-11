@@ -148,8 +148,7 @@ def test_cash_exactly_at_the_tolerance_passes():
                                     {"order_id": "o" * 129}, {"net_amount": "1" + "0" * 15},
                                     {"qty": "-1" + "0" * 15}])
 def test_activity_too_big_for_its_columns_is_refused(change):
-    """Refuse an activity a column can't hold (type over 10 characters, IDs over 128, numbers of 10^15 or more), so
-    it becomes an unreadable_activity failure instead of a database error"""
+    """Refuse an activity too big for its columns, so it's an unreadable_activity, not a database error"""
     activity = {"id": "20261124000000000::fee-1", "activity_type": "FEE", "date": "2026-11-24", "net_amount": "-0.02",
                 **change}
 

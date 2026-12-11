@@ -35,8 +35,7 @@ class FakeClock:
         self.now += seconds
 
 class Lookups:
-    """Stands in for FMP and yfinance: gainers, relative volumes and floats by symbol; a value that's an exception
-    is raised; each lookup moves the clock on by its seconds"""
+    """Stands in for FMP and yfinance by symbol; an exception value is raised; each lookup moves the clock on"""
 
     def __init__(self, gainers, volumes=None, floats=None, clock=None, seconds=(0, 0, 0)):
         self.answer = gainers
@@ -345,8 +344,7 @@ def test_empty_yfinance_history_is_a_failed_read(monkeypatch):
 TODAY = date(2026, 12, 8)
 
 def bars(days, times, volume=100, today_volume=None):
-    """5-minute bars in New York time: `days` trading days before TODAY and TODAY, each at `times` (HH:MM); today's
-    bars have today_volume when given"""
+    """Return 5-minute bars at times on TODAY and the days before it, today's with today_volume if given"""
     stamps, volumes = [], []
     for back in range(days, -1, -1):
         day = TODAY - timedelta(days=back)

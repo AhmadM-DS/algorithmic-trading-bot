@@ -47,13 +47,16 @@ def broker_order(alpaca_order_id, status, order_type="stop", filled=0):
 
 @pytest.fixture
 def conn(bot_conn):
+    """Return the test connection with its commits counted"""
     return CommitCounter(bot_conn)
 
 @pytest.fixture
 def strategy_id(bot_conn):
+    """Return a new strategy's id"""
     return add_strategy(bot_conn)
 
 def raw_events(conn, event_type):
+    """Return the saved broker events of one type, oldest first"""
     return conn.execute("SELECT * FROM broker_events WHERE event_type = ? ORDER BY broker_event_id",
                         event_type).fetchall()
 
@@ -202,8 +205,7 @@ def test_retry_pass_goes_on_past_a_saved_fill_it_cant_read(conn, strategy_id):
 
 @pytest.mark.parametrize("raw_json", ['{"garbled": true}', '"not a record"', None])
 def test_retry_pass_goes_on_past_any_unreadable_saved_fill(conn, strategy_id, raw_json):
-    """Skip a saved fill whose message is missing fields, isn't a record or has a garbled number, and handle the
-    next one"""
+    """Skip a saved fill that can't be read and handle the next one"""
     add_bracket(conn, strategy_id)
     garbled_number = json.dumps(activity("alpaca-buy-1", "garbled", price="abc"))
     save_broker_event(conn, event_type="catch_up_fill", alpaca_order_id="alpaca-buy-1", client_order_id=None,
@@ -229,8 +231,7 @@ def test_catch_up_goes_on_past_an_unreadable_activity(conn, strategy_id):
 OPTION = "AAPL261120C00150000"
 
 def test_option_fill_is_kept_once_and_never_retried(conn):
-    """Keep an option fill the catch-up finds once: the next catch-up counts it as seen and the retry pass skips it,
-    so it never alerts or fails every minute"""
+    """Keep an option fill once: later catch-ups count it as seen and the retry pass skips it"""
     option = {**activity("alpaca-opt-1", "exec-opt", quantity=1, price="1.25"), "symbol": OPTION}
     broker = FakeBroker(activities=[option])
 

@@ -10,14 +10,37 @@ import pytest
 from engine import CycleState
 from engine.saving import FailedWrites
 
-def _remove(writes): writes.remove("orders")
-def _pop(writes): writes.pop()
-def _clear(writes): writes.clear()
-def _isub(writes): writes -= {"orders"}
-def _intersection(writes): writes.intersection_update(set())
-def _iand(writes): writes &= set()
-def _symmetric(writes): writes.symmetric_difference_update({"orders"})
-def _ixor(writes): writes ^= {"orders"}
+def _remove(writes):
+    """Clear orders with remove"""
+    writes.remove("orders")
+
+def _pop(writes):
+    """Clear a name with pop"""
+    writes.pop()
+
+def _clear(writes):
+    """Clear every name with clear"""
+    writes.clear()
+
+def _isub(writes):
+    """Clear orders with -="""
+    writes -= {"orders"}
+
+def _intersection(writes):
+    """Clear every name with intersection_update"""
+    writes.intersection_update(set())
+
+def _iand(writes):
+    """Clear every name with &="""
+    writes &= set()
+
+def _symmetric(writes):
+    """Clear orders with symmetric_difference_update"""
+    writes.symmetric_difference_update({"orders"})
+
+def _ixor(writes):
+    """Clear orders with ^="""
+    writes ^= {"orders"}
 
 REMOVERS = [_remove, _pop, _clear, _isub, _intersection, _iand, _symmetric, _ixor]
 

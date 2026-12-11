@@ -43,8 +43,10 @@ LOOKUP_ERRORS = (YFinanceEmpty, requests.exceptions.RequestException, yf.excepti
 
 @dataclass(frozen=True)
 class Screened:
-    """One screen's hits, in FMP's order, how many candidates were skipped, by cause (unreadable, yfinance, error,
-    out_of_time), and how many candidates' lookups ran (failed ones included)"""
+    """One screen's hits in FMP's order, the candidates skipped by cause, and how many lookups ran
+
+    Skip causes: unreadable, yfinance, error, out_of_time. Failed lookups count as run.
+    """
     hits: tuple = ()
     skipped: dict = field(default_factory=dict)
     checked: int = 0

@@ -33,6 +33,7 @@ class FakeResponse:
     elapsed = timedelta(seconds=0.1)
 
     class request:
+        """The request this response answers"""
         method = "GET"
 
     def __init__(self, headers):

@@ -1,6 +1,6 @@
 """
 conftest.py
-Integration test setup: rebuilds noctis_test from the migrations before the tests run.
+Integration test setup: rebuilds noctis_test from the migrations before the tests run
 """
 
 #Standard Library
@@ -69,8 +69,8 @@ def admin_connect(database, autocommit):
     )
 
 def run_batch(cursor, batch):
+    """Run one SQL batch, reading every result so a later statement's error is raised"""
     cursor.execute(batch)
-    # pyodbc only raises an error from a later statement in the batch once its result is read
     while cursor.nextset():
         pass
 
@@ -112,8 +112,7 @@ def bot_conn(test_db):
 
 @pytest.fixture
 def bot_connect(test_db):
-    """Return a function that opens a new bot_role connection, for code that opens and closes its own; the test
-    must never commit through one; each is rolled back and closed after the test"""
+    """Return a function that opens a new bot_role connection, rolled back and closed after the test; never commit"""
     opened = []
 
     def connect():

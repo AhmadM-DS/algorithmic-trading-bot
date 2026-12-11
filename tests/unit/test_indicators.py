@@ -34,7 +34,6 @@ VWAP_CANDLES = pd.DataFrame({
 })
 
 
-#fixture
 WINDOW_INDICATORS = [calculate_sma, calculate_ema, 
                     calculate_rsi, calculate_average_volume,
                     calculate_volatility]
@@ -64,21 +63,18 @@ def test_check_window_rejects_bool():
     with pytest.raises(ValueError, match="Invalid slow_window"):
         _check_window(True, "slow_window")
 
-#-------sma tests-------------
 def test_sma_matches_hand_calculation():
     """Match hand-calculated SMA values"""
     sma = calculate_sma(CANDLES, 3)
     expected_sma = pd.Series([None, None, 20, 30, 40, 50], dtype='float64', name='close')
     pdt.assert_series_equal(sma, expected_sma)
 
-#-------ema tests-------------
 def test_ema_matches_hand_calculation():
     """Match hand-calculated EMA values"""
     ema = calculate_ema(CANDLES, 3)
     expected_ema = pd.Series([None, None, 22.5, 31.25, 40.625, 50.3125], dtype='float64', name='close')
     pdt.assert_series_equal(ema, expected_ema)
 
-#-------rsi tests-------------
 def test_rsi_matches_hand_calculation():
     """Match hand-calculated RSI values from Wilder's averages"""
     rsi = calculate_rsi(pd.DataFrame({'close': [10, 5, 30, 2, 47, 0]}), 2)
@@ -101,7 +97,6 @@ def test_rsi_is_50_when_price_is_flat():
     expected_rsi = pd.Series([None, None, 50, 50, 50, 50], dtype='float64', name='close')
     pdt.assert_series_equal(rsi, expected_rsi)
 
-#-------combined ema and sma tests-------------
 def test_indicator_is_nan_until_window_is_full(indicator):
     """Return NaN for every candle before the window is full"""
     result = indicator(CANDLES, 3)
@@ -123,7 +118,6 @@ def test_indicator_rejects_bad_window(indicator):
     with pytest.raises(ValueError, match="Invalid window 0"):
         indicator(CANDLES, 0)
 
-#-------macd tests------------
 def test_macd_matches_hand_calculation():
     """Match hand-calculated macd, signal and histogram values"""
     result = calculate_macd(CANDLES, 1, 3, 3)
@@ -160,14 +154,12 @@ def test_macd_keeps_candle_index():
     result = calculate_macd(CANDLES, 1, 3, 3)
     assert result.index.equals(CANDLES.index)
 
-#------average volume tests---------
 def test_average_volume_matches_hand_calculation():
     """Match hand-calculated average volume values"""
     result = calculate_average_volume(CANDLES, 3)
     result_2 = pd.Series([None, None, 200, 300, 400, 500], dtype="float64", name="volume")
     pdt.assert_series_equal(result, result_2)
 
-#-------volatility tests---------
 def test_volatility_matches_hand_calculation():
     """Match the hand-calculated standard deviation of alternating log returns"""
     temp_candles = pd.DataFrame({"close": [100, 200, 100, 200, 100, 200]})
@@ -189,7 +181,6 @@ def test_volatility_rejects_window_of_one():
     with pytest.raises(ValueError, match="2 or more"):
         calculate_volatility(CANDLES, 1)
 
-#--------vwap tests----------
 def test_vwap_matches_hand_calculation():
     """Match hand-calculated VWAP values from each day's running totals"""
     result = calculate_vwap(VWAP_CANDLES)
@@ -217,7 +208,6 @@ def test_vwap_keeps_candle_index():
     vwap = calculate_vwap(VWAP_CANDLES)
     assert vwap.index.equals(VWAP_CANDLES.index)
 
-#------candles tests----------
 @pytest.mark.parametrize("indicator, expected", [
     (("sma", 20), 20),
     (("average_volume", 10), 10),

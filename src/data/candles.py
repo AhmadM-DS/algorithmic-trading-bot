@@ -66,7 +66,8 @@ def request_start(as_of: datetime, time_frame: str, lookback: int, calendar: dic
                   preferred: int = 0) -> pd.Timestamp:
     """Return how far back to ask Alpaca so at least `lookback` candles come back
 
-    Starts at midnight New York, with one candle's worth of margin, so the first daily candle is included.
+    Starts at midnight New York, so the first day's daily candle comes back too. The span includes one candle's
+    worth of margin.
 
     Parameters:
         as_of (datetime): The data clock from data_now, in UTC

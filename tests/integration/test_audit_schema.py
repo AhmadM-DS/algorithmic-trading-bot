@@ -135,8 +135,7 @@ def test_cash_failures_have_no_ticker_and_others_need_one(bot_conn, kind, ticker
 
 @pytest.mark.parametrize("kind", ["unreadable_activity", "untracked_symbol"])
 def test_failures_without_a_ticker_column_value_are_saved(bot_conn, kind):
-    """Save an activity nobody could read, or a fill whose symbol doesn't fit the ticker column (an option), as a
-    failure with no ticker, like cash"""
+    """Save an unreadable activity, or an option fill, as a failure with no ticker, like cash"""
     audit_id = insert_audit(bot_conn, status="fail")
 
     insert_failure(bot_conn, audit_id, kind=kind, ticker=None)

@@ -1,5 +1,12 @@
+"""
+test_watchlist_selection.py
+Integration tests for picking popular tickers and building the watchlist
+"""
+
+#Standard Library
 from datetime import date, timedelta
 
+#Local Imports
 from storage.watchlist import get_popular_tickers, get_inactive_tickers
 from watchlist.builder import build_watchlist, restore_watchlist
 from watchlist import Watchlist
@@ -28,30 +35,36 @@ def set_override(admin_conn, ticker, value):
     admin_conn.execute("EXECUTE AS USER = 'test_bot';")
 
 def test_ranked_by_days_appeared(bot_conn):
+    """Rank tickers by the days they appeared"""
     add_ticker(bot_conn, "FEW", 2)
     add_ticker(bot_conn, "MANY", 5)
     assert get_popular_tickers(bot_conn, 20, 3) == ["MANY", "FEW"]
 
 def test_one_lucky_trade_does_not_break_ties(bot_conn):
+    """Break no tie on one lucky trade"""
     add_ticker(bot_conn, "AAA", 2)
     add_ticker(bot_conn, "LUCKY", 2, pnls=[100])
     assert get_popular_tickers(bot_conn, 20, 3) == ["AAA", "LUCKY"]
 
 def test_profitable_trades_break_ties_after_min_trades(bot_conn):
+    """Break ties by profitable trades once a ticker has the minimum trades"""
     add_ticker(bot_conn, "AAA", 2, pnls=[5, -1, -1])
     add_ticker(bot_conn, "ZZZ", 2, pnls=[1, 1, 1])
     assert get_popular_tickers(bot_conn, 20, 3) == ["ZZZ", "AAA"]
 
 def test_net_loss_after_min_trades_is_blacklisted(bot_conn):
+    """Blacklist a net loser once it has the minimum trades"""
     add_ticker(bot_conn, "LOSER", 9, pnls=[5, -20, -1])
     add_ticker(bot_conn, "OK", 1)
     assert get_popular_tickers(bot_conn, 20, 3) == ["OK"]
 
 def test_net_loss_before_min_trades_is_not_blacklisted(bot_conn):
+    """Keep a net loser before it has the minimum trades"""
     add_ticker(bot_conn, "EARLY", 2, pnls=[-50])
     assert get_popular_tickers(bot_conn, 20, 3) == ["EARLY"]
 
 def test_manual_blacklist_and_allow(bot_conn):
+    """Follow the admin's blacklist and allow overrides"""
     add_ticker(bot_conn, "FORCED", 5, pnls=[50, 50, 50])
     add_ticker(bot_conn, "SAVED", 3, pnls=[-10, -10, -10])
     set_override(bot_conn, "FORCED", 0)
@@ -59,17 +72,20 @@ def test_manual_blacklist_and_allow(bot_conn):
     assert get_popular_tickers(bot_conn, 20, 3) == ["SAVED"]
 
 def test_inactive_left_out(bot_conn):
+    """Leave inactive tickers out of the popular list and return them"""
     add_ticker(bot_conn, "DEAD", 7, is_active=0)
     add_ticker(bot_conn, "LIVE", 1)
     assert get_popular_tickers(bot_conn, 20, 3) == ["LIVE"]
     assert get_inactive_tickers(bot_conn) == {"DEAD"}
 
 def test_limit(bot_conn):
+    """Return no more popular tickers than the limit"""
     for i in range(5):
         add_ticker(bot_conn, f"T{i}", i + 1)
     assert len(get_popular_tickers(bot_conn, 3, 3)) == 3
 
 def test_build_watchlist_screener_first_and_saves_hits(bot_conn):
+    """Put screener hits first, then popular tickers, and save the hits"""
     add_ticker(bot_conn, "GME", 5)
     add_ticker(bot_conn, "AMC", 3)
     final = build_watchlist(bot_conn, ["KTTA", "GME"], date(2026, 11, 2), "biggest-gainers", 3, 3, **RUN_0)
@@ -79,6 +95,7 @@ def test_build_watchlist_screener_first_and_saves_hits(bot_conn):
     assert [(h.ticker, h.selected) for h in hits] == [("GME", True), ("KTTA", True)]
 
 def test_build_watchlist_hit_over_cap_saved_as_not_selected(bot_conn):
+    """Save a hit over the cap as not selected"""
     final = build_watchlist(bot_conn, ["A", "B", "C"], date(2026, 11, 2), "biggest-gainers", 3, 2, **RUN_0)
     assert final.tickers == ("A", "B")
     selected = bot_conn.execute("SELECT t.ticker FROM watchlist_history wh JOIN tickers t ON t.ticker_id = wh.ticker_id "
@@ -86,6 +103,7 @@ def test_build_watchlist_hit_over_cap_saved_as_not_selected(bot_conn):
     assert [r.ticker for r in selected] == ["C"]
 
 def test_build_watchlist_twice_same_day(bot_conn, caplog):
+    """Save a day's hits once when the watchlist is built twice"""
     caplog.set_level("INFO", logger="routine")
     build_watchlist(bot_conn, ["KTTA"], date(2026, 11, 2), "biggest-gainers", 3, 20, **RUN_0)
     build_watchlist(bot_conn, ["KTTA"], date(2026, 11, 2), "biggest-gainers", 3, 20, **RUN_0)

@@ -67,8 +67,7 @@ FACTS = SummaryFacts(day=WEDNESDAY,
                      rate_limit=(150, 45), data_checks={"warn": 2, "bad": 1})
 
 def test_trades_summary_lists_each_strategy_then_the_bot():
-    """Write each strategy's fills, closed positions, wins and P/L, then failed jobs, the rate-limit peak, data
-    checks and the day's events"""
+    """Write each strategy's fills, closed positions, wins and P/L, then the bot's jobs, limits, checks and events"""
 
     messages = summary_messages("summary_trades", FACTS, False, {"momentum": "stock"}, {"day"})
 
@@ -79,8 +78,7 @@ def test_trades_summary_lists_each_strategy_then_the_bot():
                                "Events:\n- job_failed: digests: down\n- kill_switch: Account down 5%"}
 
 def test_strategy_whose_closed_positions_have_no_pnl_says_so():
-    """Write "P/L unknown" when a strategy's closed positions have no realized P/L (a NULL from the view), instead of
-    failing the whole summary"""
+    """Write that P/L is unknown for a strategy whose closed positions have none, instead of failing the summary"""
     facts = FACTS._replace(fills=[], results=[DayResult("momentum", "day", 1, 0, None),
                                               DayResult("momentum", "swing", 1, 1, Decimal("2.0000"))],
                            rate_limit=(None, None), data_checks={}, events=[])

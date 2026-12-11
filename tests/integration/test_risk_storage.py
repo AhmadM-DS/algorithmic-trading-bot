@@ -18,6 +18,7 @@ from storage.risk import (get_daily_pnl, get_events_since, get_events_since_budg
 NEW_YORK = ZoneInfo("America/New_York")
 
 def new_york_date(value):
+    """Return a naive UTC time's New York date"""
     return value.replace(tzinfo=timezone.utc).astimezone(NEW_YORK).date()
 
 def test_pnl_since_budget_adds_closes_in_order_and_keeps_the_peak(bot_conn):

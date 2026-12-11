@@ -3,10 +3,12 @@ indicators.py
 Technical indicators calculated from a ticker's candles
 """
 
+#Standard Library
+import math
+
 #Third Party Libraries
 import pandas as pd
 import numpy as np
-import math
 
 #Local Imports
 from data import NEW_YORK

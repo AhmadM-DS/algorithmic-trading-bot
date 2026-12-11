@@ -204,8 +204,7 @@ def feature_names(conn, signal_id: int, user: str | None) -> list:
     return [row.name for row in rows]
 
 def test_reader_never_sees_a_strategys_pnl_feature(bot_conn):
-    """Hide strategy_pnl_today rows (a strategy's P/L over its budget) from the reader only: the bot and the admin
-    see every feature, the reader every other one"""
+    """Hide strategy_pnl_today rows from the reader only: the bot and the admin see every feature"""
     signal_id = add_signal(bot_conn, add_strategy(bot_conn), features={"strategy_pnl_today": -0.05, "entry_price": 1.0})
 
     seen = {user: feature_names(bot_conn, signal_id, user) for user in ("test_bot", None, "test_claude_reader")}

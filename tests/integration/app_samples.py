@@ -35,8 +35,7 @@ class AppBroker:
         return set(self.tradable)
 
 class CalendarSource:
-    """Stands in for data.get_calendar: returns calendar (CALENDAR by default), records each (start, end), raises
-    the queued errors"""
+    """Stands in for data.get_calendar: returns calendar, records each (start, end), raises the queued errors"""
 
     def __init__(self, errors=(), calendar=None):
         self.errors = list(errors)
@@ -50,8 +49,7 @@ class CalendarSource:
         return dict(self.calendar)
 
 class CycleRecorder:
-    """Stands in for run_cycle: keeps each tick's inputs and returns report (None by default), or each in failed_writes
-    order: a set of names to put in the cycle state's failed_writes on that cycle"""
+    """Stands in for run_cycle: keeps each tick's inputs, returns report, sets each cycle's failed_writes in turn"""
 
     def __init__(self, report=None, failed_writes=()):
         self.inputs = []
@@ -67,8 +65,7 @@ class CycleRecorder:
         return self.report
 
 class HealthReaderFake:
-    """Stands in for monitoring's HealthReader: returns reading (every value filled by default) with the queued
-    database sizes (used_mb, max_mb) in turn, and keeps the clients of each read"""
+    """Stands in for HealthReader: returns reading with the queued (used_mb, max_mb) in turn, keeps each read"""
 
     def __init__(self, sizes=(), process="bot"):
         self.sizes = list(sizes)
@@ -86,8 +83,7 @@ REMINDER_PARAMETERS = ("conn", "now", "calendar", "watch")
 LABEL_PARAMETERS = ("conn", "data_client", "calendar", "now")
 
 class Recorder:
-    """Stands in for a job's function (the audit catch-up, the reminders): keeps each call's arguments by name, adds
-    its name to a shared order list when given one, and returns the queued results (an empty list after them)"""
+    """Stands in for a job's function: keeps each call's arguments and order, returns the queued results"""
 
     def __init__(self, name: str, parameters: tuple, order: list | None = None, results=(), empty=list):
         self.name, self.parameters, self.order, self.empty = name, parameters, order, empty

@@ -18,6 +18,7 @@ from fills.handler import handle_update, process_update
 
 @pytest.fixture
 def strategy_id(bot_conn):
+    """Return a new strategy's id"""
     return add_strategy(bot_conn)
 
 def open_position(conn, strategy_id, quantity=10, price="5.00"):
@@ -306,8 +307,7 @@ def test_failed_handling_logs_the_error_type(bot_conn, strategy_id, monkeypatch,
     assert "ValueError: bad quantity" in caplog.text
 
 def test_second_fill_read_before_the_first_committed_adds_to_its_position(bot_conn, strategy_id, monkeypatch):
-    """Add a second partial fill to the position the first opened, even when the order was read before the other
-    process saved that position (the link is read again once the order row is locked)"""
+    """Add a second partial fill to the first's position even when its order was read before that was saved"""
     add_bracket(bot_conn, strategy_id)
     import fills.handler
     real_find = fills.handler.find_order_row
@@ -321,8 +321,7 @@ def test_second_fill_read_before_the_first_committed_adds_to_its_position(bot_co
     assert position.entry_quantity == 10
 
 def test_other_unique_violation_is_a_failure_not_a_duplicate(bot_conn, strategy_id, monkeypatch):
-    """Report a unique violation on anything but the fill ID as failed (alerted, retried), so an unrecorded fill
-    isn't hidden as a duplicate"""
+    """Report a unique violation on anything but the fill ID as failed, never as a duplicate"""
     add_bracket(bot_conn, strategy_id)
     conn = CommitCounter(bot_conn)
 
@@ -364,8 +363,7 @@ def option_fill(execution_id="exec-opt", alpaca_order_id="alpaca-opt-1", **kwarg
     return fill(alpaca_order_id, 1, Decimal("1.25"), execution_id, quantity=1, ticker=OPTION, **kwargs)
 
 def test_option_fill_is_saved_raw_as_untracked_and_alerted_once(bot_conn):
-    """Keep a fill whose symbol doesn't fit the ticker column (an option) raw and committed as untracked_fill, with
-    no ticker, record nothing else, and alert once with the IDs needed to find it"""
+    """Keep a fill with a symbol too long for the ticker column raw and committed as untracked_fill, alerted once"""
     conn = CommitCounter(bot_conn)
 
     result = process_update(conn, option_fill(), NOW)

@@ -78,6 +78,7 @@ def add_strategy(conn, name="momentum", time_frame="15Min", holding_type="day") 
                         (name, time_frame, holding_type)).fetchone()[0]
 
 def ticker_id(conn, ticker="AAPL") -> int:
+    """Return the ticker's id, adding it if new"""
     return get_or_create_ticker(conn, ticker, date(2026, 11, 2))
 
 def add_bracket(conn, strategy_id, number=1, quantity=10, legs=True) -> dict:
@@ -101,6 +102,7 @@ def add_legs(conn, strategy_id, buy_id, number=1, quantity=10):
                      request_price=price, parent_order_id=buy_id, exit_reason=LEG_EXIT_REASONS[order_type])
 
 def leg_ids(conn, buy_id) -> dict:
+    """Return a buy's leg order ids, keyed target and stop"""
     rows = conn.execute("SELECT order_id, order_type FROM orders WHERE parent_order_id = ?", buy_id).fetchall()
     return {"target" if row.order_type == "limit" else "stop": row.order_id for row in rows}
 
@@ -142,10 +144,13 @@ def status_event(event, alpaca_order_id, *, side="sell", order_type="stop", stat
                                execution_id="not-a-fill-id", **extra))
 
 def order(conn, order_id):
+    """Return one order row"""
     return conn.execute("SELECT * FROM orders WHERE order_id = ?", order_id).fetchone()
 
 def positions(conn):
+    """Return every position, oldest first"""
     return conn.execute("SELECT * FROM positions ORDER BY position_id").fetchall()
 
 def trades(conn):
+    """Return every trade, oldest first"""
     return conn.execute("SELECT * FROM trades ORDER BY trade_id").fetchall()

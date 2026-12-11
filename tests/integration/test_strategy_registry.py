@@ -279,8 +279,7 @@ def test_skip_alert_is_none_when_nothing_skipped():
     assert skip_alert([]) is None
 
 def test_strategy_whose_check_raises_a_bug_is_skipped_and_the_others_load(bot_conn):
-    """Skip a strategy whose check_settings raises something other than ValueError, with the error as its reason,
-    and still load the others"""
+    """Skip a strategy whose check_settings raises a bug, with the error as its reason, and load the others"""
 
     runnable, skipped = load_strategies(bot_conn, [CrashingCheckStrategy(), RsiStrategy()], DELAYED_PROFILE)
 

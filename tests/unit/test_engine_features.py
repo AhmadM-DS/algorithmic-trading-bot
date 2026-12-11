@@ -22,8 +22,7 @@ class UnprintableError(Exception):
         raise RuntimeError("no text")
 
 def signal(strategy: str = "buyer", ticker: str = "AAPL", version: str | None = "1.0.0", **outcomes) -> Candidate:
-    """A strategy's buy of ticker whose features came out as given: a number, None or an error; no version means
-    they weren't all built"""
+    """Return a strategy's buy of ticker with its features as given; no version means not all were built"""
     made = Signal(side="buy", time_frame="15Min", holding_type="day", entry_price=10.0, stop_price=9.8,
                   target_price=10.4, reason="test", strategy_version="1.0.0", ticker=ticker, features={})
     return Candidate(strategy, 1, made, FeatureSet(outcomes, version))

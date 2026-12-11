@@ -12,8 +12,7 @@ from engine_samples import Buyer, Seller, TradingBroker
 from risk_samples import add_strategy
 
 class Model:
-    """A test entry model: answers (passed, probability) per ticker (or for all), or raises its error; records each
-    ticker it was asked about and, when given a broker, the sells already sent at that moment"""
+    """A test entry model: answers per ticker or raises, recording each ticker asked and the sells sent by then"""
     NAME = "test_model"
     VERSION = "2.1.0"
 
@@ -53,8 +52,7 @@ def test_empty_slot_saves_pass_all_and_the_buy_goes_out(bot_conn):
     assert len(broker.buys()) == 1
 
 def test_buy_the_entry_model_rejects_is_skipped_and_not_sent_but_keeps_its_risk_decision(bot_conn):
-    """Prove a rejected buy is saved skipped ("entry_model") with its probability and risk decision, and no order
-    goes out"""
+    """Save a buy the entry model rejects as skipped with its probability and risk decision, and send nothing"""
     add_strategy(bot_conn, name="buyer", mode="live")
 
     broker = buy_cycle(bot_conn, model=Model())
@@ -84,8 +82,7 @@ def test_shadow_buy_the_entry_model_rejects_stays_shadow_first(bot_conn):
     assert [row.code for row in codes] == ["shadow", "entry_model"]
 
 def test_sell_is_never_asked_and_goes_out_before_any_buy_is_scored(bot_conn):
-    """Prove the entry model is asked about buys only, after the cycle's sells were sent, so a slow model can't
-    delay a sell; the sell is saved with no model_version or probability"""
+    """Ask the entry model about buys only, after the sells were sent, and save sells without a model_version"""
     sample = held_by_seller(bot_conn)
     add_strategy(bot_conn, name="buyer", mode="live")
     broker = TradingBroker(sample["orders"], positions={"AAPL": 10})
@@ -105,8 +102,7 @@ def entry_alerts(notes: Notes) -> list:
     return [message for kind, message in notes.sent if kind == "health" and "entry model" in message.lower()]
 
 def test_failing_entry_model_passes_the_buy_and_alerts_once_until_it_works(bot_conn):
-    """Prove a crashing entry model lets the buy through with no model_version, alerts once while it keeps failing,
-    and once when it works again"""
+    """Pass the buy when the entry model crashes, alerting once while it fails and once when it works again"""
     add_strategy(bot_conn, name="buyer", mode="live")
     notes, state = Notes(), seen_before()
     broken = Model(error=RuntimeError("model file missing"))
@@ -135,8 +131,7 @@ def test_cycle_that_scores_no_buy_never_says_the_entry_model_works_again(bot_con
     assert len(entry_alerts(notes)) == 1
 
 def test_entry_model_skip_is_saved_beside_a_risk_skip_in_priority_order(bot_conn):
-    """Prove a buy that both risk and the entry model reject keeps every reason, in SKIP_PRIORITY order, with its
-    risk decision"""
+    """Keep every reason of a buy risk and the entry model both reject, in SKIP_PRIORITY order, with its decision"""
     add_strategy(bot_conn, name="buyer", budget=0, mode="live")
 
     buy_cycle(bot_conn, model=Model())

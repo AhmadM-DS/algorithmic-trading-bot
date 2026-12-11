@@ -48,6 +48,7 @@ def conn(bot_conn):
 
 @pytest.fixture
 def alerts(conn):
+    """Return an alert recorder on the connection"""
     return AlertRecorder(conn)
 
 @pytest.fixture
@@ -67,6 +68,7 @@ def cycle(at, alpaca=None, database=None):
                        share_mismatches=compare_shares(alpaca, database))
 
 def seconds(start, count):
+    """Return start plus count seconds"""
     return start + timedelta(seconds=count)
 
 MATCHED = {"alpaca": {"ABC": 100}, "database": {"ABC": 100}}

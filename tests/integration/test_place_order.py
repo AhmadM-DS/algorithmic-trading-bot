@@ -147,8 +147,7 @@ def test_row_is_committed_before_sending(conn, alerts):
     assert (commits_when_sent, conn.commits) == (1, 2)
 
 def test_answer_that_cannot_be_saved_after_the_send_raises_answer_not_saved(bot_conn, alerts):
-    """Raise AnswerNotSaved, still a database error with the original's arguments, when Alpaca's answer can't be
-    saved after the order went out"""
+    """Raise AnswerNotSaved, still a database error, when Alpaca's answer can't be saved after the send"""
     denied = pyodbc.ProgrammingError("42000", "The UPDATE permission was denied on the object 'orders'")
     conn = FailingConnection(bot_conn, "UPDATE orders", denied)
     broker = FakeBroker(conn, sends=[accepted_buy()])
@@ -176,8 +175,7 @@ def test_rejection_that_cannot_be_saved_is_still_alerted(bot_conn, alerts):
     assert len(alerts) == 1 and "insufficient buying power" in alerts[0]
 
 def test_unknown_status_that_cannot_be_saved_raises_answer_not_saved_and_is_still_alerted(bot_conn, alerts):
-    """Send the "Order status unknown" alert, with the client order id, before saving the status, and raise
-    AnswerNotSaved when that save fails"""
+    """Alert that the order status is unknown before saving it, and raise AnswerNotSaved when that save fails"""
     conn = FailingConnection(bot_conn, "UPDATE orders", ANSWER_DENIED)
     broker = FakeBroker(conn, sends=[BrokerUnavailable("timeout")] * 4, lookups=[None] * 3)
 
@@ -187,8 +185,7 @@ def test_unknown_status_that_cannot_be_saved_raises_answer_not_saved_and_is_stil
     assert len(alerts) == 1 and alerts[0].startswith("Order status unknown") and "momentum-AAPL-buy" in alerts[0]
 
 def test_answer_that_cannot_be_saved_is_still_logged_with_alpacas_order_id(bot_conn, alerts, caplog):
-    """Log Alpaca's order id and status before saving the answer, so the order can be found at Alpaca when the
-    save fails"""
+    """Log Alpaca's order id and status before saving the answer, so a failed save can be traced"""
     conn = FailingConnection(bot_conn, "UPDATE orders", ANSWER_DENIED)
     caplog.set_level(logging.INFO, logger="trades")
 
@@ -218,8 +215,7 @@ def test_lost_connection_saving_a_rejection_or_unknown_stays_a_connection_error(
     assert isinstance(raised.value, AnswerNotSaved) is False
 
 def test_order_row_that_cannot_be_saved_raises_the_plain_database_error(bot_conn, alerts):
-    """Raise the database error as it is, never AnswerNotSaved, when the order row itself can't be saved: nothing
-    was sent"""
+    """Raise the plain database error, never AnswerNotSaved, when the order row can't be saved: nothing was sent"""
     denied = pyodbc.ProgrammingError("42000", "The INSERT permission was denied on the object 'orders'")
     conn = FailingConnection(bot_conn, "INSERT INTO orders", denied)
     broker = FakeBroker(conn, sends=[accepted_buy()])
